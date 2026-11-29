@@ -16,7 +16,7 @@ import { listNumber } from '@/domain/money';
 import { getTemplate } from '@/domain/templates';
 import type { DocItem } from '@/domain/types';
 import { mainFiles } from '@/domain/versions';
-import { findVehicle, missingEssentials, vehicleAttention, vehicleDocs, vehicleKindLabel } from '@/domain/vehicles';
+import { expiryWatched, findVehicle, missingEssentials, vehicleAttention, vehicleDocs, vehicleKindLabel } from '@/domain/vehicles';
 import { stampFor } from '@/lib/attention';
 import { useCtx } from '@/store/hooks';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -25,9 +25,10 @@ import { radius, space } from '@/theme/tokens';
 /** Papers about using the vehicle, and papers about looking after it. */
 const UPKEEP = new Set(['service-record', 'vehicle-repair-bill', 'challan', 'vehicle-invoice', 'vehicle-warranty', 'loan-noc']);
 
-function DocRow({ d, divider }: { d: DocItem; divider: boolean }) {
+function DocRow({ d, divider, watched }: { d: DocItem; divider: boolean; watched: boolean }) {
   const template = getTemplate(d.templateId);
-  const days = d.expiryDate ? daysUntil(d.expiryDate) : null;
+  // An electric vehicle's PUC keeps its date but gets no Expired stamp.
+  const days = d.expiryDate && watched ? daysUntil(d.expiryDate) : null;
   const stamp = days !== null && days <= 30 ? stampFor({ daysLeft: days, kind: 'doc', date: d.expiryDate as string }) : null;
   const subtitle = d.expiryDate
     ? `${template.expiry?.label ?? 'Expires'} ${formatDate(d.expiryDate)}`
@@ -62,7 +63,7 @@ export default function VehicleScreen() {
   const papers = docs.filter((d) => !UPKEEP.has(d.templateId));
   const upkeep = docs.filter((d) => UPKEEP.has(d.templateId)).sort((a, b) => (b.issueDate ?? '').localeCompare(a.issueDate ?? '') || b.createdAt - a.createdAt);
   const missing = missingEssentials(docs, vehicle);
-  const attention = vehicleAttention(docs);
+  const attention = vehicleAttention(docs, vehicle);
   const owner = findMember(family, vehicle.registeredTo);
   const add = (template?: string) => router.push({ pathname: '/doc/new', params: template ? { template, vehicle: vehicle.id } : { category: 'vehicles', vehicle: vehicle.id } });
 
@@ -92,7 +93,7 @@ export default function VehicleScreen() {
 
       <Section title="Papers">
         <Card padded={false}>
-          {papers.map((d, i) => <DocRow key={d.id} d={d} divider={i > 0} />)}
+          {papers.map((d, i) => <DocRow key={d.id} d={d} divider={i > 0} watched={expiryWatched(family, d)} />)}
           {missing.map((t, i) => (
             <Row
               key={t}
@@ -112,7 +113,7 @@ export default function VehicleScreen() {
 
       <Section title="Service and bills">
         <Card padded={false}>
-          {upkeep.map((d, i) => <DocRow key={d.id} d={d} divider={i > 0} />)}
+          {upkeep.map((d, i) => <DocRow key={d.id} d={d} divider={i > 0} watched={expiryWatched(family, d)} />)}
           <Row title="Add a service record" left={<DocMark templateId="service-record" size={44} />} right={<T variant="smallStrong" color="accent">Add</T>} chevron={false} divider={upkeep.length > 0} onPress={() => add('service-record')} testID="vadd-service" />
           <Row title="Add a repair or parts bill" left={<DocMark templateId="vehicle-repair-bill" size={44} />} right={<T variant="smallStrong" color="accent">Add</T>} chevron={false} divider onPress={() => add('vehicle-repair-bill')} testID="vadd-bill" />
         </Card>

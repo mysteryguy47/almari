@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Switch, TextInput, View, type KeyboardTypeOptions, type TextInputProps, type ViewStyle } from 'react-native';
 
-import { daysInMonth, parseDob, parseISODate, toISODate } from '@/domain/dates';
+import { parseDob, parseISODate, readDateBoxes } from '@/domain/dates';
 import { charLength, type Check } from '@/domain/validation';
 import { useTheme } from '@/theme/ThemeProvider';
 import { fonts, radius, space } from '@/theme/tokens';
@@ -108,12 +108,16 @@ export function TextField({
 
 /** Day / month / year boxes. Easier than a calendar for elders, and allows year-only birth dates. */
 export function DateField({
-  label, value, onChange, allowYearOnly, helper, required, testID,
+  label, value, onChange, allowYearOnly, past, onProblem, helper, required, testID,
 }: {
   label: string;
   value: string | undefined;
   onChange: (value: string | undefined) => void;
   allowYearOnly?: boolean;
+  /** A date that cannot be ahead of today, like a birth date. */
+  past?: boolean;
+  /** Told when the boxes hold something that is not a date yet, so the form can stop before saving. */
+  onProblem?: (problem: string | undefined) => void;
   helper?: string;
   required?: boolean;
   testID?: string;
@@ -126,21 +130,21 @@ export function DateField({
   const [m, setM] = useState(initial ? String(initial.m) : '');
   const [y, setY] = useState(initial ? String(initial.y) : yearOnly ? String(yearOnly) : '');
 
+  const [problem, setProblem] = useState<string>();
+
   const update = (nd: string, nm: string, ny: string) => {
     setD(nd);
     setM(nm);
     setY(ny);
-    const year = Number(ny);
-    if (ny.length === 4 && !nd && !nm && allowYearOnly) return onChange(ny);
-    const day = Number(nd);
-    const month = Number(nm);
-    if (ny.length === 4 && month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month)) {
-      return onChange(toISODate({ y: year, m: month, d: day }));
-    }
-    onChange(undefined);
+    // An impossible or future date is never quietly dropped: the field says why, and the form can stop.
+    const read = readDateBoxes(nd, nm, ny, { allowYearOnly, past });
+    const why = read.problem ?? (read.partial ? (allowYearOnly ? 'Add the full date, or only the year' : 'Add the day, month and year') : undefined);
+    setProblem(read.problem);
+    onProblem?.(why);
+    onChange(read.value);
   };
 
-  const partial = (d || m || y) && !value;
+  const partial = (d || m || y) && !value && !problem;
   const box = (v: string, set: (s: string) => void, placeholder: string, width: number, max: number, a11y: string) => (
     <TextInput
       testID={testID ? `${testID}-${placeholder}` : undefined}
@@ -177,7 +181,9 @@ export function DateField({
           </Pressable>
         ) : null}
       </View>
-      {partial ? (
+      {problem ? (
+        <T variant="small" color="sindoor" testID={testID ? `${testID}-problem` : undefined}>{problem}</T>
+      ) : partial ? (
         <T variant="small" color="haldi">{allowYearOnly ? 'Add the full date, or only the year' : 'Add the day, month and year'}</T>
       ) : helper ? (
         <T variant="small" color="ink3">{helper}</T>
@@ -213,23 +219,34 @@ export function Segmented<V extends string>({
 
 export function ToggleRow({ title, subtitle, value, onValueChange, testID }: { title: string; subtitle?: string; value: boolean; onValueChange: (v: boolean) => void; testID?: string }) {
   const { palette } = useTheme();
+  // The whole row flips the switch: people tap the words, not the small knob.
   return (
-    <View style={styles.toggleRow}>
+    <Pressable
+      style={styles.toggleRow}
+      onPress={() => onValueChange(!value)}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel={title}
+      accessibilityHint={subtitle}
+      testID={testID ? `${testID}-row` : undefined}
+    >
       <View style={styles.flex}>
         <T variant="bodyStrong">{title}</T>
         {subtitle ? <T variant="small" color="ink2">{subtitle}</T> : null}
       </View>
-      <Switch
-        testID={testID}
-        accessibilityLabel={title}
-        value={value}
-        onValueChange={onValueChange}
-        trackColor={{ true: palette.accent, false: palette.line }}
-        thumbColor={palette.surface}
-        // react-native-web colours the knob separately when on
-        {...({ activeThumbColor: palette.surface } as object)}
-      />
-    </View>
+      {/* Taps go to the row, so the switch never gets the same tap twice. */}
+      <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+        <Switch
+          testID={testID}
+          value={value}
+          onValueChange={onValueChange}
+          trackColor={{ true: palette.accent, false: palette.line }}
+          thumbColor={palette.surface}
+          // react-native-web colours the knob separately when on
+          {...({ activeThumbColor: palette.surface } as object)}
+        />
+      </View>
+    </Pressable>
   );
 }
 

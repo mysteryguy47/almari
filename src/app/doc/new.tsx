@@ -150,6 +150,7 @@ export default function AddDocument() {
   const [number, setNumber] = useState(initialNumber);
   const [issueDate, setIssueDate] = useState<string | undefined>(renew ? undefined : existing?.issueDate);
   const [expiryDate, setExpiryDate] = useState<string | undefined>(renew ? undefined : existing?.expiryDate);
+  const [dateProblem, setDateProblem] = useState<{ issue?: string; expiry?: string }>({});
   const [original, setOriginal] = useState(existing?.original ?? '');
   const [nominee, setNominee] = useState(existing?.nominee ?? '');
   const [ocr, setOcr] = useState<{ state: 'idle' | 'reading' | 'done' | 'failed'; suggestion?: Suggestion }>({ state: 'idle' });
@@ -322,6 +323,7 @@ export default function AddDocument() {
     setTried(true);
     if (checks.files.level === 'error') setFileError(undefined);
     if ([checks.title, checks.description, checks.files].some((c) => c.level === 'error')) return;
+    if (dateProblem.issue || dateProblem.expiry) return setMoreOpen(true);
     if (editingClash && twin) {
       return toast(`${owner ? `${displayName(owner)} already has` : 'There is already'} ${nameInSentence(template.name)} saved. Open it and add this as a version.`, { tone: 'warn' });
     }
@@ -367,7 +369,7 @@ export default function AddDocument() {
     template.nominee ? 'nominee' : undefined,
     'where the original is kept',
   ].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase());
-  const sideLabel = (i: number) => (template.sides === 2 ? (i === 0 ? 'Front' : i === 1 ? 'Back' : `Page ${i + 1}`) : slots.length > 1 ? `Page ${i + 1}` : 'File');
+  const sideLabel = (i: number) => (template.sides === 2 ? (i === 0 ? 'Front' : i === 1 ? 'Back' : `Page ${i + 1}`) : slots.length > 1 ? `Page ${i + 1}` : slots[i] && isImageSlot(slots[i]) ? 'Photo' : 'File');
   const category = getCategory(template.category);
   const editingLabel = existing && editVersion !== MAIN_VERSION ? docVersions(existing).find((v) => v.id === editVersion)?.label : undefined;
 
@@ -608,10 +610,10 @@ export default function AddDocument() {
                     <Chip testID="ocr-use-number" icon="Check" label={`Use ${ocr.suggestion.number}`} onPress={() => { setNumber(ocr.suggestion?.number ?? ''); setMoreOpen(true); }} />
                   ) : null}
                   {ocr.suggestion.expiryDate && template.expiry ? (
-                    <Chip testID="ocr-use-expiry" icon="Check" label={`${template.expiry.label} ${formatDate(ocr.suggestion.expiryDate)}`} onPress={() => { setExpiryDate(ocr.suggestion?.expiryDate); setDateKey((k) => k + 1); setMoreOpen(true); }} />
+                    <Chip testID="ocr-use-expiry" icon="Check" label={`${template.expiry.label} ${formatDate(ocr.suggestion.expiryDate)}`} onPress={() => { setExpiryDate(ocr.suggestion?.expiryDate); setDateKey((k) => k + 1); setDateProblem({}); setMoreOpen(true); }} />
                   ) : null}
                   {ocr.suggestion.issueDate && template.issueDate ? (
-                    <Chip icon="Check" label={`Issued ${formatDate(ocr.suggestion.issueDate)}`} onPress={() => { setIssueDate(ocr.suggestion?.issueDate); setDateKey((k) => k + 1); setMoreOpen(true); }} />
+                    <Chip icon="Check" label={`Issued ${formatDate(ocr.suggestion.issueDate)}`} onPress={() => { setIssueDate(ocr.suggestion?.issueDate); setDateKey((k) => k + 1); setDateProblem({}); setMoreOpen(true); }} />
                   ) : null}
                   {!ocr.suggestion.number && !ocr.suggestion.expiryDate ? <T variant="small" color="ink2">No number found. A sharper, straight photo helps, or type it in.</T> : null}
                 </View>
@@ -644,13 +646,14 @@ export default function AddDocument() {
             testID="doc-number"
           />
         ) : null}
-        {template.issueDate ? <DateField key={`issue-${dateKey}`} label="Issued on" value={issueDate} onChange={setIssueDate} testID="doc-issue" /> : null}
+        {template.issueDate ? <DateField key={`issue-${dateKey}`} label="Issued on" value={issueDate} onChange={setIssueDate} past onProblem={(p) => setDateProblem((x) => ({ ...x, issue: p }))} testID="doc-issue" /> : null}
         {template.expiry ? (
           <DateField
             key={`expiry-${dateKey}`}
             label={template.expiry.label}
             value={expiryDate}
             onChange={setExpiryDate}
+            onProblem={(p) => setDateProblem((x) => ({ ...x, expiry: p }))}
             helper={template.expiry.rule?.months ? 'Reminders 9 and 3 months before, for visa rules' : 'Reminders 30, 7 and 1 day before'}
             testID="doc-expiry"
           />

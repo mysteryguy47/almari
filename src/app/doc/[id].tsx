@@ -26,7 +26,7 @@ import { getCategory, getTemplate, nameInSentence } from '@/domain/templates';
 import { MAIN_VERSION, type DocItem, type DocVersion, type FileRef } from '@/domain/types';
 import { digitsOnly, formatBytes } from '@/domain/validation';
 import { docVersions, duplicatesOf, MAX_VERSIONS, versionFiles } from '@/domain/versions';
-import { findVehicle } from '@/domain/vehicles';
+import { expiryWatched, findVehicle } from '@/domain/vehicles';
 import { stampFor } from '@/lib/attention';
 import { haptic } from '@/lib/device';
 import { docToPdfSources } from '@/lib/doc-sources';
@@ -95,8 +95,9 @@ export default function DocumentView() {
 
   const template = getTemplate(doc.templateId);
   const owner = findMember(family, doc.ownerId);
+  const watched = expiryWatched(family, doc);
   const days = doc.expiryDate ? daysUntil(doc.expiryDate) : null;
-  const stamp = days !== null ? stampFor({ daysLeft: days, kind: 'doc', date: doc.expiryDate as string }) : null;
+  const stamp = days !== null && watched ? stampFor({ daysLeft: days, kind: 'doc', date: doc.expiryDate as string }) : null;
   const recipients = expiryRecipients(family, doc, template.category);
   const muted = doc.mutedBy.includes(viewerId);
   const versions = docVersions(doc);
@@ -310,7 +311,7 @@ export default function DocumentView() {
         <Card>
           <Detail label="For" value={owner ? owner.fullName : vehicle ? `${vehicle.name}, for the whole family` : 'The whole family'} />
           {doc.issueDate ? <Detail label="Issued" value={formatDate(doc.issueDate)} /> : null}
-          {doc.expiryDate ? <Detail label={template.expiry?.label ?? 'Expires'} value={`${formatDate(doc.expiryDate)} (${relativeDays(days as number)})`} tone={days !== null && days < 0 ? 'sindoor' : undefined} /> : null}
+          {doc.expiryDate ? <Detail label={template.expiry?.label ?? 'Expires'} value={`${formatDate(doc.expiryDate)} (${relativeDays(days as number)})`} tone={watched && days !== null && days < 0 ? 'sindoor' : undefined} /> : null}
           {template.nominee ? <Detail label="Nominee" value={doc.nominee || 'Not noted. Worth adding: it makes a claim simple.'} tone={doc.nominee ? undefined : 'sindoor'} /> : null}
           <Detail label="Original kept at" value={doc.original || 'Not noted yet. Add it, future you will thank you.'} />
           {doc.description ? <Detail label="Note" value={doc.description} /> : null}

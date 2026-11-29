@@ -7,8 +7,10 @@ import { bankCredentials, cleanCredentials, shareCardText } from '../money';
 import { getTemplate, TEMPLATES } from '../templates';
 import { MAIN_VERSION } from '../types';
 import { docVersions, duplicateGroups, existingUnique, fileUsedElsewhere, freshLabel, mainFiles, versionFiles } from '../versions';
+import { attentionFor, plannedNotifications } from '../reminders';
 import {
-  checkPlate, formatPlate, looseVehicleDocs, missingEssentials, normalisePlate, vehicleByPlate, vehicleDocTitle, vehicleDocs,
+  checkPlate, expiryWatched, formatPlate, looseVehicleDocs, missingEssentials, normalisePlate, vehicleAttention, vehicleByPlate,
+  vehicleDocTitle, vehicleDocs,
 } from '../vehicles';
 import { card, doc, family, NOW } from './factory';
 
@@ -179,6 +181,27 @@ describe('vehicles', () => {
     expect(missingEssentials([], { electric: false })).toEqual(['rc', 'vehicle-insurance', 'puc']);
     expect(vehicleByPlate(f, 'dl 3c ab 1234')?.id).toBe('car');
     expect(vehicleByPlate(f, 'DL3C')).toBeUndefined();
+  });
+
+  it('never warns about the PUC of an electric vehicle', () => {
+    const papers = [
+      doc('puc', { templateId: 'puc', scope: 'common', vehicleId: 'car', expiryDate: '2026-11-05' }),
+      doc('ins', { templateId: 'vehicle-insurance', scope: 'common', vehicleId: 'car', expiryDate: '2026-11-25' }),
+    ];
+    const petrol = family({ vehicles, documents: papers });
+    const electric = family({ vehicles: [{ ...vehicles[0], electric: true }, vehicles[1]], documents: papers });
+    const keys = (f: typeof petrol) => attentionFor(f, 'ananya', NOW).map((a) => a.key);
+    // A petrol car's expired PUC comes first; once the car is electric only its insurance is left.
+    expect(keys(petrol)).toEqual(['doc:puc', 'doc:ins']);
+    expect(keys(electric)).toEqual(['doc:ins']);
+    expect(plannedNotifications(electric, 'ananya', NOW).some((n) => n.key.startsWith('doc:puc'))).toBe(false);
+    expect(vehicleAttention(vehicleDocs(petrol, 'ananya', 'car'), petrol.vehicles?.[0])?.doc.id).toBe('puc');
+    expect(vehicleAttention(vehicleDocs(electric, 'ananya', 'car'), electric.vehicles?.[0])?.doc.id).toBe('ins');
+    expect(expiryWatched(electric, papers[0])).toBe(false);
+    expect(expiryWatched(electric, papers[1])).toBe(true);
+    // A PUC under no vehicle, or under a petrol one, still warns.
+    expect(expiryWatched(electric, { templateId: 'puc' })).toBe(true);
+    expect(expiryWatched(petrol, papers[0])).toBe(true);
   });
 
   it('names a vehicle’s papers after it', () => {

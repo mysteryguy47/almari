@@ -22,6 +22,7 @@ import {
 } from './dates';
 import { DEFAULT_REMINDER, getTemplate, type CategoryId, type ReminderRule } from './templates';
 import type { CardItem, DocItem, Family, ID, Member, Ownable, ReminderPrefs, Task } from './types';
+import { expiryWatched } from './vehicles';
 
 export const DEFAULT_PREFS: ReminderPrefs = { familyMuted: false, mutedCategories: [] };
 
@@ -131,7 +132,7 @@ export function attentionFor(family: Family, viewerId: ID, now: Date = new Date(
   const out: Attention[] = [];
 
   for (const doc of family.documents) {
-    if (!doc.expiryDate) continue;
+    if (!doc.expiryDate || !expiryWatched(family, doc)) continue;
     const expiry = parseISODate(doc.expiryDate);
     if (!expiry) continue;
     const template = getTemplate(doc.templateId);
@@ -202,7 +203,7 @@ export function plannedNotifications(family: Family, viewerId: ID, now: Date = n
   const familyName = family.name;
 
   for (const doc of family.documents as DocItem[]) {
-    if (!doc.expiryDate) continue;
+    if (!doc.expiryDate || !expiryWatched(family, doc)) continue;
     const template = getTemplate(doc.templateId);
     if (!expiryRecipients(family, doc, template.category).includes(viewerId)) continue;
     for (const date of reminderDates(doc.expiryDate, template.expiry?.rule)) {

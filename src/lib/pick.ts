@@ -15,9 +15,13 @@ function stamp(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-function fromImageAsset(asset: ImagePicker.ImagePickerAsset, fallbackName: string): PickedFile {
+/** A temporary name a picker made up, like "05ebd93b-7ac8-44b3-a482-412aff0cf5aa.jpg": no use to a person. */
+const MADE_UP_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.\w+)?$/i;
+
+function fromImageAsset(asset: ImagePicker.ImagePickerAsset, fallbackName: string, { fromCamera = false } = {}): PickedFile {
   const mime = asset.mimeType ?? 'image/jpeg';
-  let name = asset.fileName ?? fallbackName;
+  // A camera photo has no name of its own (Android hands back a random one), so it is named by when it was taken.
+  let name = !fromCamera && asset.fileName && !MADE_UP_NAME.test(asset.fileName) ? asset.fileName : fallbackName;
   if (!extensionOf(name)) name = `${name}.${mime.split('/')[1] === 'jpeg' ? 'jpg' : mime.split('/')[1] ?? 'jpg'}`;
   return { uri: asset.uri, name, mime, size: asset.fileSize ?? asset.file?.size, blob: asset.file };
 }
@@ -32,7 +36,7 @@ export async function pickFromCamera(): Promise<PickResult> {
   }
   const result = await ImagePicker.launchCameraAsync({ mediaTypes: 'images', quality: 0.7 });
   if (result.canceled || !result.assets?.[0]) return null;
-  return { files: [fromImageAsset(result.assets[0], `photo-${stamp()}.jpg`)] };
+  return { files: [fromImageAsset(result.assets[0], `photo-${stamp()}.jpg`, { fromCamera: true })] };
 }
 
 /** Up to `limit` photos at once. */

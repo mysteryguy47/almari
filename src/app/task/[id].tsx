@@ -11,7 +11,7 @@ import { countFilled, More, MoreGroup } from '@/components/More';
 import { T } from '@/components/Text';
 import { DateWheel, TimeWheel, WheelFrame } from '@/components/Wheel';
 import { activeAccountMembers, displayName, findMember, visibleTo } from '@/domain/access';
-import { addDays, formatDate, formatDateTime, toISODate, ymdFromDate } from '@/domain/dates';
+import { addDays, dueTimeToday, formatDate, formatDateTime, nowLocalISO, toISODate, ymdFromDate } from '@/domain/dates';
 import type { Repeat } from '@/domain/types';
 import { checkTaskTitle, LIMITS } from '@/domain/validation';
 import { REPEATS } from '@/lib/options';
@@ -75,9 +75,17 @@ export default function TaskScreen() {
   const quickDates = [
     { key: 'today', label: 'Today', value: toISODate(today) },
     { key: 'tomorrow', label: 'Tomorrow', value: toISODate(addDays(today, 1)) },
-    { key: 'sunday', label: 'Sunday', value: toISODate(addDays(today, toSunday)) },
+    // On a Saturday Sunday is tomorrow, and on a Sunday it is next week: no second chip for the same day.
+    ...(toSunday > 1 && toSunday < 7 ? [{ key: 'sunday', label: 'Sunday', value: toISODate(addDays(today, toSunday)) }] : []),
     { key: 'week', label: 'Next week', value: toISODate(addDays(today, 7)) },
   ];
+  const pickDate = (value: string) => {
+    setDate(value);
+    // Today at a time already gone (6 pm, picked at 10 pm) would be overdue at once and never remind.
+    if (value === toISODate(today)) setTime((t) => dueTimeToday(t));
+  };
+  // A due time in the past, newly chosen: say so before it is saved as overdue.
+  const duePassed = hasDue && `${date}T${time}` < nowLocalISO() && `${date}T${time}` !== task?.dueAt;
 
   return (
     <Screen title={task ? 'Task' : 'New task'} footer={<Button label="Save" onPress={save} testID="task-save" />} testID="task">
@@ -98,11 +106,14 @@ export default function TaskScreen() {
           <View style={styles.dueBody}>
             <View style={styles.quick}>
               {quickDates.map((q) => (
-                <Chip key={q.label} label={q.label} selected={date === q.value} onPress={() => setDate(q.value)} testID={`task-quick-${q.key}`} />
+                <Chip key={q.label} label={q.label} selected={date === q.value} onPress={() => pickDate(q.value)} testID={`task-quick-${q.key}`} />
               ))}
             </View>
+            {duePassed ? (
+              <T variant="small" color="sindoor" testID="task-due-passed">That time has already passed, so the task will show as overdue. Pick a later time.</T>
+            ) : null}
             <WheelFrame>
-              <DateWheel value={date} onChange={setDate} fromYear={thisYear} toYear={thisYear + 5} testID="task-date" />
+              <DateWheel value={date} onChange={pickDate} fromYear={thisYear} toYear={thisYear + 5} testID="task-date" />
             </WheelFrame>
             <WheelFrame>
               <TimeWheel value={time} onChange={setTime} testID="task-time" />

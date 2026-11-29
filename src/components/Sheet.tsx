@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -61,14 +61,21 @@ export function Sheet({ visible, onClose, title, subtitle, children, testID }: S
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: translateY.get() }] }));
   const backdropStyle = useAnimatedStyle(() => ({ opacity: backdrop.get() }));
 
+  // Android Back with the keyboard up closes the keyboard, not the sheet (which threw away what was typed).
+  const back = () => {
+    if (Keyboard.isVisible()) return Keyboard.dismiss();
+    onClose();
+  };
+
   if (!mounted) return null;
   return (
-    <Modal transparent visible animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal transparent visible animationType="none" onRequestClose={back} statusBarTranslucent navigationBarTranslucent>
       <GestureHandlerRootView style={styles.fill}>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: palette.overlay }, backdropStyle]}>
           <Pressable style={styles.fill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
         </Animated.View>
-        <View style={styles.anchor} pointerEvents="box-none">
+        {/* Edge to edge, Android no longer shrinks the window for the keyboard: the sheet lifts itself, so Save stays in reach. */}
+        <KeyboardAvoidingView style={styles.anchor} behavior="padding" pointerEvents="box-none">
           <Animated.View
             testID={testID}
             accessibilityViewIsModal
@@ -85,7 +92,7 @@ export function Sheet({ visible, onClose, title, subtitle, children, testID }: S
               {children}
             </ScrollView>
           </Animated.View>
-        </View>
+        </KeyboardAvoidingView>
       </GestureHandlerRootView>
     </Modal>
   );

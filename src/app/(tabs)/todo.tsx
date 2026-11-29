@@ -96,7 +96,7 @@ export default function Todo() {
                   onPress={() => complete(task)}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: task.done }}
-                  accessibilityLabel={`Mark ${task.title} ${task.done ? 'not done' : 'done'}`}
+                  accessibilityLabel={`${task.done ? 'Mark as not done' : 'Mark as done'}: ${task.title}`}
                   hitSlop={8}
                   style={[styles.check, { borderColor: task.done ? palette.accent : palette.ink3, backgroundColor: task.done ? palette.accent : 'transparent' }]}
                 >

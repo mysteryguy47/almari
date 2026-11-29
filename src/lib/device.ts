@@ -26,12 +26,17 @@ export const haptic = {
 let clearTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
- * Copies text. On Android a copied secret is cleared from the clipboard
- * after 60 seconds if nothing else was copied since. (Browsers do not let a
- * web app read the clipboard back without asking, so the web app cannot.)
+ * Copies text. On Android a copied secret is marked sensitive, so the
+ * clipboard popup and the keyboard show dots instead of it (Android 13 and
+ * later), and it is cleared after 60 seconds if nothing else was copied
+ * since. (Browsers do not let a web app read the clipboard back without
+ * asking, so the web app cannot clear it.) `sensitive` alone hides the text
+ * without clearing it: an invite link carries the key to the family, but has
+ * to stay on the clipboard until it is pasted into WhatsApp.
  */
-export async function copyText(text: string, { secret = false } = {}): Promise<void> {
-  await Clipboard.setStringAsync(text);
+export async function copyText(text: string, { secret = false, sensitive }: { secret?: boolean; sensitive?: boolean } = {}): Promise<void> {
+  const hide = sensitive ?? secret;
+  await Clipboard.setStringAsync(text, hide ? { android: { isSensitive: true } } : undefined);
   haptic.success();
   if (secret && native) {
     if (clearTimer) clearTimeout(clearTimer);

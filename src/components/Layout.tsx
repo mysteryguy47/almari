@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -59,7 +59,9 @@ export function Screen({ title, large, heading, subtitle, mark, back = true, rig
     <KeyboardAvoidingView
       testID={testID}
       style={[styles.fill, { backgroundColor: palette.bg }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      // Android too: the app draws edge to edge, so the system no longer shrinks the window when the
+      // keyboard opens, and without this the footer's Save or Continue sat under the keyboard.
+      behavior="padding"
     >
       <View style={[styles.header, { paddingTop: insets.top + space.sm, borderBottomColor: scrolled ? palette.line : 'transparent', backgroundColor: palette.bg }]}>
         <View style={styles.headerInner}>

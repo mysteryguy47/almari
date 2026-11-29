@@ -17,6 +17,7 @@ import { AppLock, BehindLock, ReauthHost } from '@/components/Security';
 import { ToastHost } from '@/components/Toast';
 import { useApp } from '@/store/app-store';
 import { startNotifications } from '@/lib/notify';
+import { guardNavigation } from '@/lib/navigation-guard';
 import { guardScreen } from '@/lib/screen-guard';
 import { requestPersistentStorage } from '@/store/idb';
 import { resumeSession } from '@/sync/account';
@@ -24,6 +25,8 @@ import { cloudConfigured, startCloud } from '@/sync/runtime';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
+// A tap while Android rebuilds the screen must not close the app (see navigation-guard).
+guardNavigation();
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({

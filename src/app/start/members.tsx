@@ -9,6 +9,12 @@ import { ageFrom } from '@/domain/dates';
 import { useCtx } from '@/store/hooks';
 import { space } from '@/theme/tokens';
 
+/** What has happened about their invite, said as it is: a link exists only once the family is in the cloud. */
+function inviteLine(m: { email?: string; inviteLink?: string }, phoneOnly: boolean): string {
+  if (m.inviteLink) return `Invite link made for ${m.email}`;
+  return phoneOnly ? `${m.email} · can join after cloud backup` : `${m.email} · invite not made yet`;
+}
+
 /** First-run step 3: add members. Adding them can wait. */
 export default function AddMembers() {
   const ctx = useCtx();
@@ -25,7 +31,9 @@ export default function AddMembers() {
       testID="start-members"
     >
       <T variant="body" color="ink2" style={styles.lead}>
-        Add the people who will open the app with their email; they join when they sign in. Kids, grandparents without email, and pets need no email at all.
+        {family.storage === 'local'
+          ? 'Add everyone now. This family is on this phone only, so those with an email can join once you back it up to the cloud from Settings. Kids, grandparents without email, and pets need no email at all.'
+          : 'Add the people who will open the app with their email; they join when they sign in. Kids, grandparents without email, and pets need no email at all.'}
       </T>
       {others.length ? (
         <Card padded={false} style={styles.list}>
@@ -35,7 +43,7 @@ export default function AddMembers() {
               <Row
                 key={m.id}
                 title={m.fullName}
-                subtitle={[m.relation, age ? `${age.years}${age.approximate ? '+' : ''} yrs` : null, m.kind === 'account' ? `Invite sent to ${m.email}` : 'Profile only'].filter(Boolean).join(' · ')}
+                subtitle={[m.relation, age ? `${age.years}${age.approximate ? '+' : ''} yrs` : null, m.kind === 'account' ? inviteLine(m, family.storage === 'local') : 'Profile only'].filter(Boolean).join(' · ')}
                 left={<Avatar member={m} size={40} />}
                 divider={i > 0}
                 onPress={() => router.push(`/member/${m.id}`)}

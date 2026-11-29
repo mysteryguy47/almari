@@ -76,11 +76,25 @@ export function looseVehicleDocs(family: Family, viewerId: ID): DocItem[] {
   );
 }
 
+/** A PUC kept for a vehicle marked electric: its date no longer matters, so nothing warns about it. */
+function pucOfElectric(templateId: string, vehicle: Pick<Vehicle, 'electric'> | undefined): boolean {
+  return templateId === 'puc' && !!vehicle?.electric;
+}
+
+/**
+ * Whether a paper's expiry should warn and remind. Everything with a date
+ * does, except the PUC of an electric vehicle (an old one kept from before,
+ * or one added by mistake).
+ */
+export function expiryWatched(family: Family, doc: Pick<DocItem, 'templateId' | 'vehicleId'>): boolean {
+  return !pucOfElectric(doc.templateId, findVehicle(family, doc.vehicleId));
+}
+
 /** The paper that needs doing first: the soonest expiry within 30 days, or one already expired. */
-export function vehicleAttention(docs: DocItem[]): { doc: DocItem; days: number } | undefined {
+export function vehicleAttention(docs: DocItem[], vehicle?: Pick<Vehicle, 'electric'>): { doc: DocItem; days: number } | undefined {
   let best: { doc: DocItem; days: number } | undefined;
   for (const d of docs) {
-    if (!d.expiryDate) continue;
+    if (!d.expiryDate || pucOfElectric(d.templateId, vehicle)) continue;
     const days = daysUntil(d.expiryDate);
     if (days === null || days > 30) continue;
     if (!best || days < best.days) best = { doc: d, days };

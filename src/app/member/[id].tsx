@@ -39,6 +39,7 @@ export default function MemberScreen() {
   const [relation, setRelation] = useState(m?.relation ?? '');
   const [gender, setGender] = useState<Gender | undefined>(m?.gender);
   const [dob, setDob] = useState<string | undefined>(m?.dob);
+  const [dobProblem, setDobProblem] = useState<string>();
   const [phone, setPhone] = useState(m?.phone ?? '');
   const [email, setEmail] = useState(m?.email ?? '');
   const [bloodGroup, setBloodGroup] = useState(m?.bloodGroup);
@@ -66,6 +67,8 @@ export default function MemberScreen() {
     setTried(true);
     setError(undefined);
     if (checks.name.level === 'error' || checks.email.level === 'error') return;
+    // The date sits under More, which may be closed: say what is wrong with it here too.
+    if (dobProblem) return toast(`Date of birth: ${dobProblem}`, { tone: 'warn' });
     const result = saveMember({
       id: m?.id, kind: isPet ? 'profile' : kind, accountId: m?.accountId, fullName: fullName.trim(), relation: relation.trim() || undefined,
       gender, dob, phone: phone.trim() || undefined, email: email.trim() || undefined, bloodGroup, isPet,
@@ -73,7 +76,8 @@ export default function MemberScreen() {
     });
     if (!result.ok) return setError(result.error);
     // Someone who will open the app gets an invite link (a new one if their email changed).
-    const needsInvite = !family.isSample && kind === 'account' && !isPet && !m?.accountId && (!m?.inviteLink || m.email !== email.trim().toLowerCase());
+    // A family on this phone only has no server to make an invite on: that waits for cloud backup.
+    const needsInvite = !family.isSample && family.storage !== 'local' && kind === 'account' && !isPet && !m?.accountId && (!m?.inviteLink || m.email !== email.trim().toLowerCase());
     if (needsInvite) {
       setBusy(true);
       const made = await inviteMember(result.value);
@@ -84,7 +88,8 @@ export default function MemberScreen() {
       }
       return setInvite({ link: made.value, name: relation.trim() || fullName.trim().split(/\s+/)[0], email: email.trim().toLowerCase() });
     }
-    toast(m ? 'Saved' : `${fullName.trim()} added`, { tone: 'success' });
+    const later = !m && kind === 'account' && !isPet && family.storage === 'local' ? '. Invite them after cloud backup.' : '';
+    toast(m ? 'Saved' : `${fullName.trim()} added${later}`, { tone: 'success' });
     goBack();
   };
 
@@ -103,7 +108,9 @@ export default function MemberScreen() {
           />
           <T variant="small" color="ink3">
             {kind === 'account'
-              ? 'You get a link to send them. They open it, sign in with this email, and they are in.'
+              ? family.storage === 'local'
+                ? 'This family is on this phone only. Save their email now; once you back up to the cloud from Settings, you get a link to send them.'
+                : 'You get a link to send them. They open it, sign in with this email, and they are in.'
               : 'The family keeps their papers. They can claim the profile later with their own email.'}
           </T>
         </Section>
@@ -145,7 +152,7 @@ export default function MemberScreen() {
             initiallyOpen={!!m && countFilled(m.dob, m.gender, m.phone, m.bloodGroup) > 0}
             testID="member-more"
           >
-            <DateField label="Date of birth" value={dob} onChange={setDob} allowYearOnly helper={age ? `${age.years}${age.approximate ? ' (approx.)' : ''} years old` : 'Only the year is fine. Used for age-based reminders.'} testID="member-dob" />
+            <DateField label="Date of birth" value={dob} onChange={setDob} allowYearOnly past onProblem={setDobProblem} helper={age ? `${age.years}${age.approximate ? ' (approx.)' : ''} years old` : 'Only the year is fine. Used for age-based reminders.'} testID="member-dob" />
             <MoreGroup title="Gender">
               <ChipChoice options={GENDERS} value={gender} onChange={setGender} />
             </MoreGroup>

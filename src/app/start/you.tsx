@@ -22,6 +22,7 @@ export default function AboutYou() {
   const account = useAccount();
   const [fullName, setFullName] = useState(account?.name ?? '');
   const [dob, setDob] = useState<string>();
+  const [dobProblem, setDobProblem] = useState<string>();
   const [gender, setGender] = useState<Gender>();
   const [phone, setPhone] = useState('+91 ');
   const [tried, setTried] = useState(false);
@@ -50,7 +51,7 @@ export default function AboutYou() {
   const nameCheck = checkPersonName(fullName);
   const next = () => {
     setTried(true);
-    if (nameCheck.level === 'error') return;
+    if (nameCheck.level === 'error' || dobProblem) return;
     router.push({
       pathname: '/start/family',
       params: { fullName: fullName.trim(), dob: dob ?? '', gender: gender ?? '', phone: phone.trim() === '+91' ? '' : phone.trim() },
@@ -83,7 +84,7 @@ export default function AboutYou() {
       ) : null}
       <T variant="body" color="ink2" style={{ marginBottom: 16 }}>{invites.length ? 'Or start your own family. ' : ''}Write your name as it is on your Aadhaar. Everything else can wait.</T>
       <TextField label="Full name" value={fullName} onChangeText={setFullName} required autoComplete="name" check={nameCheck} showCheck={tried} testID="you-name" />
-      <DateField label="Date of birth" value={dob} onChange={setDob} allowYearOnly helper="Only the year is fine, as on some older Aadhaar cards" testID="you-dob" />
+      <DateField label="Date of birth" value={dob} onChange={setDob} allowYearOnly past onProblem={setDobProblem} helper="Only the year is fine, as on some older Aadhaar cards" testID="you-dob" />
       <Section title="Gender">
         <ChipChoice options={GENDERS} value={gender} onChange={setGender} testID="you-gender" />
       </Section>

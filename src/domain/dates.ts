@@ -44,6 +44,50 @@ export function todayISO(now: Date = new Date()): string {
   return toISODate(ymdFromDate(now));
 }
 
+/**
+ * Reads the day / month / year boxes of a date field. Gives the date when it
+ * is complete and real, or why not: still being typed ("partial"), a day the
+ * month does not have (31 Feb), or, for a date that cannot be ahead (a birth
+ * date), one still to come.
+ */
+export function readDateBoxes(
+  d: string,
+  m: string,
+  y: string,
+  { allowYearOnly = false, past = false, now = new Date() }: { allowYearOnly?: boolean; past?: boolean; now?: Date } = {},
+): { value?: string; problem?: string; partial?: boolean } {
+  if (!d && !m && !y) return {};
+  const today = ymdFromDate(now);
+  const year = Number(y);
+  if (y.length === 4 && !d && !m && allowYearOnly) {
+    return past && year > today.y ? { problem: `${year} is still to come` } : { value: y };
+  }
+  if (!d || !m || y.length !== 4) return { partial: true };
+  const month = Number(m);
+  const day = Number(d);
+  if (month < 1 || month > 12) return { problem: 'The month goes from 1 to 12' };
+  if (day < 1 || day > daysInMonth(year, month)) return { problem: `There is no ${day} ${MONTHS[month - 1]} in ${year}` };
+  const iso = toISODate({ y: year, m: month, d: day });
+  if (past && iso > toISODate(today)) return { problem: `${formatDate(iso)} is still to come` };
+  return { value: iso };
+}
+
+/** The local time now as "YYYY-MM-DDTHH:mm", the form task due times are kept in. */
+export function nowLocalISO(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${todayISO(now)}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+/**
+ * A due time for today that has not passed yet: `preferred` (like "18:00")
+ * while it is still ahead, otherwise the next full hour, or 11:59 pm late at night.
+ */
+export function dueTimeToday(preferred: string, now: Date = new Date()): string {
+  if (`${todayISO(now)}T${preferred}` > nowLocalISO(now)) return preferred;
+  const next = now.getHours() + 1;
+  return next <= 23 ? `${String(next).padStart(2, '0')}:00` : '23:59';
+}
+
 function utc({ y, m, d }: YMD): number {
   return Date.UTC(y, m - 1, d);
 }

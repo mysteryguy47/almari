@@ -38,7 +38,7 @@ export function InviteActions({ link, message }: { link: string; message: string
         icon="Copy"
         testID="invite-copy"
         onPress={async () => {
-          await copyText(link);
+          await copyText(link, { sensitive: true });
           toast('Link copied', { tone: 'success' });
         }}
       />

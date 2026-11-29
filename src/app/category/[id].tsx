@@ -17,7 +17,7 @@ import { listNumber } from '@/domain/money';
 import { getCategory, getTemplate, templatesIn, type CategoryId } from '@/domain/templates';
 import type { DocItem, Family, ID } from '@/domain/types';
 import { mainFiles } from '@/domain/versions';
-import { looseVehicleDocs, missingEssentials, vehicleAttention, vehicleDocs, vehiclesOf } from '@/domain/vehicles';
+import { expiryWatched, looseVehicleDocs, missingEssentials, vehicleAttention, vehicleDocs, vehiclesOf } from '@/domain/vehicles';
 import { stampFor } from '@/lib/attention';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
@@ -29,7 +29,7 @@ function DocList({ docs, family }: { docs: DocItem[]; family: Family }) {
   return (
     <Card padded={false}>
       {docs.map((d, i) => {
-        const days = d.expiryDate ? daysUntil(d.expiryDate) : null;
+        const days = d.expiryDate && expiryWatched(family, d) ? daysUntil(d.expiryDate) : null;
         const stamp = days !== null && days <= 30 ? stampFor({ daysLeft: days, kind: 'doc', date: d.expiryDate as string }) : null;
         const owner = d.ownerId ? findMember(family, d.ownerId) : undefined;
         return (
@@ -75,7 +75,7 @@ function VehicleCard({ family, viewerId, id }: { family: Family; viewerId: ID; i
   const vehicle = vehiclesOf(family).find((v) => v.id === id);
   if (!vehicle) return null;
   const docs = vehicleDocs(family, viewerId, vehicle.id);
-  const attention = vehicleAttention(docs);
+  const attention = vehicleAttention(docs, vehicle);
   const missing = missingEssentials(docs, vehicle);
   const line = attention
     ? `${getTemplate(attention.doc.templateId).short ?? attention.doc.title} ${attention.days < 0 ? 'expired' : `due ${relativeDays(attention.days)}`}`
