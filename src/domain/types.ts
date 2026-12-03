@@ -265,6 +265,8 @@ export interface Task {
   createdBy: ID;
   createdAt: number;
   lastNudgedAt?: number;
+  /** A repeating task, once done: the task made for its next time round (so it is made once). */
+  nextTaskId?: ID;
   deletedAt?: number;
   history?: EditHistory[];
 }

@@ -110,6 +110,27 @@ export function addMonths(date: YMD, months: number): YMD {
   return { y, m, d: Math.min(date.d, daysInMonth(y, m)) };
 }
 
+/**
+ * When a repeating task comes round again: its due date moved on by the
+ * repeat (1, 6 or 12 months, the day kept or clamped to a short month), at
+ * the same time of day, and moved on again until it lies ahead of now. A
+ * task with no repeat or no date does not come round.
+ */
+export function nextRepeatDue(dueAt: string | undefined, repeat: 'none' | 'monthly' | 'half-yearly' | 'yearly', now: Date = new Date()): string | undefined {
+  const months = repeat === 'monthly' ? 1 : repeat === 'half-yearly' ? 6 : repeat === 'yearly' ? 12 : 0;
+  const day = parseISODate(dueAt);
+  if (!months || !day || !dueAt) return undefined;
+  const time = dueAt.slice(10); // "T18:00", or "" for a date alone
+  const nowISO = nowLocalISO(now);
+  let step = 1;
+  let next = `${toISODate(addMonths(day, months))}${time}`;
+  while (next <= nowISO && step < 1200) {
+    step += 1;
+    next = `${toISODate(addMonths(day, months * step))}${time}`;
+  }
+  return next;
+}
+
 /** Days from today until an ISO date; null when the date is missing or invalid. */
 export function daysUntil(iso: string | undefined, now: Date = new Date()): number | null {
   const target = parseISODate(iso);

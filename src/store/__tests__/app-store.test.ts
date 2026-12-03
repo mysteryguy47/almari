@@ -189,6 +189,23 @@ describe('documents and profile numbers', () => {
     expect([saved.creditLimit, saved.statementDay, saved.dueDay]).toEqual([undefined, undefined, undefined]);
   });
 
+  it('removing a child puts their papers in Recently deleted, and they can come back', () => {
+    // Seen on a tester: "Their papers move to Recently deleted", but they were wiped with their files.
+    signedInFamily();
+    const kid = store().saveMember({ kind: 'profile', fullName: 'Chotu Khurana', ids: {} });
+    const kidId = kid.ok ? kid.value : '';
+    const doc = store().saveDocument({ templateId: 'birth-certificate', title: 'Chotu birth certificate', scope: 'personal', ownerId: kidId, onlyMe: false, files: [] });
+    const docId = typeof doc === 'string' ? doc : (doc as { ok: boolean; value: string }).value;
+    expect(store().requestRemoval(kidId).ok).toBe(true);
+    const binned = family().documents.find((d) => d.title === 'Chotu birth certificate');
+    expect(binned?.deletedAt).toBeDefined();
+    expect(family().members.some((m) => m.id === kidId)).toBe(false);
+    store().restoreItem('documents', binned?.id ?? docId);
+    const back = family().documents.find((d) => d.title === 'Chotu birth certificate');
+    expect(back?.deletedAt).toBeUndefined();
+    expect(back?.ownerId).toBeUndefined(); // a family paper now that Chotu is gone
+  });
+
   it('a nudge is allowed once a day', () => {
     const t = store().saveTask({ title: 'Renew insurance', assignees: [], repeat: 'none' });
     const id = t.ok ? t.value : '';
@@ -196,6 +213,27 @@ describe('documents and profile numbers', () => {
     expect(store().nudgeTask(id, now).ok).toBe(true);
     expect(store().nudgeTask(id, now + 3_600_000).ok).toBe(false);
     expect(store().nudgeTask(id, now + 86_400_001).ok).toBe(true);
+  });
+
+  it('a repeating task comes round again once it is done, only once', () => {
+    // Seen on a tester: "Repeat: monthly" was saved but nothing ever came round again.
+    const t = store().saveTask({ title: 'Pay the maid', assignees: [], repeat: 'monthly', dueAt: '2026-12-04T18:00' });
+    const id = t.ok ? t.value : '';
+    const copies = () => family().tasks.filter((x) => x.title === 'Pay the maid' && !x.deletedAt);
+    store().setTaskDone(id, true);
+    expect(copies()).toHaveLength(2);
+    const next = copies().find((x) => x.id !== id);
+    expect(next?.done).toBe(false);
+    expect(next?.repeat).toBe('monthly');
+    expect(next?.dueAt && next.dueAt > '2026-12-04T18:00').toBe(true);
+    // Reopened and ticked again: still one next task.
+    store().setTaskDone(id, false);
+    store().setTaskDone(id, true);
+    expect(copies()).toHaveLength(2);
+    // A one-off task just ends.
+    const once = store().saveTask({ title: 'Buy a gas cylinder', assignees: [], repeat: 'none', dueAt: '2026-12-04T18:00' });
+    store().setTaskDone(once.ok ? once.value : '', true);
+    expect(family().tasks.filter((x) => x.title === 'Buy a gas cylinder')).toHaveLength(1);
   });
 });
 

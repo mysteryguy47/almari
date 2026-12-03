@@ -49,6 +49,23 @@ function friendly(error: { message?: string; code?: string; status?: number } | 
   return text || 'Something went wrong. Try again.';
 }
 
+/** Whether Almari's server answers within a few seconds. */
+async function serverReachable(timeoutMs = 5000): Promise<boolean> {
+  const base = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  if (!base) return true; // not configured: let the sign-in report that itself
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    // Any answer, even 401, means the server was reached.
+    await fetch(`${base.replace(/\/+$/, '')}/auth/v1/health`, { signal: controller.signal, headers: { apikey: process.env.EXPO_PUBLIC_SUPABASE_KEY ?? '' } });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---------------------------------------------------------------- after any sign-in
 
 const providersOf = (user: User): string[] => [
@@ -218,6 +235,9 @@ export async function signInWithGoogle(): Promise<GoogleOutcome> {
     const { error } = await supabase().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${appOrigin()}/auth/callback`, queryParams } });
     return error ? { status: 'error', message: friendly(error) } : { status: 'redirecting' };
   }
+  // Making the Google link needs no network, so offline the browser used to open onto nothing (seen on a
+  // tester in airplane mode). Ask the server first and say plainly when there is no internet.
+  if (!(await serverReachable())) return { status: 'error', message: 'No internet. Signing in needs a connection; once you are in, Almari works offline.' };
   const { data, error } = await supabase().auth.signInWithOAuth({
     provider: 'google',
     options: { redirectTo: NATIVE_REDIRECT, skipBrowserRedirect: true, queryParams },

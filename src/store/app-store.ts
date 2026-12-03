@@ -31,6 +31,7 @@ import { removeFile } from './files';
 import { kv } from './kv';
 import { batchedStorage } from './persist-storage';
 import { hashSecret, newId, newSalt } from './secrets';
+import { nextRepeatDue } from '@/domain/dates';
 
 export const RECENTLY_DELETED_DAYS = 30;
 
@@ -240,6 +241,25 @@ function dropPersonalItems(family: Family, memberId: ID) {
   family.notes = keep(family.notes);
 }
 
+/**
+ * Removing a profile member (a child, an elder, a pet: someone who does not
+ * open the app) puts the papers and numbers kept for them in Recently
+ * deleted, files and all, for 30 days, as the remove sheet says. Before, they
+ * were wiped at once along with their files.
+ */
+function binPersonalItems(family: Family, memberId: ID, by: ID) {
+  const now = Date.now();
+  const collections = [family.documents, family.logins, family.bankAccounts, family.cards, family.notes] as { ownerId?: ID; deletedAt?: number; deletedBy?: ID }[][];
+  for (const items of collections) {
+    for (const item of items) {
+      if (item.ownerId === memberId && !item.deletedAt) {
+        item.deletedAt = now;
+        item.deletedBy = by;
+      }
+    }
+  }
+}
+
 function freshDevice(theme: ThemePref = 'system'): Device {
   return { theme, pinFailures: 0, biometrics: false, seenPrototypeNote: false, deviceId: newId() };
 }
@@ -446,7 +466,9 @@ export const useApp = create<AppState>()(
           if (!check.needsApproval) {
             onFamily((f, by) => {
               const member = findMember(f, memberId);
-              dropPersonalItems(f, memberId);
+              // The family kept these papers for them: they wait in Recently deleted. Anyone with an account takes their own along.
+              if (member?.kind === 'profile') binPersonalItems(f, memberId, by);
+              else dropPersonalItems(f, memberId);
               f.members = f.members.filter((m) => m.id !== memberId);
               log(f, by, 'member', `removed ${member?.fullName ?? 'a member'}`);
             });
@@ -706,10 +728,12 @@ export const useApp = create<AppState>()(
 
         restoreItem(collection, id) {
           onFamily((family, viewer) => {
-            const item = ((family[collection] ?? []) as { id: ID; deletedAt?: number; deletedBy?: ID }[]).find((i) => i.id === id);
+            const item = ((family[collection] ?? []) as { id: ID; deletedAt?: number; deletedBy?: ID; ownerId?: ID }[]).find((i) => i.id === id);
             if (!item || !item.deletedAt) return;
             item.deletedAt = undefined;
             item.deletedBy = undefined;
+            // Back after its person was removed from the family: it becomes a family paper.
+            if (item.ownerId && !findMember(family, item.ownerId)) item.ownerId = undefined;
             log(family, viewer, 'restored', `restored ${itemTitle(family, collection, id)}`);
           });
         },
@@ -785,6 +809,17 @@ export const useApp = create<AppState>()(
             task.doneAt = done ? Date.now() : undefined;
             task.doneBy = done ? viewer : undefined;
             log(family, viewer, 'task', `${done ? 'finished' : 'reopened'} ${task.title}`);
+            // A repeating task comes round again: the next one is made once, even if this is ticked twice.
+            const nextDue = done && !family.tasks.some((t) => t.id === task.nextTaskId && !t.deletedAt) ? nextRepeatDue(task.dueAt, task.repeat) : undefined;
+            if (nextDue) {
+              const nextId = newId();
+              family.tasks.push({
+                id: nextId, title: task.title, note: task.note, assignees: [...task.assignees], dueAt: nextDue, repeat: task.repeat,
+                linkedDocId: task.linkedDocId, done: false, createdAt: Date.now(), createdBy: viewer,
+              });
+              task.nextTaskId = nextId;
+              log(family, viewer, 'task', `${task.title} comes round again on ${nextDue.slice(0, 10)}`);
+            }
           });
         },
 

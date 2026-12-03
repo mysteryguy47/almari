@@ -1,5 +1,5 @@
 import {
-  addDays, addMonths, ageFrom, daysUntil, dueTimeToday, formatDate, formatDateTime, nowLocalISO, parseISODate, readDateBoxes, relativeDays,
+  addDays, addMonths, ageFrom, nextRepeatDue, daysUntil, dueTimeToday, formatDate, formatDateTime, nowLocalISO, parseISODate, readDateBoxes, relativeDays,
 } from '../dates';
 import { NOW } from './factory';
 
@@ -73,5 +73,16 @@ describe('dates', () => {
     expect(readDateBoxes('28', '11', '2026', dob)).toEqual({ value: '2026-11-28' });
     // An expiry date may be years ahead.
     expect(readDateBoxes('15', '08', '2030', { now })).toEqual({ value: '2030-08-15' });
+  });
+
+  it('brings a repeating task round again, after now', () => {
+    const now = new Date(2026, 11, 3, 19, 0);
+    expect(nextRepeatDue('2026-12-04T18:00', 'monthly', now)).toBe('2027-01-04T18:00');
+    expect(nextRepeatDue('2026-08-31T10:00', 'half-yearly', now)).toBe('2027-02-28T10:00');
+    expect(nextRepeatDue('2026-01-12T12:00', 'yearly', now)).toBe('2027-01-12T12:00');
+    // Done months late: skips ahead to the first one still to come.
+    expect(nextRepeatDue('2026-06-15T09:00', 'monthly', now)).toBe('2026-12-15T09:00');
+    expect(nextRepeatDue('2026-12-04T18:00', 'none', now)).toBeUndefined();
+    expect(nextRepeatDue(undefined, 'monthly', now)).toBeUndefined();
   });
 });
