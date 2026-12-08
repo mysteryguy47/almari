@@ -235,6 +235,43 @@ describe('documents and profile numbers', () => {
     store().setTaskDone(once.ok ? once.value : '', true);
     expect(family().tasks.filter((x) => x.title === 'Buy a gas cylinder')).toHaveLength(1);
   });
+
+  it('reopening a repeating task takes back its next copy, unless someone changed that copy', () => {
+    // Seen on a tester: ticked by mistake, unticked, and two "life certificate" tasks stayed open.
+    const t = store().saveTask({ title: 'Life certificate', assignees: [], repeat: 'yearly', dueAt: '2026-12-26T11:00' });
+    const id = t.ok ? t.value : '';
+    const open = () => family().tasks.filter((x) => x.title === 'Life certificate' && !x.done && !x.deletedAt);
+    store().setTaskDone(id, true);
+    store().setTaskDone(id, false);
+    expect(open().map((x) => x.id)).toEqual([id]);
+    expect(family().tasks.find((x) => x.id === id)?.nextTaskId).toBeUndefined();
+    // The next copy was edited before the undo: it is kept.
+    store().setTaskDone(id, true);
+    const nextId = family().tasks.find((x) => x.id === id)?.nextTaskId ?? '';
+    const next = family().tasks.find((x) => x.id === nextId);
+    store().saveTask({ id: nextId, title: 'Life certificate', assignees: [], repeat: 'yearly', dueAt: '2027-11-30T11:00', note: next?.note });
+    store().setTaskDone(id, false);
+    expect(open()).toHaveLength(2);
+  });
+
+  it('a deleted task waits in Recently deleted and comes back', () => {
+    const t = store().saveTask({ title: 'Book the plumber', assignees: [], repeat: 'none' });
+    const id = t.ok ? t.value : '';
+    store().deleteTask(id);
+    const gone = family().tasks.find((x) => x.id === id);
+    expect(gone?.deletedAt).toBeDefined();
+    expect(gone?.deletedBy).toBeDefined();
+    store().restoreTask(id);
+    expect(family().tasks.find((x) => x.id === id)?.deletedAt).toBeUndefined();
+    expect(family().activity[0].text).toBe('restored the task Book the plumber');
+  });
+
+  it('deleting a contact is written in the activity log', () => {
+    const id = store().saveContact({ name: 'Sharma ji', role: 'Plumber', phone: '+91 98765 01234' });
+    store().deleteContact(id);
+    expect(family().contacts.some((c) => c.id === id)).toBe(false);
+    expect(family().activity[0].text).toBe('removed Sharma ji from Kaam ke numbers');
+  });
 });
 
 describe('removing a member needs a second member', () => {

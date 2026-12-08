@@ -168,6 +168,13 @@ export default function AddDocument() {
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
   const members = family.members.filter((m) => m.status !== 'memorial');
+  // The number filled in from a person's profile (PAN, Aadhaar…) belongs to that person:
+  // choosing someone else swaps it for theirs, or clears it. A number typed by hand stays.
+  const knownNumber = (who: string) => (template?.profileId && who !== FAMILY ? findMember(family, who)?.ids[template.profileId] : undefined) ?? '';
+  const changeOwner = (next: string) => {
+    if (!existing && template?.profileId && number.trim() === knownNumber(ownerId).trim()) setNumber(knownNumber(next));
+    setOwnerId(next);
+  };
 
   if (!template) {
     return (
@@ -302,7 +309,10 @@ export default function AddDocument() {
 
   const saveVersion = async () => {
     setTried(true);
-    if (!twin || checks.files.level === 'error' || checks.label.level === 'error') return;
+    if (!twin) return;
+    // The message sits by the field; the toast says it wherever the screen is scrolled.
+    const problem = [checks.files, checks.label].find((c) => c.level === 'error');
+    if (problem) return toast(problem.message ?? 'Something is missing', { tone: 'warn' });
     if (docVersions(twin).length >= MAX_VERSIONS) return toast(`Up to ${MAX_VERSIONS} versions of one paper. Remove an old one first.`, { tone: 'warn' });
     setSaving(true);
     try {
@@ -322,7 +332,8 @@ export default function AddDocument() {
     if (versionMode) return saveVersion();
     setTried(true);
     if (checks.files.level === 'error') setFileError(undefined);
-    if ([checks.title, checks.description, checks.files].some((c) => c.level === 'error')) return;
+    const problem = [checks.files, checks.title, checks.description].find((c) => c.level === 'error');
+    if (problem) return toast(problem.message ?? 'Something is missing', { tone: 'warn' });
     if (dateProblem.issue || dateProblem.expiry) return setMoreOpen(true);
     if (editingClash && twin) {
       return toast(`${owner ? `${displayName(owner)} already has` : 'There is already'} ${nameInSentence(template.name)} saved. Open it and add this as a version.`, { tone: 'warn' });
@@ -436,7 +447,7 @@ export default function AddDocument() {
       >
         {!addingVersion && !common ? (
           <Section title="For whom" required>
-            <MemberPicker members={members} value={[ownerId]} onChange={(v) => setOwnerId(v[0] ?? viewerId)} testID="owner" />
+            <MemberPicker members={members} value={[ownerId]} onChange={(v) => changeOwner(v[0] ?? viewerId)} testID="owner" />
           </Section>
         ) : null}
         <Card style={styles.twin}>
@@ -519,7 +530,7 @@ export default function AddDocument() {
       {!common ? (
         <Section title="For whom" required>
           <MemberPicker members={members} value={[ownerId]} onChange={(v) => {
-            setOwnerId(v[0] ?? viewerId);
+            changeOwner(v[0] ?? viewerId);
             if (template.perAccount) setAccountId(undefined);
           }} allowFamily={template.id === 'custom'} testID="owner" />
         </Section>

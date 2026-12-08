@@ -1,5 +1,5 @@
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
@@ -42,13 +42,13 @@ export default function TaskScreen() {
   const [linkedDocId, setLinkedDocId] = useState<string | undefined>(task?.linkedDocId ?? docParam);
   const [tried, setTried] = useState(false);
 
-  const docs = useMemo(() => {
-    if (!ctx) return [];
-    return visibleTo(ctx.family, ctx.viewerId, ctx.family.documents).filter((d) => d.expiryDate).sort((a, b) => (a.expiryDate ?? '').localeCompare(b.expiryDate ?? '')).slice(0, 12);
-  }, [ctx]);
-
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
+  const visibleDocs = visibleTo(family, viewerId, family.documents);
+  const soonest = visibleDocs.filter((d) => d.expiryDate).sort((a, b) => (a.expiryDate ?? '').localeCompare(b.expiryDate ?? '')).slice(0, 12);
+  // The paper this task is already about stays a choice, even with no expiry or further off.
+  const linkedDoc = visibleDocs.find((d) => d.id === (task?.linkedDocId ?? docParam));
+  const docs = linkedDoc && !soonest.includes(linkedDoc) ? [linkedDoc, ...soonest] : soonest;
   if (id !== 'new' && !task) return <Redirect href="/todo" />;
   const people = activeAccountMembers(family).concat(family.members.filter((m) => m.kind === 'account' && m.status === 'invited'));
 

@@ -10,12 +10,13 @@ import { RECENTLY_DELETED_DAYS, useApp, type Collection } from '@/store/app-stor
 import { useCtx } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 
-type Gone = { collection: Collection; id: ID; title: string; deletedAt: number; deletedBy?: ID };
+type Gone = { collection: Collection | 'tasks'; id: ID; title: string; deletedAt: number; deletedBy?: ID };
 
 /** Anything deleted waits here for 30 days, and anyone in the family can bring it back. */
 export default function RecentlyDeleted() {
   const ctx = useCtx();
   const restoreItem = useApp((s) => s.restoreItem);
+  const restoreTask = useApp((s) => s.restoreTask);
   const [now] = useState(Date.now);
   const items = useMemo(() => {
     if (!ctx) return [];
@@ -34,6 +35,9 @@ export default function RecentlyDeleted() {
     take('cards', f.cards, (d: { bank: string }) => `${d.bank} card`);
     take('notes', f.notes, (d: { title: string }) => d.title);
     take('vehicles', f.vehicles ?? [], (d: { name: string }) => d.name);
+    for (const t of f.tasks) {
+      if (t.deletedAt) out.push({ collection: 'tasks', id: t.id, title: `Task: ${t.title}`, deletedAt: t.deletedAt, deletedBy: t.deletedBy });
+    }
     return out.sort((a, b) => b.deletedAt - a.deletedAt);
   }, [ctx]);
   if (!ctx) return <Redirect href="/" />;
@@ -41,7 +45,7 @@ export default function RecentlyDeleted() {
   return (
     <Screen title="Recently deleted" subtitle={`Kept for ${RECENTLY_DELETED_DAYS} days`} testID="deleted">
       {items.length === 0 ? (
-        <EmptyState icon="Trash" title="Nothing here" line="Deleted papers wait here for 30 days, in case." />
+        <EmptyState icon="Trash" title="Nothing here" line="Deleted papers and tasks wait here for 30 days, in case." />
       ) : (
         <Card padded={false}>
           {items.map((it, i) => {
@@ -55,7 +59,7 @@ export default function RecentlyDeleted() {
                 tint="sindoor"
                 divider={i > 0}
                 chevron={false}
-                right={<Button label="Restore" size="md" variant="secondary" full={false} onPress={() => { restoreItem(it.collection, it.id); toast(`Restored ${it.title}`, { tone: 'success' }); }} />}
+                right={<Button label="Restore" size="md" variant="secondary" full={false} onPress={() => { if (it.collection === 'tasks') restoreTask(it.id); else restoreItem(it.collection, it.id); toast(`Restored ${it.title}`, { tone: 'success' }); }} />}
               />
             );
           })}

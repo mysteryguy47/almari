@@ -144,6 +144,15 @@ describe('when reminders fire', () => {
       expect(hour >= 8 && hour < 22).toBe(true);
     }
   });
+
+  it('leaves out a time earlier today that has already gone by', () => {
+    // Seen on a tester at 11:41: "Coming up" still listed today's 9:00 am reminder.
+    const f = family({ tasks: [task('t1', { title: 'Renew', assignees: ['papa'], dueAt: '2026-11-14T18:00' })] });
+    const morning = plannedNotifications(f, 'papa', new Date(2026, 10, 14, 8, 0)).map((p) => p.at);
+    const noon = plannedNotifications(f, 'papa', new Date(2026, 10, 14, 11, 41)).map((p) => p.at);
+    expect(morning).toEqual(['2026-11-14T09:00']);
+    expect(noon).toEqual([]);
+  });
 });
 
 describe('phone notifications', () => {

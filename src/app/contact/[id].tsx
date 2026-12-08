@@ -7,6 +7,8 @@ import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
 import { goBack, Screen, Section } from '@/components/Layout';
 import { countFilled, More } from '@/components/More';
+import { Sheet } from '@/components/Sheet';
+import { SlideToConfirm } from '@/components/SlideToConfirm';
 import { checkPhone, checkRequiredText } from '@/domain/validation';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
@@ -27,6 +29,7 @@ export default function ContactScreen() {
   const [phone, setPhone] = useState(c?.phone ?? '+91 ');
   const [notes, setNotes] = useState(c?.notes ?? '');
   const [tried, setTried] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   if (!ctx) return <Redirect href="/" />;
 
   const checks = { name: checkRequiredText(name, 'Name', 60), phone: checkRequiredText(phone.replace('+91', ''), 'Number', 20) };
@@ -52,16 +55,22 @@ export default function ContactScreen() {
         <TextField label="Notes" value={notes} onChangeText={setNotes} multiline max={200} placeholder="Clinic timings, account number with them…" />
       </More>
       {c ? (
-        <Button
-          label="Delete"
-          icon="Trash"
-          variant="danger"
-          onPress={() => {
-            deleteContact(c.id);
-            toast('Deleted');
-            goBack();
-          }}
-        />
+        <>
+          <Button label="Delete" icon="Trash" variant="danger" onPress={() => setConfirmDelete(true)} testID="contact-delete" />
+          <Sheet visible={confirmDelete} onClose={() => setConfirmDelete(false)} title={`Delete ${c.name}?`} subtitle="The number and notes go for everyone in the family.">
+            <SlideToConfirm
+              label="Slide to delete"
+              tone="sindoor"
+              testID="slide-delete-contact"
+              onConfirm={() => {
+                setConfirmDelete(false);
+                deleteContact(c.id);
+                toast(`Deleted ${c.name}`);
+                goBack();
+              }}
+            />
+          </Sheet>
+        </>
       ) : null}
     </Screen>
   );

@@ -15,6 +15,7 @@ import {
   daysBetween,
   daysInMonth,
   formatDate,
+  nowLocalISO,
   parseISODate,
   toISODate,
   ymdFromDate,
@@ -247,7 +248,9 @@ export function plannedNotifications(family: Family, viewerId: ID, now: Date = n
     }
   }
 
-  return out.sort((a, b) => a.at.localeCompare(b.at));
+  // A time earlier today has gone by: it will not be sent, so it is not "coming up".
+  const nowISO = nowLocalISO(now);
+  return out.filter((p) => p.at > nowISO).sort((a, b) => a.at.localeCompare(b.at));
 }
 
 /**

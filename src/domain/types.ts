@@ -268,6 +268,7 @@ export interface Task {
   /** A repeating task, once done: the task made for its next time round (so it is made once). */
   nextTaskId?: ID;
   deletedAt?: number;
+  deletedBy?: ID;
   history?: EditHistory[];
 }
 

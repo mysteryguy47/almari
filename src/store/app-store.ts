@@ -31,7 +31,7 @@ import { removeFile } from './files';
 import { kv } from './kv';
 import { batchedStorage } from './persist-storage';
 import { hashSecret, newId, newSalt } from './secrets';
-import { nextRepeatDue } from '@/domain/dates';
+import { formatDate, nextRepeatDue } from '@/domain/dates';
 
 export const RECENTLY_DELETED_DAYS = 30;
 
@@ -809,6 +809,17 @@ export const useApp = create<AppState>()(
             task.doneAt = done ? Date.now() : undefined;
             task.doneBy = done ? viewer : undefined;
             log(family, viewer, 'task', `${done ? 'finished' : 'reopened'} ${task.title}`);
+            // Reopened (Undo, or ticked by mistake): the next time round it made goes again,
+            // unless someone has already done, edited or nudged it.
+            if (!done && task.nextTaskId) {
+              const next = family.tasks.find((t) => t.id === task.nextTaskId);
+              const untouched = next && !next.done && !next.deletedAt && !next.lastNudgedAt && !next.history?.length
+                && next.title === task.title && next.note === task.note && next.repeat === task.repeat && next.linkedDocId === task.linkedDocId
+                && next.assignees.join() === task.assignees.join()
+                && next.dueAt === nextRepeatDue(task.dueAt, task.repeat, new Date(next.createdAt));
+              if (untouched) family.tasks = family.tasks.filter((t) => t.id !== next.id);
+              if (untouched || !next) task.nextTaskId = undefined;
+            }
             // A repeating task comes round again: the next one is made once, even if this is ticked twice.
             const nextDue = done && !family.tasks.some((t) => t.id === task.nextTaskId && !t.deletedAt) ? nextRepeatDue(task.dueAt, task.repeat) : undefined;
             if (nextDue) {
@@ -818,7 +829,7 @@ export const useApp = create<AppState>()(
                 linkedDocId: task.linkedDocId, done: false, createdAt: Date.now(), createdBy: viewer,
               });
               task.nextTaskId = nextId;
-              log(family, viewer, 'task', `${task.title} comes round again on ${nextDue.slice(0, 10)}`);
+              log(family, viewer, 'task', `set the next ${task.title} for ${formatDate(nextDue)}`);
             }
           });
         },
@@ -840,14 +851,18 @@ export const useApp = create<AppState>()(
             const task = family.tasks.find((t) => t.id === id);
             if (!task) return;
             task.deletedAt = Date.now();
+            task.deletedBy = viewer;
             log(family, viewer, 'deleted', `deleted the task ${task.title}`);
           });
         },
 
         restoreTask(id) {
-          onFamily((family) => {
+          onFamily((family, viewer) => {
             const task = family.tasks.find((t) => t.id === id);
-            if (task) task.deletedAt = undefined;
+            if (!task || !task.deletedAt) return;
+            task.deletedAt = undefined;
+            task.deletedBy = undefined;
+            log(family, viewer, 'restored', `restored the task ${task.title}`);
           });
         },
 
@@ -867,8 +882,11 @@ export const useApp = create<AppState>()(
         },
 
         deleteContact(id) {
-          onFamily((family) => {
+          onFamily((family, viewer) => {
+            const contact = family.contacts.find((c) => c.id === id);
+            if (!contact) return;
             family.contacts = family.contacts.filter((c) => c.id !== id);
+            log(family, viewer, 'deleted', `removed ${contact.name} from Kaam ke numbers`);
           });
         },
 
