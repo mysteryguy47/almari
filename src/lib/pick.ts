@@ -15,8 +15,11 @@ function stamp(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-/** A temporary name a picker made up, like "05ebd93b-7ac8-44b3-a482-412aff0cf5aa.jpg": no use to a person. */
-const MADE_UP_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.\w+)?$/i;
+/**
+ * A name a picker made up: "05ebd93b-7ac8-44b3-a482-412aff0cf5aa.jpg", or the bare
+ * media number Android's photo picker hands back ("28.jpg"). No use to a person.
+ */
+const MADE_UP_NAME = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+)(\.\w+)?$/i;
 
 function fromImageAsset(asset: ImagePicker.ImagePickerAsset, fallbackName: string, { fromCamera = false } = {}): PickedFile {
   const mime = asset.mimeType ?? 'image/jpeg';

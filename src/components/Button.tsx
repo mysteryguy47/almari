@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import type { IconName } from '@/domain/icons';
@@ -20,8 +21,18 @@ export interface ButtonProps {
   testID?: string;
 }
 
+/** Taps closer together than this count once: a quick double tap on Save made two (or three) copies. */
+export const REPEAT_TAP_MS = 800;
+
 export function Button({ label, onPress, variant = 'primary', icon, size = 'lg', disabled, loading, full = true, testID }: ButtonProps) {
   const { palette } = useTheme();
+  const lastPress = useRef(0);
+  const press = () => {
+    const now = Date.now();
+    if (now - lastPress.current < REPEAT_TAP_MS) return;
+    lastPress.current = now;
+    onPress();
+  };
   const colors = {
     primary: { bg: palette.accent, fg: 'onAccent' as const, border: palette.accent },
     secondary: { bg: palette.surface, fg: 'ink' as const, border: palette.line },
@@ -31,7 +42,7 @@ export function Button({ label, onPress, variant = 'primary', icon, size = 'lg',
   return (
     <Pressy
       testID={testID}
-      onPress={onPress}
+      onPress={press}
       disabled={disabled || loading}
       hapticOnPress
       accessibilityLabel={label}

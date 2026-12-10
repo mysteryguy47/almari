@@ -56,7 +56,6 @@ export default function Emergency() {
           </Card>
         );
       })}
-      <T variant="small" color="ink3">A printable wallet card comes with the full app.</T>
     </Screen>
   );
 }

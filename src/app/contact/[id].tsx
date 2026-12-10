@@ -6,6 +6,7 @@ import { Chip } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
 import { goBack, Screen, Section } from '@/components/Layout';
+import { NotFound } from '@/components/ItemBits';
 import { countFilled, More } from '@/components/More';
 import { Sheet } from '@/components/Sheet';
 import { SlideToConfirm } from '@/components/SlideToConfirm';
@@ -31,6 +32,13 @@ export default function ContactScreen() {
   const [tried, setTried] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   if (!ctx) return <Redirect href="/" />;
+  if (id !== 'new' && !c) {
+    return (
+      <Screen title="Kaam ka number" testID="contact">
+        <NotFound />
+      </Screen>
+    );
+  }
 
   const checks = { name: checkRequiredText(name, 'Name', 60), phone: checkRequiredText(phone.replace('+91', ''), 'Number', 20) };
   const save = () => {

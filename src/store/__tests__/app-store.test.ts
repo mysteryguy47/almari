@@ -341,3 +341,12 @@ describe('saving on this device', () => {
     expect(store().device.deviceId).not.toBe(before);
   });
 });
+
+describe('version labels in the activity log', () => {
+  it('keep capitals that matter', () => {
+    const { inSentence } = jest.requireActual('../app-store');
+    expect(inSentence('Attested by CA')).toBe('attested by CA');
+    expect(inSentence('Self-attested copy')).toBe('self-attested copy');
+    expect(inSentence('PVC card')).toBe('PVC card');
+  });
+});

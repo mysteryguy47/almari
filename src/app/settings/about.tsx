@@ -1,3 +1,5 @@
+import * as Application from 'expo-application';
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { Platform, StyleSheet, View } from 'react-native';
 
@@ -6,6 +8,13 @@ import { Stamp } from '@/components/Bits';
 import { Card, Row, Screen, Section } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { space } from '@/theme/tokens';
+
+/** "Version 1.0.0 (build 11)": what to quote when something goes wrong. The web has no build number. */
+function versionLine(): string {
+  const version = Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? '';
+  const build = Application.nativeBuildVersion;
+  return `Version ${version}${build ? ` (build ${build})` : ''}`;
+}
 
 const LOCKED = [
   'Every paper, number, password and file is encrypted on your device before it is saved or sent, with keys that never leave your family’s devices (libsodium: XChaCha20-Poly1305 and X25519).',
@@ -32,6 +41,7 @@ export default function About() {
         <T variant="title">Almari</T>
         <T variant="small" color="ink2">Ghar ke saare kaagaz, ek jagah.</T>
         <Stamp text="Beta · 2026" />
+        <T variant="small" color="ink3" selectable testID="about-version">{versionLine()}</T>
       </View>
       <Section title="How your papers are locked">
         <Card style={styles.list}>{LOCKED.map((w) => <T key={w} variant="small">• {w}</T>)}</Card>

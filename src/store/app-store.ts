@@ -33,6 +33,16 @@ import { batchedStorage } from './persist-storage';
 import { hashSecret, newId, newSalt } from './secrets';
 import { formatDate, nextRepeatDue } from '@/domain/dates';
 
+/** A label mid-sentence: "Self-attested copy" → "self-attested copy", but "PVC card" and "Attested by CA" keep their capitals. */
+export function inSentence(label: string): string {
+  return /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
+}
+
+/** "a self-attested copy", "an old copy". */
+function withArticle(words: string): string {
+  return `${/^[aeiou]/i.test(words) ? 'an' : 'a'} ${words}`;
+}
+
 export const RECENTLY_DELETED_DAYS = 30;
 
 export interface Device {
@@ -625,7 +635,7 @@ export const useApp = create<AppState>()(
             doc.versions = [...docVersions(doc), { id: versionId, label: name, addedAt: now, addedBy: viewer }];
             doc.files = [...doc.files, ...files.map((f) => ({ ...f, versionId }))];
             doc.updatedAt = now;
-            log(family, viewer, 'changed', `added a ${name.toLowerCase()} version of ${doc.title}`);
+            log(family, viewer, 'changed', `added ${withArticle(inSentence(name))} version of ${doc.title}`);
           });
           return versionId;
         },
@@ -637,7 +647,7 @@ export const useApp = create<AppState>()(
             if (!doc || !version || !files.length) return;
             doc.files = [...doc.files, ...files.map((f) => ({ ...f, versionId: versionId === MAIN_VERSION ? undefined : versionId }))];
             doc.updatedAt = Date.now();
-            log(family, viewer, 'changed', `added ${files.length === 1 ? 'a page' : `${files.length} pages`} to the ${version.label.toLowerCase()} version of ${doc.title}`);
+            log(family, viewer, 'changed', `added ${files.length === 1 ? 'a page' : `${files.length} pages`} to the ${inSentence(version.label)} version of ${doc.title}`);
           });
         },
 
@@ -677,7 +687,7 @@ export const useApp = create<AppState>()(
             doc.files = files;
             doc.versions = versions.length > 1 || versions[0].label !== 'Original' ? versions : undefined;
             doc.updatedAt = Date.now();
-            log(family, viewer, 'changed', `removed the ${target.label.toLowerCase()} version of ${doc.title}`);
+            log(family, viewer, 'changed', `removed the ${inSentence(target.label)} version of ${doc.title}`);
           });
         },
 

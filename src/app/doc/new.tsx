@@ -362,7 +362,8 @@ export default function AddDocument() {
         files,
       });
       haptic.success();
-      toast(existing ? (renew ? 'Renewed. The reminder starts again.' : 'Saved') : 'Saved. Safe in the almari.', { tone: 'success' });
+      const renewedLine = expiryDate ? 'Renewed. The reminder starts again.' : 'Renewed. Add its new date under More to get a reminder.';
+      toast(existing ? (renew ? renewedLine : 'Saved') : 'Saved. Safe in the almari.', { tone: 'success' });
       router.replace(`/doc/${id}`);
       // A date that will remind them: the moment to ask for notifications, once.
       if (expiryDate && !family.isSample) void askOnceForReminders();
