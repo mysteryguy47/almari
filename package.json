@@ -5,13 +5,24 @@
   "dependencies": {
     "@expo-google-fonts/anek-latin": "^0.4.2",
     "@expo-google-fonts/eczar": "^0.4.1",
+    "@expo-google-fonts/noto-sans-bengali": "^0.4.4",
+    "@expo-google-fonts/noto-sans-devanagari": "^0.4.2",
+    "@expo-google-fonts/noto-sans-gujarati": "^0.4.2",
+    "@expo-google-fonts/noto-sans-gurmukhi": "^0.4.1",
+    "@expo-google-fonts/noto-sans-kannada": "^0.4.3",
+    "@expo-google-fonts/noto-sans-malayalam": "^0.4.2",
+    "@expo-google-fonts/noto-sans-oriya": "^0.4.2",
+    "@expo-google-fonts/noto-sans-tamil": "^0.4.3",
+    "@expo-google-fonts/noto-sans-telugu": "^0.4.2",
     "@expo/ui": "~58.0.27",
     "@infinitered/react-native-mlkit-core": "3.1.0",
     "@infinitered/react-native-mlkit-text-recognition": "^5.0.1",
     "@scure/bip39": "^2.4.0",
     "@supabase/supabase-js": "^2.119.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "expo": "~58.0.23",
     "expo-application": "~58.1.2",
+    "expo-asset": "~58.0.21",
     "expo-camera": "~58.0.14",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.15",
@@ -38,9 +49,11 @@
     "expo-symbols": "~58.0.4",
     "expo-system-ui": "~58.0.7",
     "expo-web-browser": "~58.0.7",
+    "fontkit": "3.0.0",
     "immer": "^11.2.9",
     "jsqr": "^1.4.0",
     "libsodium-wrappers": "^0.8.4",
+    "libsodium-wrappers-sumo": "^0.8.4",
     "lucide-react-native": "^1.70.0",
     "pdf-lib": "^1.17.1",
     "qrcode": "^1.5.4",
@@ -81,7 +94,8 @@
     "lint": "expo lint",
     "check": "npm run typecheck && npm run lint && npm test -- --silent",
     "test:backend": "jest -c jest.backend.config.js --runInBand",
-    "export:web": "expo export -p web"
+    "export:web": "expo export -p web",
+    "postinstall": "node scripts/copy-ocr.mjs"
   },
   "private": true,
   "jest": {
@@ -94,7 +108,7 @@
       "<rootDir>/tests/backend/"
     ],
     "transformIgnorePatterns": [
-      "node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|react-native-svg|lucide-react-native|zustand|immer|@scure/.*|@noble/.*))"
+      "node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|react-native-svg|lucide-react-native|zustand|immer|@scure/.*|@noble/.*|fontkit|restructure|unicode-trie|unicode-properties|dfa|fflate|brotli))"
     ],
     "moduleNameMapper": {
       "^@/assets/(.*)$": "<rootDir>/assets/$1",

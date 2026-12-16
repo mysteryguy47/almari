@@ -15,7 +15,7 @@ export const ICON_NAMES = [
   'Mail', 'MapPin', 'MessageCircle', 'Microscope', 'Minus', 'Moon', 'Newspaper', 'NotebookPen', 'Package',
   'Palette', 'PawPrint', 'PenLine', 'Phone', 'PiggyBank', 'Pill', 'Plane', 'PlugZap', 'Plus', 'Printer',
   'QrCode', 'Receipt', 'ReceiptText', 'RefreshCw', 'Repeat', 'RotateCcw', 'Router', 'Scale', 'ScanLine',
-  'School', 'ScrollText', 'Search', 'Send', 'Settings', 'Share2', 'Shield', 'ShieldCheck', 'Signature',
+  'School', 'ScrollText', 'Search', 'Send', 'Settings', 'Share', 'Share2', 'Shield', 'ShieldCheck', 'Signature',
   'Smartphone', 'Sofa', 'Sparkles', 'Sprout', 'Stamp', 'Stethoscope', 'StickyNote', 'Store', 'Sun', 'SunMoon',
   'Syringe', 'TestTube', 'Ticket', 'Tractor', 'Trash', 'TrendingUp', 'TriangleExclamationPoint', 'Truck', 'Tv',
   'Umbrella', 'Undo2', 'User', 'UserCheck', 'UserPlus', 'Users', 'Vault', 'Wallet', 'Wheat', 'Wifi', 'Wrench',

@@ -1,0 +1,139 @@
+{
+ "profile": "d-look",
+ "steps": [
+  [
+   "go",
+   "/task/new",
+   5000
+  ],
+  [
+   "type",
+   "task-title",
+   "Pay the electricity bill"
+  ],
+  [
+   "tap",
+   "task-has-due"
+  ],
+  [
+   "wait",
+   800
+  ],
+  [
+   "eval",
+   "(() => { const el = document.querySelector('[data-testid=\"task-date-day\"]'); return el && el.getAttribute('role') === 'slider' && el.tabIndex === 0 && el.getAttribute('aria-valuetext') && el.getAttribute('aria-label') === 'Day' ? 'ok: day wheel is a slider, value ' + el.getAttribute('aria-valuetext') : 'EXPECTED slider semantics, got ' + (el && el.outerHTML.slice(0, 200)); })()"
+  ],
+  [
+   "eval",
+   "(() => { document.querySelector('[data-testid=\"task-quick-nextWeek\"], [data-testid^=\"task-quick-\"]:last-of-type').focus(); return 'focused ' + (document.activeElement && document.activeElement.getAttribute('data-testid')); })()"
+  ],
+  [
+   "key",
+   "Tab"
+  ],
+  [
+   "wait",
+   300
+  ],
+  [
+   "eval",
+   "(document.activeElement && document.activeElement.getAttribute('data-testid')) === 'task-date-day' ? 'ok: Tab reaches the day wheel' : 'EXPECTED Tab to reach task-date-day, at ' + (document.activeElement && document.activeElement.getAttribute('data-testid'))"
+  ],
+  [
+   "eval",
+   "(() => { const el = document.querySelector('[data-testid=\"task-date-day\"]'); const s = getComputedStyle(el); return el.matches(':focus-visible') && s.outlineStyle === 'solid' ? 'ok: keyboard focus ring ' + s.outlineColor : 'EXPECTED a visible focus ring, got ' + s.outlineStyle; })()"
+  ],
+  [
+   "save",
+   "before",
+   "document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext')"
+  ],
+  [
+   "key",
+   "ArrowDown"
+  ],
+  [
+   "wait",
+   600
+  ],
+  [
+   "eval",
+   "(() => { const v = Number(document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext')); const b = Number('{{before}}'); return v === b + 1 || (v === 1 && b >= 28) ? 'ok: ArrowDown moved the day to ' + v : 'EXPECTED the next day after ' + b + ', got ' + v; })()"
+  ],
+  [
+   "key",
+   "ArrowUp"
+  ],
+  [
+   "wait",
+   600
+  ],
+  [
+   "eval",
+   "document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext') === '{{before}}' ? 'ok: ArrowUp moved it back' : 'EXPECTED {{before}}, got ' + document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext')"
+  ],
+  [
+   "key",
+   "End"
+  ],
+  [
+   "wait",
+   600
+  ],
+  [
+   "eval",
+   "Number(document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext')) >= 28 ? 'ok: End goes to the last day' : 'EXPECTED the last day'"
+  ],
+  [
+   "shot",
+   "m13-01-wheel-focus"
+  ],
+  [
+   "tap",
+   "task-date-type"
+  ],
+  [
+   "wait",
+   600
+  ],
+  [
+   "type",
+   "task-date-typed-DD",
+   "20"
+  ],
+  [
+   "type",
+   "task-date-typed-MM",
+   "3"
+  ],
+  [
+   "type",
+   "task-date-typed-YYYY",
+   "2027"
+  ],
+  [
+   "wait",
+   400
+  ],
+  [
+   "expect",
+   "Due Sat 20 Mar 2027"
+  ],
+  [
+   "shot",
+   "m13-02-typed-date"
+  ],
+  [
+   "tap",
+   "task-date-type"
+  ],
+  [
+   "wait",
+   800
+  ],
+  [
+   "eval",
+   "document.querySelector('[data-testid=\"task-date-year\"]').getAttribute('aria-valuetext') === '2027' && document.querySelector('[data-testid=\"task-date-month\"]').getAttribute('aria-valuetext') === 'Mar' ? 'ok: the wheels show the typed date' : 'EXPECTED Mar 2027 on the wheels'"
+  ]
+ ]
+}

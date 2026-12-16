@@ -42,18 +42,18 @@ export async function pickFromCamera(): Promise<PickResult> {
   return { files: [fromImageAsset(result.assets[0], `photo-${stamp()}.jpg`, { fromCamera: true })] };
 }
 
-/** Up to `limit` photos at once. */
+/** Up to `limit` photos at once (a browser may hand back more: all are returned, so the caller can say what was left out). */
 export async function pickFromPhotos(limit = 1): Promise<PickResult> {
   const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: 'images', quality: 0.8, allowsMultipleSelection: limit > 1, selectionLimit: limit, orderedSelection: true });
   if (result.canceled || !result.assets?.length) return null;
-  return { files: result.assets.slice(0, limit).map((a, i) => fromImageAsset(a, `photo-${stamp()}-${i + 1}.jpg`)) };
+  return { files: result.assets.map((a, i) => fromImageAsset(a, `photo-${stamp()}-${i + 1}.jpg`)) };
 }
 
-/** Up to `limit` files at once: PDF, Word, Excel, photos. */
+/** Files at once (PDF, Word, Excel, photos): several when `limit` is over 1, all returned. */
 export async function pickFromFiles(limit = 1): Promise<PickResult> {
   const result = await DocumentPicker.getDocumentAsync({ type: ACCEPTED_MIME_TYPES, copyToCacheDirectory: true, multiple: limit > 1 });
   if (result.canceled || !result.assets?.length) return null;
   return {
-    files: result.assets.slice(0, limit).map((asset) => ({ uri: asset.uri, name: asset.name, mime: asset.mimeType, size: asset.size ?? asset.file?.size, blob: asset.file })),
+    files: result.assets.map((asset) => ({ uri: asset.uri, name: asset.name, mime: asset.mimeType, size: asset.size ?? asset.file?.size, blob: asset.file })),
   };
 }

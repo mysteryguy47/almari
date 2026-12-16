@@ -11,7 +11,7 @@ import type { DocItem, Family, FileRef } from '@/domain/types';
 import { initCrypto, randomKey } from '@/lib/crypto';
 
 import type { CloudApi, PushRow } from '../api';
-import { kindsRefusedByServer, push, queueChanges, resetRefusedKinds, type Replica } from '../engine';
+import { kindsRefusedByServer, push, queueChanges, resealAll, resetRefusedKinds, type Replica } from '../engine';
 import { diffFamily, emptyFamily } from '../model';
 import { emptySync, type FamilySync } from '../types';
 
@@ -143,5 +143,82 @@ describe('pages that moved to another paper', () => {
     });
     await push(s.api, device, FAMILY);
     expect(s.removed).toEqual(['f3']);
+  });
+});
+
+describe('an answer this version does not understand (report L15)', () => {
+  it('keeps the item and its outbox entry, warns, and sends it again next sync', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let answer: string = 'throttled';
+    let calls = 0;
+    const api = {
+      push: async (_familyId: string, rows: PushRow[]) => {
+        calls++;
+        return rows.map((r) => (r.id === 'd2' ? { id: r.id, status: answer } : { id: r.id, status: 'ok', seq: calls * 10 }));
+      },
+      removeFiles: async () => undefined,
+    } as unknown as CloudApi;
+    device.edit((f) => {
+      f.documents.push(doc('d1', []), doc('d2', []));
+    });
+
+    await push(api, device, FAMILY);
+    expect(calls).toBe(1); // no busy loop over the held item
+    expect(device.family(FAMILY).documents.map((d) => d.id).sort()).toEqual(['d1', 'd2']);
+    expect(Object.keys(device.sync(FAMILY).outbox)).toEqual(['d2']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"throttled"'));
+
+    // An "ok" missing its sequence number is not trusted either.
+    answer = 'ok';
+    await push(api, device, FAMILY);
+    expect(Object.keys(device.sync(FAMILY).outbox)).toEqual(['d2']);
+
+    answer = 'gone';
+    await push(api, device, FAMILY);
+    expect(device.family(FAMILY).documents.map((d) => d.id)).toEqual(['d1']);
+    expect(device.sync(FAMILY).outbox).toEqual({});
+    warn.mockRestore();
+  });
+});
+
+describe('sealing again after the family key changed (report L14)', () => {
+  it('queues every family record with a new record key, and leaves private records and purges alone', () => {
+    device.updateSync(FAMILY, (s) => {
+      s.base = {
+        shared: { seq: 1, kind: 'document', data: doc('shared', []), ik: 'aWs=', visibleTo: null },
+        mine: { seq: 2, kind: 'document', data: doc('mine', []), ik: 'aWs=', visibleTo: 'user-1' },
+        gone: { seq: 3, kind: 'document', data: null, visibleTo: null },
+        editing: { seq: 4, kind: 'document', data: doc('editing', []), ik: 'aWs=', visibleTo: null },
+        purging: { seq: 5, kind: 'document', data: doc('purging', []), ik: 'aWs=', visibleTo: null },
+      };
+      s.outbox = {
+        editing: { kind: 'document', data: doc('editing', [], { title: 'Edited here' }), at: 1 },
+        purging: { kind: 'document', data: null, at: 2 },
+      };
+    });
+    expect(resealAll(device, FAMILY)).toBe(2);
+    const out = device.sync(FAMILY).outbox;
+    expect(Object.keys(out).sort()).toEqual(['editing', 'purging', 'shared']);
+    expect(out.shared.fresh).toBe(true);
+    expect(out.editing).toMatchObject({ fresh: true, data: { title: 'Edited here' } }); // the edit is kept
+    expect(out.purging.fresh).toBeUndefined();
+  });
+
+  it('a new record key is used once, then kept', async () => {
+    const s = server({ knowsVehicles: true });
+    device.edit((f) => {
+      f.documents.push(doc('d1', []));
+    });
+    await push(s.api, device, FAMILY);
+    const first = device.sync(FAMILY).base.d1.ik;
+    resealAll(device, FAMILY);
+    await push(s.api, device, FAMILY);
+    const second = device.sync(FAMILY).base.d1.ik;
+    expect(second).not.toBe(first);
+    device.edit((f) => {
+      f.documents[0].title = 'Again';
+    });
+    await push(s.api, device, FAMILY);
+    expect(device.sync(FAMILY).base.d1.ik).toBe(second);
   });
 });

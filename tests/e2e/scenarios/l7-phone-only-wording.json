@@ -1,0 +1,342 @@
+{
+ "profile": "l7-phone-only",
+ "fresh": true,
+ "steps": [
+  [
+   "go",
+   "/welcome",
+   6000
+  ],
+  [
+   "tap",
+   "no-account"
+  ],
+  [
+   "waitFor",
+   "About you",
+   10000
+  ],
+  [
+   "type",
+   "you-name",
+   "Kiran Test Das"
+  ],
+  [
+   "tap",
+   "you-continue"
+  ],
+  [
+   "waitFor",
+   "Name your family",
+   10000
+  ],
+  [
+   "tap",
+   "create-family"
+  ],
+  [
+   "waitFor",
+   "Who is in the family?",
+   20000
+  ],
+  [
+   "go",
+   "/",
+   5000
+  ],
+  [
+   "waitFor",
+   "Who is in the family?",
+   8000
+  ],
+  [
+   "eval",
+   "location.pathname === '/start/members' ? 'ok: back at step 3' : 'EXPECTED /start/members, at ' + location.pathname"
+  ],
+  [
+   "tap",
+   "members-continue"
+  ],
+  [
+   "waitFor",
+   "Who sees personal papers?",
+   8000
+  ],
+  [
+   "go",
+   "/",
+   5000
+  ],
+  [
+   "waitFor",
+   "Who sees personal papers?",
+   8000
+  ],
+  [
+   "eval",
+   "location.pathname === '/start/privacy' ? 'ok: back at step 4' : 'EXPECTED /start/privacy, at ' + location.pathname"
+  ],
+  [
+   "tap",
+   "privacy-continue"
+  ],
+  [
+   "waitFor",
+   "Set your app PIN",
+   8000
+  ],
+  [
+   "go",
+   "/",
+   5000
+  ],
+  [
+   "waitFor",
+   "Set your app PIN",
+   8000
+  ],
+  [
+   "eval",
+   "location.pathname === '/start/pin' ? 'ok: now the PIN' : 'EXPECTED /start/pin, at ' + location.pathname"
+  ],
+  [
+   "tap",
+   "set-pin-1"
+  ],
+  [
+   "tap",
+   "set-pin-9"
+  ],
+  [
+   "tap",
+   "set-pin-3"
+  ],
+  [
+   "tap",
+   "set-pin-7"
+  ],
+  [
+   "waitFor",
+   "Enter it once more",
+   5000
+  ],
+  [
+   "tap",
+   "set-pin-1"
+  ],
+  [
+   "tap",
+   "set-pin-9"
+  ],
+  [
+   "tap",
+   "set-pin-3"
+  ],
+  [
+   "tap",
+   "set-pin-7"
+  ],
+  [
+   "waitFor",
+   "Write these 12 words on paper",
+   5000
+  ],
+  [
+   "tap",
+   "recovery-saved"
+  ],
+  [
+   "waitFor",
+   "Your PIN is set.",
+   5000
+  ],
+  [
+   "tap",
+   "open-family"
+  ],
+  [
+   "waitFor",
+   "Namaste",
+   10000
+  ],
+  [
+   "go",
+   "/",
+   5000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "go",
+   "/settings",
+   5000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-9"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-7"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "waitFor",
+   "Settings",
+   8000
+  ],
+  [
+   "expect",
+   "No account: on this phone only"
+  ],
+  [
+   "expect",
+   "On this phone only. Nothing is sent to a server"
+  ],
+  [
+   "expectNot",
+   "Not synced yet"
+  ],
+  [
+   "shot",
+   "l7-01-settings"
+  ],
+  [
+   "go",
+   "/settings/families",
+   4000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-9"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-7"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "expectNot",
+   "stands alone"
+  ],
+  [
+   "expect",
+   "on this phone only"
+  ],
+  [
+   "shot",
+   "l7-02-families"
+  ],
+  [
+   "tap",
+   "start-another"
+  ],
+  [
+   "waitFor",
+   "Start another family",
+   8000
+  ],
+  [
+   "expect",
+   "Das'"
+  ],
+  [
+   "type",
+   "family-name",
+   "Second Ghar"
+  ],
+  [
+   "tap",
+   "create-family"
+  ],
+  [
+   "wait",
+   2500
+  ],
+  [
+   "go",
+   "/settings/families",
+   4000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-9"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-7"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "expect",
+   "Second Ghar"
+  ],
+  [
+   "eval",
+   "(document.body.innerText.match(/on this phone only/g)||[]).length === 2 ? 'ok: two phone-only families' : 'EXPECTED two families listed'"
+  ],
+  [
+   "shot",
+   "l7-03-two"
+  ]
+ ]
+}

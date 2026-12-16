@@ -1,0 +1,28 @@
+{
+ "profile": "m12-prod",
+ "fresh": true,
+ "base": "http://localhost:8090",
+ "steps": [
+  [
+   "go",
+   "/",
+   6000
+  ],
+  [
+   "eval",
+   "(() => { const f = performance.getEntriesByType('resource').map(r => r.name).filter(n => /\\.(woff2|ttf|otf)(\\?|$)/.test(n)); const woff2 = f.filter(n => /\\.woff2/.test(n)).length; return woff2 === 6 && f.length === 6 ? 'ok: the 6 app fonts came as WOFF2, no TrueType' : 'EXPECTED 6 WOFF2 fonts only, got ' + JSON.stringify(f.map(n => n.split('/').pop())); })()"
+  ],
+  [
+   "eval",
+   "(() => { const svgs = document.querySelectorAll('svg'); const empty = [...svgs].filter(s => !s.querySelector('path,circle,rect,line,polyline,polygon,ellipse')); return svgs.length > 5 && empty.length === 0 ? 'ok: ' + svgs.length + ' icons drawn' : 'EXPECTED drawn icons: ' + svgs.length + ' svgs, ' + empty.length + ' empty'; })()"
+  ],
+  [
+   "eval",
+   "(() => { const js = performance.getEntriesByType('resource').map(r => r.name).filter(n => /\\.js$/.test(n)).map(n => n.split('/').pop()); return js.some(n => /^(pdf|jsQR)-/.test(n)) ? 'UNEXPECTED PDF or QR code on the first visit: ' + js : 'ok: first visit loads only ' + js.map(n => n.split('-')[0]).join(', '); })()"
+  ],
+  [
+   "shot",
+   "m12-01-prod-home"
+  ]
+ ]
+}

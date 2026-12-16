@@ -2,7 +2,8 @@
  * Wheel pickers, like the iPhone's: scroll or tap to choose, the middle row
  * is the choice, rows above and below tilt away and fade. Used for task due
  * dates and times, and the family's year of establishment. Each column is an
- * "adjustable" control for screen readers (swipe up or down to change).
+ * "adjustable" control for screen readers (swipe up or down to change), and on
+ * the web a slider you can reach with Tab and turn with the arrow keys (report M13).
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
@@ -92,9 +93,34 @@ export function WheelColumn<V extends string | number>({
     if (i !== index) onChange(items[i].value);
   };
 
+  // The web: a real slider. Arrow keys move one, Page Up/Down five, Home/End to the ends.
+  const keys: Record<string, (() => void) | undefined> = {
+    ArrowUp: () => step(-1), ArrowLeft: () => step(-1), ArrowDown: () => step(1), ArrowRight: () => step(1),
+    PageUp: () => step(-5), PageDown: () => step(5), Home: () => step(-items.length), End: () => step(items.length),
+  };
+  const web = Platform.OS === 'web'
+    ? ({
+        role: 'slider',
+        tabIndex: 0,
+        'aria-label': label,
+        'aria-valuemin': 0,
+        'aria-valuemax': items.length - 1,
+        'aria-valuenow': index,
+        'aria-valuetext': items[index]?.label,
+        'aria-orientation': 'vertical',
+        onKeyDown: (e: { key: string; preventDefault: () => void }) => {
+          const go = keys[e.key];
+          if (!go) return;
+          e.preventDefault();
+          go();
+        },
+      } as object)
+    : {};
+
   return (
     <View
-      style={{ width, height: ITEM * VISIBLE }}
+      // The keyboard's focus ring comes from public/index.html ([role=slider]:focus-visible).
+      style={{ width, height: ITEM * VISIBLE, borderRadius: radius.sm }}
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel={label}
@@ -102,6 +128,7 @@ export function WheelColumn<V extends string | number>({
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) => step(e.nativeEvent.actionName === 'increment' ? 1 : -1)}
       testID={testID}
+      {...web}
     >
       <Animated.ScrollView
         ref={ref}

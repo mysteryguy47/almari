@@ -264,6 +264,32 @@ export function newKitWords(): { words: string[]; entropy: Uint8Array } {
   return { words: entropyToMnemonic(entropy, wordlist).split(' '), entropy };
 }
 
+/**
+ * Twelve recovery words for a family kept on this phone only, without an
+ * account: they let the owner set a new app PIN. 128 bits, so they cannot be
+ * guessed; only a hash of them is kept.
+ */
+export function newRecoveryWords(entropy: Uint8Array): string[] {
+  if (entropy.length !== 16) throw new CryptoError('Recovery words need 16 random bytes');
+  return entropyToMnemonic(entropy, wordlist).split(' ');
+}
+
+/** Whether typed text is 12 valid recovery words (right words, checksum included). */
+export function validRecoveryWords(words: string[]): boolean {
+  return words.length === 12 && validateMnemonic(words.join(' '), wordlist);
+}
+
+/**
+ * The key that locks a backup file of the families kept on this phone, from
+ * the same 12 recovery words (128 random bits: a fast hash is enough, nobody
+ * can guess them). Null when the words are not valid recovery words.
+ */
+export function backupFileKey(words: string[]): Uint8Array | null {
+  if (!validRecoveryWords(words)) return null;
+  const entropy = mnemonicToEntropy(words.join(' '), wordlist);
+  return s().crypto_generichash(KEY_BYTES, entropy, utf8('almari-backup-file-v1'));
+}
+
 export function normaliseKitWords(text: string): string[] {
   return text.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
 }

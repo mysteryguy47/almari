@@ -1,6 +1,6 @@
 import { Redirect, router } from 'expo-router';
 import { useMemo } from 'react';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 
 import { Stamp } from '@/components/Bits';
 import { itemMark } from '@/components/ItemMark';
@@ -13,7 +13,6 @@ import { attentionFor, plannedNotifications } from '@/domain/reminders';
 import { NotifyCard } from '@/components/NotifyCard';
 import { NudgeCards } from '@/components/Nudges';
 import { attentionHref, stampFor } from '@/lib/attention';
-import { NOTIFY_AVAILABLE } from '@/lib/notify';
 import { useCtx } from '@/store/hooks';
 import { space } from '@/theme/tokens';
 
@@ -56,7 +55,7 @@ export default function Reminders() {
           <NudgeCards nudges={data.nudges} members={ctx.family.members} limit={10} />
         </Section>
       ) : null}
-      <Section title="Coming up on this phone">
+      <Section title={Platform.OS === 'web' ? 'Coming up on this device' : 'Coming up on this phone'}>
         {!ctx.family.isSample ? <NotifyCard /> : null}
         <Card padded={false}>
           {data.planned.length ? (
@@ -70,9 +69,7 @@ export default function Reminders() {
         <T variant="small" color="ink3">
           {ctx.family.isSample
             ? 'The sample family never sends notifications.'
-            : NOTIFY_AVAILABLE
-              ? 'Quiet hours 10 pm to 8 am. Reminders reach every phone in the family that has Almari.'
-              : 'Quiet hours 10 pm to 8 am. In the browser, reminders show here and on Home; the Android app also sends them as notifications.'}
+            : 'Quiet hours 10 pm to 8 am. Reminders reach every phone and browser in the family where Almari has notifications on.'}
         </T>
       </Section>
       <Row title="Choose what you are reminded about" icon="Settings" onPress={() => router.push('/settings/reminders')} />

@@ -1,0 +1,197 @@
+{
+ "profile": "t1-tabs",
+ "steps": [
+  [
+   "go",
+   "/",
+   6000
+  ],
+  [
+   "eval",
+   "(async () => { const db = await new Promise((r, j) => { const q = indexedDB.open('almari'); q.onsuccess = () => r(q.result); q.onerror = j; }); const kv = (mode) => db.transaction('kv', mode).objectStore('kv'); const get = () => new Promise((r) => { const q = kv('readonly').get('almari-state'); q.onsuccess = () => r(q.result); }); const put = (v, k = 'almari-state') => new Promise((r) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = r; }); const getK = (k) => new Promise((r) => { const q = kv('readonly').get(k); q.onsuccess = () => r(q.result); }); const v = await get(); if (!v) return 'EXPECTED saved data'; await put(v, 'test-backup'); await put('{broken'); db.close(); return 'ok: saved data swapped for unreadable text'; })()"
+  ],
+  [
+   "reload",
+   5000
+  ],
+  [
+   "waitFor",
+   "Almari is locked. Enter your PIN.",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-7"
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-9"
+  ],
+  [
+   "waitFor",
+   "Almari could not open its saved data",
+   8000
+  ],
+  [
+   "expect",
+   "Nothing was changed or deleted"
+  ],
+  [
+   "expectNot",
+   "Kaun hai?"
+  ],
+  [
+   "shot",
+   "t2-01-load-failed"
+  ],
+  [
+   "wait",
+   3000
+  ],
+  [
+   "eval",
+   "(async () => { const db = await new Promise((r, j) => { const q = indexedDB.open('almari'); q.onsuccess = () => r(q.result); q.onerror = j; }); const kv = (mode) => db.transaction('kv', mode).objectStore('kv'); const get = () => new Promise((r) => { const q = kv('readonly').get('almari-state'); q.onsuccess = () => r(q.result); }); const put = (v, k = 'almari-state') => new Promise((r) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = r; }); const getK = (k) => new Promise((r) => { const q = kv('readonly').get(k); q.onsuccess = () => r(q.result); }); const v = await get(); db.close(); return v === '{broken' ? 'ok: nothing was written over it' : 'UNEXPECTED: the stored data changed to ' + JSON.stringify(v).slice(0, 80); })()"
+  ],
+  [
+   "tap",
+   "load-retry"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "expect",
+   "Almari could not open its saved data"
+  ],
+  [
+   "tap",
+   "load-retry"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "waitFor",
+   "Slide to start again here",
+   3000
+  ],
+  [
+   "eval",
+   "(async () => { const db = await new Promise((r, j) => { const q = indexedDB.open('almari'); q.onsuccess = () => r(q.result); q.onerror = j; }); const kv = (mode) => db.transaction('kv', mode).objectStore('kv'); const get = () => new Promise((r) => { const q = kv('readonly').get('almari-state'); q.onsuccess = () => r(q.result); }); const put = (v, k = 'almari-state') => new Promise((r) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = r; }); const getK = (k) => new Promise((r) => { const q = kv('readonly').get(k); q.onsuccess = () => r(q.result); }); await put(await getK('test-backup')); db.close(); return 'ok: saved data back'; })()"
+  ],
+  [
+   "tap",
+   "load-retry"
+  ],
+  [
+   "expectNot",
+   "Almari could not open its saved data"
+  ],
+  [
+   "wait",
+   1200
+  ],
+  [
+   "go",
+   "/todo",
+   5000
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-7"
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-9"
+  ],
+  [
+   "wait",
+   1200
+  ],
+  [
+   "waitFor",
+   "Task from tab B",
+   8000
+  ],
+  [
+   "expect",
+   "Task from tab A"
+  ],
+  [
+   "eval",
+   "(async () => { const db = await new Promise((r, j) => { const q = indexedDB.open('almari'); q.onsuccess = () => r(q.result); q.onerror = j; }); const kv = (mode) => db.transaction('kv', mode).objectStore('kv'); const get = () => new Promise((r) => { const q = kv('readonly').get('almari-state'); q.onsuccess = () => r(q.result); }); const put = (v, k = 'almari-state') => new Promise((r) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = r; }); const getK = (k) => new Promise((r) => { const q = kv('readonly').get(k); q.onsuccess = () => r(q.result); }); const v = await get(); if (!v) return 'EXPECTED saved data'; await put(v, 'test-backup'); await put({ v: 2, note: 'from a newer version' }); db.close(); return 'ok: saved data swapped for an unknown form'; })()"
+  ],
+  [
+   "reload",
+   5000
+  ],
+  [
+   "waitFor",
+   "Almari is locked. Enter your PIN.",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-7"
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-9"
+  ],
+  [
+   "waitFor",
+   "Almari could not open its saved data",
+   8000
+  ],
+  [
+   "expectNot",
+   "Ghar ke saare kaagaz"
+  ],
+  [
+   "wait",
+   2000
+  ],
+  [
+   "eval",
+   "(async () => { const db = await new Promise((r, j) => { const q = indexedDB.open('almari'); q.onsuccess = () => r(q.result); q.onerror = j; }); const kv = (mode) => db.transaction('kv', mode).objectStore('kv'); const get = () => new Promise((r) => { const q = kv('readonly').get('almari-state'); q.onsuccess = () => r(q.result); }); const put = (v, k = 'almari-state') => new Promise((r) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = r; }); const getK = (k) => new Promise((r) => { const q = kv('readonly').get(k); q.onsuccess = () => r(q.result); }); const v = await get(); db.close(); return v && v.v === 2 ? 'ok: nothing was written over it' : 'UNEXPECTED: the stored data changed to ' + JSON.stringify(v).slice(0, 80); })()"
+  ],
+  [
+   "eval",
+   "(async () => { const db = await new Promise((r, j) => { const q = indexedDB.open('almari'); q.onsuccess = () => r(q.result); q.onerror = j; }); const kv = (mode) => db.transaction('kv', mode).objectStore('kv'); const get = () => new Promise((r) => { const q = kv('readonly').get('almari-state'); q.onsuccess = () => r(q.result); }); const put = (v, k = 'almari-state') => new Promise((r) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = r; }); const getK = (k) => new Promise((r) => { const q = kv('readonly').get(k); q.onsuccess = () => r(q.result); }); await put(await getK('test-backup')); db.close(); return 'ok: saved data back'; })()"
+  ],
+  [
+   "tap",
+   "load-retry"
+  ],
+  [
+   "expectNot",
+   "Almari could not open its saved data"
+  ]
+ ]
+}

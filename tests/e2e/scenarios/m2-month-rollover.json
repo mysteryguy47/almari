@@ -1,0 +1,79 @@
+{
+ "profile": "d-look",
+ "steps": [
+  [
+   "go",
+   "/task/new",
+   6000
+  ],
+  [
+   "type",
+   "task-title",
+   "Renew the gas booking"
+  ],
+  [
+   "eval",
+   "(() => { const sw = document.querySelector('[data-testid=\"task-has-due\"] [role=\"switch\"], [data-testid=\"task-has-due\"] input, input[data-testid=\"task-has-due\"]'); if (!sw) return 'MISSING switch'; sw.click(); return 'ok'; })()"
+  ],
+  [
+   "wait",
+   2000
+  ],
+  [
+   "save",
+   "dueBefore",
+   "[...document.querySelectorAll('div')].map(d => d.innerText).find(t => /^Due date\\nDue /.test(t))?.split('\\n')[1]"
+  ],
+  [
+   "scroll",
+   "task-date-month",
+   -440
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "save",
+   "dueAfterFeb",
+   "[...document.querySelectorAll('div')].map(d => d.innerText).find(t => /^Due date\\nDue /.test(t))?.split('\\n')[1]"
+  ],
+  [
+   "eval",
+   "(() => { const t = [...document.querySelectorAll('div')].map(d => d.innerText).find(t => /^Due date\\nDue /.test(t))?.split('\\n')[1]; return /Feb 2027/.test(t) ? 'ok: ' + t : 'EXPECTED Feb 2027, got ' + t; })()"
+  ],
+  [
+   "expectNot",
+   "has already passed"
+  ],
+  [
+   "shot",
+   "m2-01-feb-next-year"
+  ],
+  [
+   "tap",
+   "task-save"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "go",
+   "/todo",
+   3000
+  ],
+  [
+   "eval",
+   "(() => { const t = document.body.innerText; const line = t.split('\\n').find(l => /Feb 2027/.test(l)); return line && /in \\d+ days/.test(line) ? 'ok: ' + line : 'EXPECTED a future Feb 2027 line, got ' + line; })()"
+  ],
+  [
+   "expectNot",
+   "days ago"
+  ],
+  [
+   "shot",
+   "m2-02-todo"
+  ]
+ ]
+}

@@ -7,7 +7,9 @@ import { Button } from '@/components/Button';
 import { ToggleRow } from '@/components/Fields';
 import { Card, Screen, Section } from '@/components/Layout';
 import { PinPad } from '@/components/PinPad';
+import { RecoveryWords } from '@/components/RecoveryWords';
 import { T } from '@/components/Text';
+import { weakPinReason } from '@/domain/family-rules';
 import { ensureReauth } from '@/lib/reauth';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
@@ -23,6 +25,9 @@ export default function LockSettings() {
   const [first, setFirst] = useState<string>();
   const [message, setMessage] = useState<string>();
   const [bioAvailable, setBioAvailable] = useState(false);
+  const hasLocal = useApp((s) => !s.cloud && Object.values(s.families).some((f) => f.storage === 'local' && !f.isSample));
+  const hasWords = useApp((s) => !!s.device.recoveryHash);
+  const [makingWords, setMakingWords] = useState(false);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -32,6 +37,11 @@ export default function LockSettings() {
 
   const submit = async (pin: string) => {
     if (!first) {
+      const weak = weakPinReason(pin, ctx.family.members);
+      if (weak) {
+        setMessage(weak);
+        return false;
+      }
       setFirst(pin);
       setMessage(undefined);
       return true;
@@ -52,7 +62,7 @@ export default function LockSettings() {
     <Screen title="App lock" testID="lock-settings">
       <Card style={styles.card}>
         <T variant="body">The app locks after a minute in the background and opens with your PIN{bioAvailable ? ' or fingerprint' : ''}. No internet or OTP needed.</T>
-        <T variant="small" color="ink2">Five wrong PINs and the app asks you to sign in again. Nothing is ever wiped, so a grandchild playing with the phone cannot erase the family’s papers.</T>
+        <T variant="small" color="ink2">After five wrong PINs the app makes you wait: 30 seconds, then 5 minutes, then an hour. Wrong PINs never erase anything, so a grandchild playing with the phone cannot delete the family’s papers.</T>
       </Card>
       {bioAvailable ? (
         <Card style={styles.card}>
@@ -71,6 +81,33 @@ export default function LockSettings() {
           <Button label="Change PIN" icon="Lock" variant="secondary" onPress={async () => (await ensureReauth('Change your PIN')) && setChanging(true)} testID="change-pin-button" />
         )}
       </Section>
+      {hasLocal ? (
+        <Section title="Recovery words">
+          {makingWords ? (
+            <RecoveryWords
+              onDone={() => {
+                setMakingWords(false);
+                toast('New recovery words saved. The old ones no longer work.', { tone: 'success' });
+              }}
+            />
+          ) : (
+            <>
+              <T variant="small" color="ink2" style={styles.card}>
+                {hasWords
+                  ? 'You have recovery words for a forgotten PIN. Lost the paper? Make new ones; the old words stop working.'
+                  : 'This family has no account, so without recovery words a forgotten PIN means erasing it. Make them now and keep the paper safe.'}
+              </T>
+              <Button
+                label={hasWords ? 'Make new recovery words' : 'Make my recovery words'}
+                icon="KeyRound"
+                variant={hasWords ? 'secondary' : 'primary'}
+                onPress={async () => (await ensureReauth('Make recovery words')) && setMakingWords(true)}
+                testID="make-recovery-words"
+              />
+            </>
+          )}
+        </Section>
+      ) : null}
     </Screen>
   );
 }

@@ -11,11 +11,12 @@ import { AlmariArt } from '@/components/Art';
 import { Nameplate } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { Card, Screen } from '@/components/Layout';
+import { useSignOut } from '@/components/SignOut';
 import { T } from '@/components/Text';
 import { useApp } from '@/store/app-store';
 import { useDeviceReady } from '@/store/hooks';
 import { toast, useUi } from '@/store/ui-store';
-import { nextRoute, signOutAndForget } from '@/sync/account';
+import { nextRoute } from '@/sync/account';
 import { acceptInvite, readInvite } from '@/sync/actions';
 import { space } from '@/theme/tokens';
 
@@ -34,6 +35,7 @@ export default function Join() {
   const [info, setInfo] = useState<{ familyName: string; invitedBy: string; email: string }>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const signOut = useSignOut(() => router.replace('/auth/sign-in'));
 
   const secret = secretFromUrl() ?? (pending?.id === id ? pending.secret : undefined);
 
@@ -107,7 +109,7 @@ export default function Join() {
             label="Sign in with another email"
             variant="secondary"
             size="md"
-            onPress={() => void signOutAndForget().then(() => router.replace('/auth/sign-in'))}
+            onPress={signOut.start}
           />
         </Card>
       ) : null}
@@ -124,6 +126,7 @@ export default function Join() {
       >
         Not now
       </T>
+      {signOut.sheet}
     </Screen>
   );
 }

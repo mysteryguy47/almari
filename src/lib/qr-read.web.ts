@@ -1,11 +1,12 @@
 /** Reads a QR code from a photo, in the browser. The photo never leaves the device. */
-import jsQR from 'jsqr';
 
 import { loadImage } from './image-ops.web';
 
 export const QR_READ_AVAILABLE = true;
 
 export async function readQrFromImage(uri: string): Promise<string | null> {
+  // The reader is loaded only when someone scans (report M12: not part of the first visit).
+  const { default: jsQR } = await import('jsqr');
   const img = await loadImage(uri);
   // Try the photo at a few sizes: large photos are slow, small QR codes need detail.
   for (const max of [1600, 1000, 2400]) {

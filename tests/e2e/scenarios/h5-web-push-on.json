@@ -1,0 +1,163 @@
+{
+ "profile": "h5-push",
+ "base": "http://localhost:8090",
+ "steps": [
+  [
+   "go",
+   "/task/new",
+   5000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-5"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "wait",
+   1200
+  ],
+  [
+   "type",
+   "task-title",
+   "Pay the electricity bill"
+  ],
+  [
+   "tap",
+   "task-has-due"
+  ],
+  [
+   "tap",
+   "task-quick-week"
+  ],
+  [
+   "tap",
+   "task-save"
+  ],
+  [
+   "wait",
+   2500
+  ],
+  [
+   "go",
+   "/reminders",
+   4000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-5"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "waitFor",
+   "Browser notifications are off",
+   10000
+  ],
+  [
+   "expect",
+   "Pay the electricity bill"
+  ],
+  [
+   "eval",
+   "navigator.serviceWorker.getRegistration('/').then((r) => r && r.active ? 'ok: service worker active' : 'EXPECTED an active service worker')"
+  ],
+  [
+   "eval",
+   "navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((s) => s ? s.unsubscribe().then(() => 'unsubscribed an old address') : 'no old address')"
+  ],
+  [
+   "grant",
+   "reset"
+  ],
+  [
+   "eval",
+   "Notification.permission === 'default' ? 'ok: the browser will ask' : 'EXPECTED permission to ask, got ' + Notification.permission"
+  ],
+  [
+   "reload",
+   5000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-5"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "waitFor",
+   "Browser notifications are off",
+   10000
+  ],
+  [
+   "grant",
+   "notifications"
+  ],
+  [
+   "eval",
+   "(() => { const real = PushManager.prototype.subscribe; PushManager.prototype.subscribe = function (o) { return new Promise((r) => setTimeout(r, 6000)).then(() => real.call(this, o)); }; return 'subscribe slowed by 6 s, as just after a browser starts'; })()"
+  ],
+  [
+   "tap",
+   "notify-turn-on"
+  ],
+  [
+   "waitFor",
+   "Waiting for the browser",
+   8000
+  ],
+  [
+   "waitFor",
+   "Browser notifications are on",
+   95000
+  ],
+  [
+   "expect",
+   "A note says only that something needs you"
+  ],
+  [
+   "save",
+   "h5Endpoint",
+   "navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((s) => s ? s.endpoint : 'none')"
+  ],
+  [
+   "save",
+   "h5Device",
+   "(async () => { const s = JSON.parse(localStorage.getItem('almari-device-id') || 'null'); return s || 'see-db'; })()"
+  ],
+  [
+   "shot",
+   "h5-03-reminders-on"
+  ]
+ ]
+}

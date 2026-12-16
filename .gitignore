@@ -52,3 +52,9 @@ tests/e2e/.out/
 # EAS signing credentials downloaded for moving keys: never commit
 credentials.json
 credentials/
+
+# Number reader files, copied from node_modules by scripts/copy-ocr.mjs
+public/ocr/
+
+# Web push keys (report H5): never committed. Not named .env*: Expo would read it into the app.
+*.secret.env

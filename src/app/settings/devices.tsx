@@ -1,6 +1,7 @@
 /**
- * Where the family is signed in. Anyone can remove a lost or stolen phone:
- * it is signed out and wiped the next time it connects.
+ * Where the family is signed in. You can remove your own lost or stolen phone:
+ * it is signed out and wiped the next time it connects. A family member's
+ * device is theirs to remove (report M9): the server refuses anyone else.
  */
 import { Redirect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
@@ -31,9 +32,11 @@ export default function Devices() {
   const [error, setError] = useState<string>();
   const [removing, setRemoving] = useState<Device>();
 
+  const signedIn = !!account;
   const load = useCallback(() => {
+    if (!signedIn) return;
     listDevices().then(setDevices).catch((e) => setError((e as Error).message));
-  }, []);
+  }, [signedIn]);
   useEffect(load, [load]);
 
   if (!account) return <Redirect href="/" />;
@@ -54,7 +57,7 @@ export default function Devices() {
               tint="inland"
               divider={i > 0}
               chevron={false}
-              right={d.thisDevice ? undefined : <Button label="Remove" size="md" variant="secondary" full={false} onPress={() => setRemoving(d)} testID={`remove-${d.id}`} />}
+              right={d.thisDevice || d.user_id !== account.id ? undefined : <Button label="Remove" size="md" variant="secondary" full={false} onPress={() => setRemoving(d)} testID={`remove-${d.id}`} />}
             />
           ))}
         </Card>
@@ -69,9 +72,9 @@ export default function Devices() {
       {list(mine, 'Yours')}
       {list(family, 'Your family’s')}
       <T variant="small" color="ink3" style={styles.note}>
-        A removed device is signed out and its Almari data is wiped the next time it connects. Without the PIN or fingerprint, a thief sees only locked data.
+        A removed device is signed out and its Almari data is wiped the next time it connects. Without the PIN or fingerprint, a thief sees only locked data. Only the person who uses a device can remove it: if someone in the family loses a phone, they sign in on another device and remove it here.
       </T>
-      <Sheet visible={!!removing} onClose={() => setRemoving(undefined)} title={`Remove ${removing?.name ?? ''}?`} subtitle={removing ? `${removing.owner === 'You' ? 'Your' : `${removing.owner}’s`} device will be signed out and wiped when it next connects.` : undefined}>
+      <Sheet visible={!!removing} onClose={() => setRemoving(undefined)} title={`Remove ${removing?.name ?? ''}?`} subtitle={removing ? 'It will be signed out, and its Almari data wiped, the next time it connects. Anything not yet synced from it is lost.' : undefined}>
         <View style={styles.sheet}>
           <SlideToConfirm
             label="Slide to remove"

@@ -18,12 +18,13 @@ import { haptic } from '@/lib/device';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { space, TAB_BAR_HEIGHT } from '@/theme/tokens';
 
 type Filter = 'mine' | 'all' | 'done';
 
 export default function Todo() {
+  const tap = useLargeTap(true);
   const ctx = useCtx();
   const { palette } = useTheme();
   const setTaskDone = useApp((s) => s.setTaskDone);
@@ -63,7 +64,7 @@ export default function Todo() {
       back={false}
       bottomInset={TAB_BAR_HEIGHT}
       right={
-        <Pressable onPress={() => router.push('/task/new')} accessibilityRole="button" accessibilityLabel="Add a task" style={[styles.round, { backgroundColor: palette.accent }]}>
+        <Pressable onPress={() => router.push('/task/new')} accessibilityRole="button" accessibilityLabel="Add a task" style={[styles.round, tap, { backgroundColor: palette.accent }]}>
           <Icon name="Plus" size={24} color="onAccent" />
         </Pressable>
       }

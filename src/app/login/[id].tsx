@@ -17,16 +17,11 @@ import { checkRequiredText } from '@/domain/validation';
 import { shareText } from '@/lib/device';
 import { ensureReauth } from '@/lib/reauth';
 import { useApp } from '@/store/app-store';
+import { suggestPassword } from '@/domain/password';
 import { useCtx } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { space } from '@/theme/tokens';
 
-/** A strong, readable password: three words and a number, like "neem-chai-patang-42". */
-const WORDS = ['neem', 'chai', 'patang', 'aam', 'gulab', 'lassi', 'tabla', 'diya', 'kesar', 'sitar', 'mitti', 'jhola', 'kulfi', 'pakora', 'barfi', 'tulsi', 'imli', 'lattu', 'chakki', 'sawan'];
-function generatePassword(): string {
-  const pick = () => WORDS[Math.floor(Math.random() * WORDS.length)];
-  return `${pick()}-${pick()}-${pick()}-${10 + Math.floor(Math.random() * 90)}`;
-}
 
 /** Second passwords sites often have. */
 const EXTRA_LABELS = ['Transaction password', 'Profile password', 'PIN', 'Security answer'] as const;
@@ -114,7 +109,7 @@ export default function Login() {
         onChangeText={setPassword}
         secure
         testID="login-password-input"
-        right={<Pressable onPress={() => setPassword(generatePassword())} accessibilityRole="button" accessibilityLabel="Suggest a password" hitSlop={8}><T variant="smallStrong" color="accent">Suggest</T></Pressable>}
+        right={<Pressable onPress={() => setPassword(suggestPassword())} accessibilityRole="button" accessibilityLabel="Suggest a password" hitSlop={8}><T variant="smallStrong" color="accent">Suggest</T></Pressable>}
       />
       {kind === 'login' ? (
         <SecretsEditor secrets={extraSecrets} onChange={setExtraSecrets} presets={EXTRA_LABELS} testID="login-extra" />

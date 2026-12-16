@@ -1,0 +1,259 @@
+{
+ "profile": "b2-restore",
+ "fresh": true,
+ "steps": [
+  [
+   "go",
+   "/welcome",
+   6000
+  ],
+  [
+   "tap",
+   "restore-backup"
+  ],
+  [
+   "waitFor",
+   "Restore from a backup file",
+   8000
+  ],
+  [
+   "file",
+   "restore-pick",
+   "testimg/photo-test.png"
+  ],
+  [
+   "waitFor",
+   "This is not an Almari backup file",
+   5000
+  ],
+  [
+   "file",
+   "restore-pick",
+   "downloads/b1-backup/almari-backup-*.almari"
+  ],
+  [
+   "waitFor",
+   "Open the backup",
+   5000
+  ],
+  [
+   "type",
+   "restore-words",
+   "abandon ability able about above absent absorb abstract absurd"
+  ],
+  [
+   "tap",
+   "restore-open"
+  ],
+  [
+   "waitFor",
+   "Type all 12 words",
+   3000
+  ],
+  [
+   "type",
+   "restore-words",
+   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+  ],
+  [
+   "tap",
+   "restore-open"
+  ],
+  [
+   "waitFor",
+   "not the recovery words this backup was saved with",
+   5000
+  ],
+  [
+   "eval",
+   "(async () => { const db = await new Promise((r, j) => { const q = indexedDB.open('almari'); q.onsuccess = () => r(q.result); q.onerror = j; }); const n = await new Promise((r) => { const t = db.transaction('files').objectStore('files').count(); t.onsuccess = () => r(t.result); }); db.close(); return n === 0 ? 'ok: nothing restored with the wrong words' : 'UNEXPECTED: ' + n + ' files written'; })()"
+  ],
+  [
+   "shot",
+   "b2-01-wrong-words"
+  ],
+  [
+   "eval",
+   "__type('restore-words', JSON.parse(\"\\\"{{b1Words}}\\\"\").toUpperCase())"
+  ],
+  [
+   "tap",
+   "restore-open"
+  ],
+  [
+   "waitFor",
+   "Set your app PIN",
+   10000
+  ],
+  [
+   "tap",
+   "set-pin-6"
+  ],
+  [
+   "tap",
+   "set-pin-2"
+  ],
+  [
+   "tap",
+   "set-pin-8"
+  ],
+  [
+   "tap",
+   "set-pin-4"
+  ],
+  [
+   "waitFor",
+   "Enter it once more",
+   5000
+  ],
+  [
+   "tap",
+   "set-pin-6"
+  ],
+  [
+   "tap",
+   "set-pin-2"
+  ],
+  [
+   "tap",
+   "set-pin-8"
+  ],
+  [
+   "tap",
+   "set-pin-4"
+  ],
+  [
+   "waitFor",
+   "Your PIN is set.",
+   5000
+  ],
+  [
+   "expectNot",
+   "Write these 12 words"
+  ],
+  [
+   "tap",
+   "open-family"
+  ],
+  [
+   "waitFor",
+   "Namaste, Kiran",
+   10000
+  ],
+  [
+   "go",
+   "/search",
+   4000
+  ],
+  [
+   "tap",
+   "lock-pin-6"
+  ],
+  [
+   "tap",
+   "lock-pin-2"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "tap",
+   "lock-pin-4"
+  ],
+  [
+   "wait",
+   2000
+  ],
+  [
+   "type",
+   "search-input",
+   "pan"
+  ],
+  [
+   "waitFor",
+   "PAN",
+   10000
+  ],
+  [
+   "eval",
+   "(() => { const el = [...document.querySelectorAll('[role=\"button\"]')].find(e => /PAN card/.test(e.getAttribute('aria-label') || e.textContent)); if (!el) return 'MISSING PAN row'; el.click(); return 'ok'; })()"
+  ],
+  [
+   "wait",
+   4000
+  ],
+  [
+   "expect",
+   "ABCPE1234F"
+  ],
+  [
+   "eval",
+   "(() => { const imgs = [...document.querySelectorAll('img')].filter(i => i.src.startsWith('blob:') && i.naturalWidth > 0); return imgs.length ? 'ok: the photo came back' : 'EXPECTED the photo'; })()"
+  ],
+  [
+   "shot",
+   "b2-02-restored-doc"
+  ],
+  [
+   "go",
+   "/settings/lock",
+   4000
+  ],
+  [
+   "tap",
+   "lock-pin-6"
+  ],
+  [
+   "tap",
+   "lock-pin-2"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "tap",
+   "lock-pin-4"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "waitFor",
+   "Recovery words",
+   5000
+  ],
+  [
+   "reload",
+   4000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "forgot-pin"
+  ],
+  [
+   "tap",
+   "forgot-words"
+  ],
+  [
+   "eval",
+   "__type('recovery-words', JSON.parse(\"\\\"{{b1Words}}\\\"\"))"
+  ],
+  [
+   "tap",
+   "recovery-check"
+  ],
+  [
+   "waitFor",
+   "Choose a new PIN",
+   5000
+  ]
+ ]
+}

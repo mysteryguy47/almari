@@ -1,0 +1,30 @@
+{
+ "profile": "h5-push", "fresh": true, "base": "http://localhost:8090",
+ "steps": [
+  ["go", "/welcome", 6000],
+  ["tap", "have-account"],
+  ["waitFor", "Sign in", 10000],
+  ["type", "email", "{{h5Email}}"], ["type", "password", "{{pass}}"],
+  ["tap", "sign-in-button"],
+  ["waitFor", "About you", 30000],
+  ["shot", "h5-01-signed-in"],
+  ["tap", "you-continue"],
+  ["waitFor", "Name your family", 10000],
+  ["tap", "create-family"],
+  ["waitFor", "Who is in the family?", 20000],
+  ["tap", "members-continue"],
+  ["waitFor", "Who sees personal papers?", 10000],
+  ["tap", "privacy-continue"],
+  ["waitFor", "Set your app PIN", 10000],
+  ["tap", "set-pin-1"], ["tap", "set-pin-3"], ["tap", "set-pin-5"], ["tap", "set-pin-8"],
+  ["waitFor", "Enter it once more", 5000],
+  ["tap", "set-pin-1"], ["tap", "set-pin-3"], ["tap", "set-pin-5"], ["tap", "set-pin-8"],
+  ["waitFor", "Your PIN is set.", 5000],
+  ["tap", "open-family"],
+  ["waitFor", "Namaste", 10000],
+  ["go", "/reminders", 4000],
+  ["tap", "lock-pin-1"], ["tap", "lock-pin-3"], ["tap", "lock-pin-5"], ["tap", "lock-pin-8"],
+  ["waitFor", "Browser notifications are off", 10000],
+  ["shot", "h5-02-reminders-off"]
+ ]
+}

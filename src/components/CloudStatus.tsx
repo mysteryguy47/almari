@@ -6,7 +6,6 @@ import { router } from 'expo-router';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { useApp } from '@/store/app-store';
-import { signOutAndForget } from '@/sync/account';
 import { syncNow, useSyncStatus } from '@/sync/runtime';
 import { useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
@@ -15,6 +14,7 @@ import { AlmariArt } from './Art';
 import { Button } from './Button';
 import { Icon } from './Icon';
 import { Screen } from './Layout';
+import { useSignOut } from './SignOut';
 import { T } from './Text';
 
 function ago(ms: number): string {
@@ -34,7 +34,19 @@ export function SyncLine({ familyId }: { familyId: string }) {
   const { state, lastSyncedAt, message } = useSyncStatus();
   const pending = usePendingCount(familyId);
   const familySynced = useApp((s) => s.cloud?.sync[familyId]?.lastSyncedAt);
+  const phoneOnly = useApp((s) => s.families[familyId]?.storage === 'local');
   const when = familySynced ?? lastSyncedAt;
+  // A family kept on this phone only never syncs, by choice: say that, not "Not synced yet".
+  if (phoneOnly) {
+    return (
+      <View style={styles.line} testID="sync-line">
+        <Icon name="Smartphone" size={16} color="ink3" />
+        <T variant="small" color="ink3" style={styles.flex} testID="sync-line-text">
+          On this phone only. Nothing is sent to a server. Back it up to the cloud from Settings when you like.
+        </T>
+      </View>
+    );
+  }
   let icon: 'Cloud' | 'CloudOff' | 'RefreshCw' = 'Cloud';
   let text: string;
   if (state === 'syncing') {
@@ -70,6 +82,7 @@ export function FamilyArriving() {
   const { palette } = useTheme();
   const { state, message } = useSyncStatus();
   const name = useApp((s) => (s.session.familyId ? s.families[s.session.familyId]?.name : undefined));
+  const signOut = useSignOut();
   return (
     <Screen back={false} testID="family-arriving">
       <View style={styles.arriving}>
@@ -88,12 +101,13 @@ export function FamilyArriving() {
           variant="smallStrong"
           color="accent"
           align="center"
-          onPress={() => void signOutAndForget().then(() => router.replace('/welcome'))}
+          onPress={signOut.start}
           accessibilityRole="link"
         >
           Sign out
         </T>
       </View>
+      {signOut.sheet}
     </Screen>
   );
 }

@@ -11,7 +11,7 @@ import { Button } from '@/components/Button';
 import { Card, Screen } from '@/components/Layout';
 import { Qr } from '@/components/Qr';
 import { T } from '@/components/Text';
-import { buildKitPdf } from '@/domain/pdf';
+import { buildKitPdf } from '@/lib/pdf-lazy';
 import { todayLabel } from '@/lib/doc-sources';
 import { qrGrid } from '@/lib/qr';
 import { useApp } from '@/store/app-store';

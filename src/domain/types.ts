@@ -8,6 +8,8 @@
 export type ID = string;
 export type Gender = 'female' | 'male' | 'other';
 export type ThemePref = 'system' | 'light' | 'dark';
+/** "Bada text": bigger text, darker secondary text and larger tap targets, on this device. */
+export type TextSizePref = 'normal' | 'large';
 
 /** The ID numbers a profile keeps. Each fills itself in when that document is added. */
 export type IdKind = 'aadhaar' | 'pan' | 'voter' | 'dl' | 'passport';
@@ -267,6 +269,12 @@ export interface Task {
   lastNudgedAt?: number;
   /** A repeating task, once done: the task made for its next time round (so it is made once). */
   nextTaskId?: ID;
+  /**
+   * The day of the month a repeat keeps to, carried from one time round to
+   * the next, so a task on the 31st stays on the 31st after a short month.
+   * Missing: the due date's own day.
+   */
+  repeatDay?: number;
   deletedAt?: number;
   deletedBy?: ID;
   history?: EditHistory[];

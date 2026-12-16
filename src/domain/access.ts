@@ -9,6 +9,7 @@
  * 5. Otherwise, personal items follow the family setting: shared with everyone,
  *    or visible only to their owner.
  */
+import { graphemes, hasLetter } from './graphemes';
 import type { Family, ID, Member, Ownable } from './types';
 
 export function findMember(family: Family, id: ID | undefined): Member | undefined {
@@ -55,8 +56,11 @@ export function firstName(fullName: string): string {
 }
 
 export function initials(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  const words = fullName.trim().split(/\s+/).filter(Boolean);
+  // Words without letters ("Bruno 🐕") are left out; a name of only emoji shows its first.
+  const parts = words.filter(hasLetter);
+  if (parts.length === 0) return words.length ? graphemes(words[0])[0] : '?';
+  const first = (word: string) => graphemes(word)[0] ?? '';
+  if (parts.length === 1) return graphemes(parts[0]).slice(0, 2).join('').toUpperCase();
+  return (first(parts[0]) + first(parts[parts.length - 1])).toUpperCase();
 }

@@ -102,7 +102,8 @@
           "barcodeScannerEnabled": true
         }
       ],
-      "./plugins/with-optional-features"
+      "./plugins/with-optional-features",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": false,

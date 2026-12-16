@@ -2,6 +2,7 @@ import { Redirect, router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet } from 'react-native';
 
+import { useSaveAnyway } from '@/components/SaveAnyway';
 import { Button } from '@/components/Button';
 import { ChipChoice, DateField, TextField } from '@/components/Fields';
 import { Card, Screen, Section } from '@/components/Layout';
@@ -12,6 +13,7 @@ import { GENDERS } from '@/lib/options';
 import { useApp } from '@/store/app-store';
 import { useAccount } from '@/store/hooks';
 import { nextRoute } from '@/sync/account';
+import { useUi } from '@/store/ui-store';
 import { askToJoin, invitesForMe } from '@/sync/actions';
 import type { InviteRow } from '@/sync/api';
 import { requestSync } from '@/sync/runtime';
@@ -26,6 +28,7 @@ export default function AboutYou() {
   const [gender, setGender] = useState<Gender>();
   const [phone, setPhone] = useState('+91 ');
   const [tried, setTried] = useState(false);
+  const saveAnyway = useSaveAnyway();
   const [invites, setInvites] = useState<InviteRow[]>([]);
   const [asked, setAsked] = useState(false);
   const joined = useApp((s) => Object.keys(s.cloud?.memberships ?? {}).length > 0);
@@ -52,10 +55,17 @@ export default function AboutYou() {
   const next = () => {
     setTried(true);
     if (nameCheck.level === 'error' || dobProblem) return;
-    router.push({
-      pathname: '/start/family',
-      params: { fullName: fullName.trim(), dob: dob ?? '', gender: gender ?? '', phone: phone.trim() === '+91' ? '' : phone.trim() },
+    saveAnyway.confirm([['Mobile number', checkPhone(phone.trim() === '+91' ? '' : phone)]], commit);
+  };
+
+  const commit = () => {
+    useUi.getState().setSetupAbout({
+      fullName: fullName.trim(),
+      dob,
+      gender,
+      phone: phone.trim() === '+91' ? undefined : phone.trim(),
     });
+    router.push('/start/family');
   };
 
   return (
@@ -83,12 +93,13 @@ export default function AboutYou() {
         </Card>
       ) : null}
       <T variant="body" color="ink2" style={{ marginBottom: 16 }}>{invites.length ? 'Or start your own family. ' : ''}Write your name as it is on your Aadhaar. Everything else can wait.</T>
-      <TextField label="Full name" value={fullName} onChangeText={setFullName} required autoComplete="name" check={nameCheck} showCheck={tried} testID="you-name" />
+      <TextField label="Full name" value={fullName} onChangeText={setFullName} autoCapitalize="words" required autoComplete="name" check={nameCheck} showCheck={tried} testID="you-name" />
       <DateField label="Date of birth" value={dob} onChange={setDob} allowYearOnly past onProblem={setDobProblem} helper="Only the year is fine, as on some older Aadhaar cards" testID="you-dob" />
       <Section title="Gender">
         <ChipChoice options={GENDERS} value={gender} onChange={setGender} testID="you-gender" />
       </Section>
       <TextField label="Mobile number" value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" check={checkPhone(phone.trim() === '+91' ? '' : phone)} testID="you-phone" />
+      {saveAnyway.sheet}
     </Screen>
   );
 }

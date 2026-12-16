@@ -18,7 +18,8 @@ jest.mock('expo-crypto', () => {
 const mockMemory = new Map<string, string>();
 jest.mock('@/store/kv', () => ({
   kv: {
-    getItem: async (k: string) => mockMemory.get(k) ?? null,
+    // The store loads as it is imported, before this file's own lines run: empty storage then.
+    getItem: async (k: string) => mockMemory?.get(k) ?? null,
     setItem: async (k: string, v: string) => void mockMemory.set(k, v),
     removeItem: async (k: string) => void mockMemory.delete(k),
   },

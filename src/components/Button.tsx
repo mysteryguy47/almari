@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import type { IconName } from '@/domain/icons';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 
 import { Icon } from './Icon';
@@ -25,6 +25,7 @@ export interface ButtonProps {
 export const REPEAT_TAP_MS = 800;
 
 export function Button({ label, onPress, variant = 'primary', icon, size = 'lg', disabled, loading, full = true, testID }: ButtonProps) {
+  const tap = useLargeTap();
   const { palette } = useTheme();
   const lastPress = useRef(0);
   const press = () => {
@@ -49,6 +50,7 @@ export function Button({ label, onPress, variant = 'primary', icon, size = 'lg',
       style={[
         styles.base,
         size === 'lg' ? styles.lg : styles.md,
+        tap,
         { backgroundColor: colors.bg, borderColor: colors.border },
         full ? styles.full : null,
       ]}

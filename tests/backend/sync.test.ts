@@ -148,7 +148,7 @@ describe('two devices, one family', () => {
   it('restores an item one person deleted while the other edited it', async () => {
     const { papa, mummy, familyId } = await family();
     papa.edit(familyId, (d) => {
-      (d.documents.find((x) => x.id === 'house') as DocItem).deletedAt = 5;
+      (d.documents.find((x) => x.id === 'house') as DocItem).deletedAt = Date.now();
     });
     mummy.edit(familyId, (d) => {
       (d.documents.find((x) => x.id === 'house') as DocItem).original = 'Steel almari';
@@ -241,5 +241,90 @@ describe('two devices, one family', () => {
     const keys = await mummyUser.client.from('family_keys').select('box').eq('family_id', familyId);
     expect(openSealed(keys.data?.[0].box, mummyUser.pair)).toHaveLength(32);
     expect(encryptJson).toBeDefined();
+  });
+});
+
+describe('Recently deleted leaves the server too (report M8)', () => {
+  const DAY = 86_400_000;
+
+  it('tells the server when a paper was deleted; the server expires it, and a device removes its files', async () => {
+    const { papa, mummy, familyId } = await family();
+    const plain = new Uint8Array(3000).map((_, i) => i % 251);
+    const key = randomKey();
+    papa.files.set('file-house', encryptFile(plain, key, fileContext(familyId, 'file-house')));
+    papa.edit(familyId, (d) => {
+      (d.documents.find((x) => x.id === 'house') as DocItem).files = [
+        { id: 'file-house', name: 'house.jpg', mime: 'image/jpeg', size: plain.length, kind: 'image', key: toB64(key), familyId },
+      ];
+    });
+    await papa.run(familyId);
+    expect(await papa.api.listFiles(familyId)).toEqual(['file-house']);
+
+    // Deleted 10 days ago: in Recently deleted, still restorable everywhere.
+    const deletedAt = Date.now() - 10 * DAY;
+    papa.edit(familyId, (d) => {
+      (d.documents.find((x) => x.id === 'house') as DocItem).deletedAt = deletedAt;
+    });
+    await papa.run(familyId);
+    let row = (await admin().from('records').select('deleted_at, deleted_files, purged').eq('family_id', familyId).eq('id', 'house').single()).data!;
+    expect(new Date(row.deleted_at).getTime()).toBe(deletedAt);
+    expect(row.deleted_files).toEqual(['file-house']);
+    // Nothing else about it is readable on the server.
+    expect(JSON.stringify(row)).not.toContain('house.jpg');
+
+    // Not yet 32 days: the daily job leaves it.
+    await admin().rpc('purge_expired_records');
+    expect((await admin().from('records').select('purged').eq('family_id', familyId).eq('id', 'house').single()).data!.purged).toBe(false);
+
+    // 33 days later (moved back on the server, as if no device opened the app since).
+    await admin().from('records').update({ deleted_at: new Date(Date.now() - 33 * DAY).toISOString() }).eq('family_id', familyId).eq('id', 'house');
+    const { data: count, error } = await admin().rpc('purge_expired_records');
+    expect(error).toBeNull();
+    expect(count).toBe(1);
+    row = (await admin().from('records').select('deleted_at, deleted_files, purged, data_box, key_box').eq('family_id', familyId).eq('id', 'house').single()).data!;
+    expect(row).toEqual({ deleted_at: null, deleted_files: null, purged: true, data_box: null, key_box: null });
+    expect((await admin().from('expired_files').select('file_id').eq('family_id', familyId)).data).toEqual([{ file_id: 'file-house' }]);
+
+    // The next device to sync takes it off its copy and removes the file from storage.
+    await mummy.run(familyId);
+    expect(mummy.families[familyId].documents.find((x) => x.id === 'house')).toBeUndefined();
+    expect(await mummy.api.listFiles(familyId)).toEqual([]);
+    expect((await admin().from('expired_files').select('file_id').eq('family_id', familyId)).data).toEqual([]);
+    // A restore after that is impossible: papa's copy goes too.
+    await papa.run(familyId);
+    expect(papa.families[familyId].documents.find((x) => x.id === 'house')).toBeUndefined();
+  });
+
+  it('a restore clears the date, and nobody outside the database can run the expiry', async () => {
+    const { papa, familyId } = await family();
+    papa.edit(familyId, (d) => {
+      (d.documents.find((x) => x.id === 'house') as DocItem).deletedAt = Date.now() - DAY;
+    });
+    await papa.run(familyId);
+    papa.edit(familyId, (d) => {
+      (d.documents.find((x) => x.id === 'house') as DocItem).deletedAt = undefined;
+    });
+    await papa.run(familyId);
+    const row = (await admin().from('records').select('deleted_at, deleted_files').eq('family_id', familyId).eq('id', 'house').single()).data!;
+    expect(row).toEqual({ deleted_at: null, deleted_files: null });
+    expect((await papa.api.client.rpc('purge_expired_records')).error).not.toBeNull();
+  });
+
+  it('purges what an older version removed only on the device: the server copy says deleted over 30 days ago', async () => {
+    const { papa, mummy, familyId } = await family();
+    // What an older version left: deleted 40 days ago, the server never told.
+    papa.edit(familyId, (d) => {
+      (d.documents.find((x) => x.id === 'house') as DocItem).deletedAt = Date.now() - 40 * DAY;
+    });
+    // As an older server would hold it: no date the server could expire it by.
+    await papa.run(familyId);
+    await admin().from('records').update({ deleted_at: null }).eq('family_id', familyId).eq('id', 'house');
+    await mummy.run(familyId); // mummy's copy still has it, 40 days deleted
+
+    await mummy.run(familyId); // this version: purges it, on the server too
+    const row = (await admin().from('records').select('purged').eq('family_id', familyId).eq('id', 'house').single()).data!;
+    expect(row.purged).toBe(true);
+    await papa.run(familyId);
+    expect(papa.families[familyId].documents.find((x) => x.id === 'house')).toBeUndefined();
   });
 });

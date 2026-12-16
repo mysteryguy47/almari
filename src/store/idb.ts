@@ -43,13 +43,4 @@ function run<T>(store: StoreName, mode: IDBTransactionMode, work: (s: IDBObjectS
 export const idbGet = <T>(store: StoreName, key: string) => run<T | undefined>(store, 'readonly', (s) => s.get(key));
 export const idbSet = (store: StoreName, key: string, value: unknown) => run<IDBValidKey>(store, 'readwrite', (s) => s.put(value, key));
 export const idbDelete = (store: StoreName, key: string) => run<undefined>(store, 'readwrite', (s) => s.delete(key));
-
-/** Ask the browser to keep our storage (Safari grants this most readily to Home Screen apps). */
-export async function requestPersistentStorage(): Promise<boolean> {
-  try {
-    if (navigator.storage?.persist) return await navigator.storage.persist();
-  } catch {
-    // Some browsers throw in private mode; the cloud copy (MVP) covers eviction.
-  }
-  return false;
-}
+export const idbKeys = (store: StoreName) => run<IDBValidKey[]>(store, 'readonly', (s) => s.getAllKeys()).then((keys) => keys.map(String));

@@ -1,0 +1,92 @@
+{
+ "profile": "q2-fresh",
+ "fresh": true,
+ "steps": [
+  [
+   "go",
+   "/auth/confirm?token_hash={{q2BToken2}}&type=email",
+   7000
+  ],
+  [
+   "waitFor",
+   "Is this your account?",
+   10000
+  ],
+  [
+   "expect",
+   "{{q2BEmail2}}"
+  ],
+  [
+   "shot",
+   "q2-03-is-this-you"
+  ],
+  [
+   "tap",
+   "landing-not-me"
+  ],
+  [
+   "waitFor",
+   "Get started",
+   10000
+  ],
+  [
+   "go",
+   "/auth/callback?error=server_error&error_code=bad&error_description=Your+account+is+suspended.+Call+1800-000",
+   6000
+  ],
+  [
+   "waitFor",
+   "This link did not work",
+   8000
+  ],
+  [
+   "expectNot",
+   "suspended"
+  ],
+  [
+   "expectNot",
+   "1800"
+  ],
+  [
+   "go",
+   "/auth/reset?error=access_denied&error_code=otp_expired&error_description=Pay+now",
+   6000
+  ],
+  [
+   "waitFor",
+   "This link has expired",
+   8000
+  ],
+  [
+   "expectNot",
+   "Pay now"
+  ],
+  [
+   "go",
+   "/auth/sign-in",
+   5000
+  ],
+  [
+   "type",
+   "email",
+   "someone@example.com"
+  ],
+  [
+   "text",
+   "Forgot password?"
+  ],
+  [
+   "waitFor",
+   "Reset your password",
+   5000
+  ],
+  [
+   "eval",
+   "location.href.includes('someone') ? 'UNEXPECTED email in the address: ' + location.href : 'ok: ' + location.href"
+  ],
+  [
+   "eval",
+   "document.querySelector('[data-testid=\"forgot-email\"] input, input[data-testid=\"forgot-email\"]')?.value === 'someone@example.com' ? 'ok: email carried over' : 'EXPECTED the email in the field'"
+  ]
+ ]
+}

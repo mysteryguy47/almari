@@ -24,6 +24,8 @@ export interface OutboxEntry {
   data: unknown | null;
   /** When it was queued; also tells a newer edit from the one being sent. */
   at: number;
+  /** Seal it with a new record key: the family key changed, and the old record key went with whoever left. */
+  fresh?: boolean;
 }
 
 export interface FamilySync {

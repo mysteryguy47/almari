@@ -11,7 +11,8 @@ import { T } from '@/components/Text';
 import { displayName, findMember } from '@/domain/access';
 import { listNumber } from '@/domain/money';
 import { evaluatePack, getPack, packDocuments } from '@/domain/packs';
-import { buildPackPdf } from '@/domain/pdf';
+import { buildPackPdf } from '@/lib/pdf-lazy';
+import { pdfFonts } from '@/lib/pdf-fonts';
 import { docToPdfSources, todayLabel } from '@/lib/doc-sources';
 import { shareBytes } from '@/store/files';
 import { useCtx } from '@/store/hooks';
@@ -55,8 +56,9 @@ export default function PackScreen() {
         generatedOn: todayLabel(),
         checklist: evaluation.results.map((r) => ({ label: r.item.label, done: r.docs.length > 0, optional: r.item.optional })),
         docs: await Promise.all(docs.map(async (d) => ({ title: d.title, number: listNumber(d.templateId, d.number), sources: await docToPdfSources(d) }))),
-      });
-      const name = `${pack.name}-${displayName(person)}`.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '.pdf';
+      }, pdfFonts);
+      // Letters of any script stay in the file name (सरला, not "-").
+      const name = `${pack.name}-${displayName(person)}`.replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() + '.pdf';
       setMade({ personId, bytes, name, count: docs.length });
       toast(`${pack.name} PDF ready: ${docs.length} papers`, { tone: 'success' });
     } catch (e) {

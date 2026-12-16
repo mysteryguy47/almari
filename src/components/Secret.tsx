@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { copyText } from '@/lib/device';
 import { ensureReauth } from '@/lib/reauth';
 import { toast } from '@/store/ui-store';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 
 import { Icon } from './Icon';
@@ -29,6 +29,7 @@ export interface ValueRowProps {
 
 /** A number or secret with its own copy button: the number matters more than the file. */
 export function ValueRow({ label, value, secret, masked, copyValue, guard, large, mark, testID }: ValueRowProps) {
+  const tap = useLargeTap(true);
   const { palette } = useTheme();
   const [shown, setShown] = useState(!secret);
   if (!value) return null;
@@ -42,8 +43,15 @@ export function ValueRow({ label, value, secret, masked, copyValue, guard, large
   };
   const copy = async () => {
     if (secret && !(await ensureReauth(`Copy ${label}`))) return;
-    await copyText(copyValue ?? value, { secret });
-    toast(secret ? `${label} copied. It clears from the clipboard in a minute.` : `${label} copied`, { tone: 'success' });
+    const clears = await copyText(copyValue ?? value, { secret });
+    toast(
+      clears === 'always'
+        ? `${label} copied. It clears from the clipboard in a minute.`
+        : clears === 'if-stay'
+          ? `${label} copied. Almari clears it from the clipboard in a minute if you stay here; once you leave, it stays until you copy something else.`
+          : `${label} copied`,
+      { tone: 'success' },
+    );
   };
 
   return (
@@ -62,11 +70,11 @@ export function ValueRow({ label, value, secret, masked, copyValue, guard, large
         </T>
       </View>
       {secret ? (
-        <Pressable onPress={reveal} accessibilityRole="button" accessibilityLabel={shown ? `Hide ${label}` : `Show ${label}`} hitSlop={8} style={styles.action}>
+        <Pressable onPress={reveal} accessibilityRole="button" accessibilityLabel={shown ? `Hide ${label}` : `Show ${label}`} hitSlop={8} style={[styles.action, tap]}>
           <Icon name={shown ? 'EyeOff' : 'Eye'} size={22} color="ink2" />
         </Pressable>
       ) : null}
-      <Pressable onPress={copy} accessibilityRole="button" accessibilityLabel={`Copy ${label}`} hitSlop={8} style={[styles.action, styles.copy, { backgroundColor: palette.accentSoft }]}>
+      <Pressable onPress={copy} accessibilityRole="button" accessibilityLabel={`Copy ${label}`} hitSlop={8} style={[styles.action, tap, styles.copy, { backgroundColor: palette.accentSoft }]}>
         <Icon name="Copy" size={20} color="accent" />
       </Pressable>
     </View>

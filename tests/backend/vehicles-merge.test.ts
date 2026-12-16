@@ -125,6 +125,7 @@ describe('vehicles', () => {
   });
 
   (OLD_SERVER ? it.skip : it)('reach the other member, locked like every record', async () => {
+    const deletedNow = Date.now();
     const { papa, mummy, familyId } = await family();
     papa.edit(familyId, (d) => {
       d.vehicles = [swift];
@@ -139,11 +140,12 @@ describe('vehicles', () => {
     expect(JSON.stringify(raw.data)).not.toContain('Swift');
     // Deleting it (softly) reaches her too.
     papa.edit(familyId, (d) => {
-      d.vehicles = (d.vehicles ?? []).map((v) => ({ ...v, deletedAt: 5 }));
+      // Deleted just now (a time from 1970 would be long past Recently deleted, and purged).
+      d.vehicles = (d.vehicles ?? []).map((v) => ({ ...v, deletedAt: deletedNow }));
     });
     await papa.run(familyId);
     await mummy.run(familyId);
-    expect(mummy.families[familyId].vehicles?.[0].deletedAt).toBe(5);
+    expect(mummy.families[familyId].vehicles?.[0].deletedAt).toBe(deletedNow);
   });
 });
 

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
+import { useSaveAnyway } from '@/components/SaveAnyway';
 import { Chip } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { Cropper } from '@/components/Cropper';
@@ -38,12 +39,13 @@ import { askOnceForReminders } from '@/lib/notify';
 import { OCR_AVAILABLE, OCR_UNAVAILABLE_REASON, recognize } from '@/lib/ocr';
 import { ORIGINAL_PLACES } from '@/lib/options';
 import { pickFromCamera, pickFromFiles, pickFromPhotos, type PickResult } from '@/lib/pick';
+import { prepareFile } from '@/lib/prepare-file';
 import { useApp } from '@/store/app-store';
 import { fileUrl, saveFile, type PickedFile } from '@/store/files';
 import { useCtx } from '@/store/hooks';
 import { newId } from '@/store/secrets';
 import { toast } from '@/store/ui-store';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 
 type Slot = { kind: 'saved'; ref: FileRef } | { kind: 'new'; id: string; picked: PickedFile };
@@ -78,6 +80,7 @@ function SlotImage({ slot }: { slot: Slot }) {
 }
 
 function FileTile({ slot, onRemove, onCrop, label, testID }: { slot: Slot; onRemove: () => void; onCrop?: () => void; label: string; testID?: string }) {
+  const tap = useLargeTap();
   const { palette } = useTheme();
   const name = slot.kind === 'saved' ? slot.ref.name : slot.picked.name;
   const size = slot.kind === 'saved' ? slot.ref.size : slot.picked.size;
@@ -89,7 +92,7 @@ function FileTile({ slot, onRemove, onCrop, label, testID }: { slot: Slot; onRem
         <T variant="small" color="ink2" numberOfLines={1}>{name}{size ? ` · ${formatBytes(size)}` : ''}</T>
       </View>
       {onCrop ? (
-        <Pressable onPress={onCrop} accessibilityRole="button" accessibilityLabel={`Crop ${label}`} hitSlop={6} style={[styles.cropButton, { backgroundColor: palette.accentSoft }]} testID={testID ? `${testID}-crop` : undefined}>
+        <Pressable onPress={onCrop} accessibilityRole="button" accessibilityLabel={`Crop ${label}`} hitSlop={6} style={[styles.cropButton, tap, { backgroundColor: palette.accentSoft }]} testID={testID ? `${testID}-crop` : undefined}>
           <Icon name="Crop" size={16} color="accent" />
           <T variant="smallStrong" color="accent">Crop</T>
         </Pressable>
@@ -115,6 +118,7 @@ function VersionLabel({ template, value, onChange, taken }: { template: Template
 }
 
 export default function AddDocument() {
+  const tap = useLargeTap();
   const params = useLocalSearchParams<{
     template?: string; owner?: string; category?: string; id?: string; renew?: string;
     /** Adding a version to the document `id` ("new"), or editing one version's pages. */
@@ -159,6 +163,7 @@ export default function AddDocument() {
   const [onlyMe, setOnlyMe] = useState(existing?.onlyMe ?? false);
   const [versionLabel, setVersionLabel] = useState('');
   const [tried, setTried] = useState(false);
+  const saveAnyway = useSaveAnyway();
   const [saving, setSaving] = useState(false);
   const [fileError, setFileError] = useState<string>();
   const [cropping, setCropping] = useState<{ index: number; uri: string; name: string }>();
@@ -264,11 +269,24 @@ export default function AddDocument() {
       if ('denied' in result) return setFileError('Camera permission is off. Turn it on in phone settings, or pick a photo instead.');
       const good: Slot[] = [];
       let problem: string | undefined;
-      for (const file of result.files.slice(0, room)) {
+      const notes: string[] = [];
+      for (const picked of result.files.slice(0, room)) {
+        // Empty and fake files are turned away; HEIC becomes JPEG; a photo over the limit is made smaller.
+        const prepared = await prepareFile(picked);
+        if ('error' in prepared) {
+          problem = problem ?? `${picked.name}: ${prepared.error}`;
+          continue;
+        }
+        const file = prepared.file;
+        if (prepared.note) notes.push(prepared.note);
         const check = checkFile({ name: file.name, size: file.size, mime: file.mime });
         if (check.level === 'error') problem = problem ?? `${file.name}: ${check.message}`;
         else good.push({ kind: 'new', id: newId(), picked: file });
       }
+      if (notes.length) toast(notes.length === 1 ? notes[0] : `Made ${notes.length} photos smaller to fit the 10 MB limit`);
+      // More picked than there is room for: say so, rather than drop them quietly.
+      const left = result.files.length - room;
+      const leftOut = left > 0 ? `Only ${MAX_PAGES} pages per document; ${left} not added.` : undefined;
       if (good.length) {
         const at = slots.length;
         setSlots((s) => [...s, ...good].slice(0, MAX_PAGES));
@@ -277,7 +295,8 @@ export default function AddDocument() {
           setCropping({ index: at, uri: good[0].picked.uri, name: good[0].picked.name });
         }
       }
-      if (problem) setFileError(result.files.length > 1 ? `${problem}. The others were added.` : problem.replace(/^[^:]+: /, ''));
+      const shown = problem ? (result.files.length > 1 ? `${problem.replace(/\.$/, '')}. The others were added.` : problem.replace(/^[^:]+: /, '')) : undefined;
+      if (shown || leftOut) setFileError([shown, leftOut].filter(Boolean).join(' '));
     } catch {
       // A tablet or Chromebook may have no camera at all: the camera is optional for installing Almari.
       setFileError(fromCamera ? 'The camera could not open. Pick a photo or a file instead.' : 'Could not open that file. Try another, or a photo of it.');
@@ -338,6 +357,10 @@ export default function AddDocument() {
     if (editingClash && twin) {
       return toast(`${owner ? `${displayName(owner)} already has` : 'There is already'} ${nameInSentence(template.name)} saved. Open it and add this as a version.`, { tone: 'warn' });
     }
+    saveAnyway.confirm([[template.number?.label ?? 'Number', checks.number]], () => void commit());
+  };
+
+  const commit = async () => {
     setSaving(true);
     try {
       const pages = await storeSlots(editVersion);
@@ -468,12 +491,12 @@ export default function AddDocument() {
           ) : null}
           {!addingVersion ? (
             <View style={styles.links}>
-              <Pressable onPress={() => router.replace(`/doc/${twin.id}`)} accessibilityRole="button" style={styles.link} testID="open-twin">
+              <Pressable onPress={() => router.replace(`/doc/${twin.id}`)} accessibilityRole="button" style={[styles.link, tap]} testID="open-twin">
                 <T variant="smallStrong" color="accent">Open the saved one</T>
                 <Icon name="ChevronRight" size={16} color="accent" />
               </Pressable>
               {template.perVehicle ? (
-                <Pressable onPress={() => setVehicleId(undefined)} accessibilityRole="button" style={styles.link} testID="other-vehicle">
+                <Pressable onPress={() => setVehicleId(undefined)} accessibilityRole="button" style={[styles.link, tap]} testID="other-vehicle">
                   <T variant="smallStrong" color="accent">It is another vehicle’s</T>
                 </Pressable>
               ) : null}
@@ -572,7 +595,7 @@ export default function AddDocument() {
         <Card style={styles.twin}>
           <T variant="bodyStrong" color="haldi">{owner ? `${displayName(owner)} already has` : 'There is already'} {nameInSentence(template.name)} saved</T>
           <T variant="small" color="ink2">A person keeps one, with its other copies as versions. Pick someone else, or open the saved one to add this there.</T>
-          <Pressable onPress={() => router.push(`/doc/${twin.id}`)} accessibilityRole="button" style={styles.link}>
+          <Pressable onPress={() => router.push(`/doc/${twin.id}`)} accessibilityRole="button" style={[styles.link, tap]}>
             <T variant="smallStrong" color="accent">Open {twin.title}</T>
             <Icon name="ChevronRight" size={16} color="accent" />
           </Pressable>
@@ -671,7 +694,7 @@ export default function AddDocument() {
           />
         ) : null}
         {template.nominee ? (
-          <TextField label="Nominee" value={nominee} onChangeText={setNominee} placeholder="Who receives it, as written on the form" helper="The money map flags accounts and policies without one" testID="doc-nominee" />
+          <TextField label="Nominee" value={nominee} onChangeText={setNominee} autoCapitalize="words" placeholder="Who receives it, as written on the form" helper="The money map flags accounts and policies without one" testID="doc-nominee" />
         ) : null}
         <MoreGroup title="Where is the original kept?">
           <View style={styles.chips}>
@@ -697,6 +720,7 @@ export default function AddDocument() {
           if (template.number?.kind === 'vehicle' && !number.trim() && v?.number) setNumber(formatPlate(v.number));
         }}
       />
+      {saveAnyway.sheet}
     </Screen>
   );
 }

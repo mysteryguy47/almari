@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
 import { Platform, Pressable, StyleSheet, Switch, TextInput, View, type KeyboardTypeOptions, type TextInputProps, type ViewStyle } from 'react-native';
 
 import { parseDob, parseISODate, readDateBoxes } from '@/domain/dates';
 import { charLength, type Check } from '@/domain/validation';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { fonts, radius, space } from '@/theme/tokens';
 
 import { Chip } from './Bits';
@@ -44,7 +44,7 @@ export function TextField({
   label, value, onChangeText, placeholder, max, check, showCheck = true, helper, secure, keyboardType, autoCapitalize,
   autoComplete, multiline, required, testID, right, onSubmitEditing,
 }: TextFieldProps) {
-  const { palette } = useTheme();
+  const { palette, textScale } = useTheme();
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(true);
   const visibleCheck = showCheck && check && check.level !== 'ok' ? check : undefined;
@@ -80,7 +80,7 @@ export function TextField({
           onBlur={() => setFocused(false)}
           onSubmitEditing={onSubmitEditing}
           maxFontSizeMultiplier={2}
-          style={[styles.input, multiline ? styles.multiline : null, { color: palette.ink, fontFamily: fonts.regular }, NO_OUTLINE]}
+          style={[styles.input, multiline ? styles.multiline : null, { color: palette.ink, fontFamily: fonts.regular }, textScale !== 1 ? { fontSize: Math.round(17 * textScale) } : null, NO_OUTLINE]}
         />
         {secure ? (
           <Pressable
@@ -122,7 +122,7 @@ export function DateField({
   required?: boolean;
   testID?: string;
 }) {
-  const { palette } = useTheme();
+  const { palette, textScale } = useTheme();
   const [focus, setFocus] = useState<string>();
   const initial = parseISODate(value);
   const yearOnly = !initial ? parseDob(value)?.year : undefined;
@@ -131,6 +131,8 @@ export function DateField({
   const [y, setY] = useState(initial ? String(initial.y) : yearOnly ? String(yearOnly) : '');
 
   const [problem, setProblem] = useState<string>();
+  const monthBox = useRef<ComponentRef<typeof TextInput>>(null);
+  const yearBox = useRef<ComponentRef<typeof TextInput>>(null);
 
   const update = (nd: string, nm: string, ny: string) => {
     setD(nd);
@@ -145,12 +147,35 @@ export function DateField({
   };
 
   const partial = (d || m || y) && !value && !problem;
-  const box = (v: string, set: (s: string) => void, placeholder: string, width: number, max: number, a11y: string) => (
+  /**
+   * Typing moves on by itself: two digits (or one that cannot start a longer
+   * day or month, like 5), or a "/" or ".", go to the next box. A whole date
+   * pasted into the day box ("15/08/1990") fills all three.
+   */
+  const typed = (box: 'd' | 'm' | 'y', raw: string) => {
+    const whole = /^\s*(\d{1,2})\s*[/.\-\s]\s*(\d{1,2})\s*[/.\-\s]\s*(\d{4})\s*$/.exec(raw);
+    if (box === 'd' && whole) {
+      update(whole[1], whole[2], whole[3]);
+      return yearBox.current?.focus();
+    }
+    const max = box === 'y' ? 4 : 2;
+    const digits = raw.replace(/\D/g, '').slice(0, max);
+    const before = box === 'd' ? d : box === 'm' ? m : y;
+    if (box === 'd') update(digits, m, y);
+    else if (box === 'm') update(d, digits, y);
+    else update(d, m, digits);
+    if (box === 'y' || digits.length <= before.length) return; // deleting, or the last box
+    const done = digits.length === 2 || (digits.length === 1 && Number(digits) > (box === 'd' ? 3 : 1)) || (digits && /\D$/.test(raw));
+    if (done) (box === 'd' ? monthBox : yearBox).current?.focus();
+  };
+
+  const box = (v: string, which: 'd' | 'm' | 'y', ref: RefObject<ComponentRef<typeof TextInput> | null> | undefined, placeholder: string, width: number, a11y: string) => (
     <TextInput
+      ref={ref}
       testID={testID ? `${testID}-${placeholder}` : undefined}
       accessibilityLabel={`${label}: ${a11y}`}
       value={v}
-      onChangeText={(t) => set(t.replace(/\D/g, '').slice(0, max))}
+      onChangeText={(t) => typed(which, t)}
       placeholder={placeholder}
       placeholderTextColor={palette.ink3}
       keyboardType="number-pad"
@@ -160,6 +185,7 @@ export function DateField({
       style={[
         styles.dateBox,
         { width, borderColor: focus === placeholder ? palette.accent : palette.line, backgroundColor: palette.surface, color: palette.ink, fontFamily: fonts.medium },
+        textScale !== 1 ? { fontSize: Math.round(18 * textScale) } : null,
         focus === placeholder ? focusRing(palette.accentSoft) : null,
         NO_OUTLINE,
       ]}
@@ -172,9 +198,9 @@ export function DateField({
         {required ? <T variant="smallStrong" color="sindoor"> *</T> : null}
       </T>
       <View style={styles.dateRow}>
-        {box(d, (t) => update(t, m, y), 'DD', 64, 2, 'day')}
-        {box(m, (t) => update(d, t, y), 'MM', 64, 2, 'month')}
-        {box(y, (t) => update(d, m, t), 'YYYY', 92, 4, 'year')}
+        {box(d, 'd', undefined, 'DD', 64, 'day')}
+        {box(m, 'm', monthBox, 'MM', 64, 'month')}
+        {box(y, 'y', yearBox, 'YYYY', 92, 'year')}
         {value || d || m || y ? (
           <Pressable onPress={() => update('', '', '')} accessibilityRole="button" accessibilityLabel={`Clear ${label}`} hitSlop={10}>
             <Icon name="X" size={18} color="ink3" />
@@ -196,6 +222,7 @@ export function Segmented<V extends string>({
   options, value, onChange, testID,
 }: { options: { value: V; label: string }[]; value: V; onChange: (v: V) => void; testID?: string }) {
   const { palette } = useTheme();
+  const tap = useLargeTap();
   return (
     <View style={[styles.segmented, { backgroundColor: palette.surfaceAlt }]} accessibilityRole="radiogroup">
       {options.map((o) => {
@@ -207,7 +234,7 @@ export function Segmented<V extends string>({
             onPress={() => onChange(o.value)}
             accessibilityRole="radio"
             accessibilityState={{ selected }}
-            style={[styles.segment, selected ? { backgroundColor: palette.surface, borderColor: palette.line } : null]}
+            style={[styles.segment, tap, selected ? { backgroundColor: palette.surface, borderColor: palette.line } : null]}
           >
             <T variant="smallStrong" color={selected ? 'ink' : 'ink2'} align="center">{o.label}</T>
           </Pressable>

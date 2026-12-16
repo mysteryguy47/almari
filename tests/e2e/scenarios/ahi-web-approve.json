@@ -1,0 +1,48 @@
+{
+ "base": "http://localhost:8090",
+ "profile": "ahi",
+ "steps": [
+  [
+   "go",
+   "/",
+   6000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-5"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "waitFor",
+   "They match, approve",
+   30000
+  ],
+  [
+   "shot",
+   "ahi-02-approve"
+  ],
+  [
+   "tap",
+   "approve-device"
+  ],
+  [
+   "wait",
+   4000
+  ],
+  [
+   "expectNot",
+   "They match, approve"
+  ]
+ ]
+}

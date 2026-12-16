@@ -1,9 +1,13 @@
 /**
  * Text recognition in the web app, with Tesseract running inside the
- * browser. The photo never leaves the device: only the recognition engine
- * and its English language data are downloaded, once, the first time.
+ * browser. The photo never leaves the device. The recognition engine and its
+ * English language data come from Almari's own site (/ocr, copied from
+ * node_modules by scripts/copy-ocr.mjs), never from a CDN: no outside code
+ * runs in the page that holds the family's papers. Downloaded once, the
+ * first time.
  */
 import type { Worker } from 'tesseract.js';
+import { version as tesseractVersion } from 'tesseract.js/package.json';
 
 export interface OcrWord {
   text: string;
@@ -18,11 +22,22 @@ export interface OcrResult {
 export const OCR_AVAILABLE = true;
 export const OCR_UNAVAILABLE_REASON = '';
 
+/** Where scripts/copy-ocr.mjs puts this release's files. */
+const OCR_DIR = `/ocr/${tesseractVersion}`;
+
 let worker: Promise<Worker> | null = null;
 
 async function getWorker(): Promise<Worker> {
   if (!worker) {
-    worker = import('tesseract.js').then(({ createWorker }) => createWorker('eng'));
+    worker = import('tesseract.js').then(({ createWorker }) =>
+      createWorker('eng', undefined, {
+        workerPath: `${OCR_DIR}/worker.min.js`,
+        corePath: OCR_DIR,
+        langPath: OCR_DIR,
+        // Blob workers cannot load scripts under a strict CSP; load the worker file itself.
+        workerBlobURL: false,
+      }),
+    );
     worker.catch(() => {
       worker = null; // let the next attempt retry, e.g. after the network returns
     });

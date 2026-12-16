@@ -263,7 +263,7 @@ describe('removing members, leaving', () => {
 });
 
 describe('devices and approving a new one', () => {
-  it('lets a family member remove a device, and the device learns it next time', async () => {
+  it('lets only the device\'s own account remove it, and the device learns it next time (report M9)', async () => {
     const papa = await newUser('papa15');
     const mummy = await newUser('mummy15');
     const stranger = await newUser('stranger15');
@@ -272,7 +272,11 @@ describe('devices and approving a new one', () => {
     const device = crypto.randomUUID();
     expect((await mummy.client.rpc('touch_device', { p_device_id: device, p_name: 'Chrome on Mac' })).data).toEqual({ revoked: false });
     expect((await stranger.client.rpc('revoke_device', { p_device_id: device })).error?.message).toMatch(/cannot remove/);
-    expect((await papa.client.rpc('revoke_device', { p_device_id: device })).error).toBeNull();
+    // Family is not enough: papa cannot wipe mummy's device.
+    expect((await papa.client.rpc('revoke_device', { p_device_id: device })).error?.message).toMatch(/only the person who uses it/);
+    expect((await mummy.client.rpc('touch_device', { p_device_id: device, p_name: 'Chrome on Mac' })).data).toEqual({ revoked: false });
+    // Mummy removes it herself, from another device.
+    expect((await mummy.client.rpc('revoke_device', { p_device_id: device })).error).toBeNull();
     expect((await mummy.client.rpc('touch_device', { p_device_id: device, p_name: 'Chrome on Mac' })).data).toEqual({ revoked: true });
   });
 
@@ -340,21 +344,21 @@ describe('devices and approving a new one', () => {
   });
 });
 
-describe('the password pause', () => {
-  it('pauses after five failures, for every device, until a sign-in clears it', async () => {
+describe('signing in', () => {
+  it('has no per-email pause that strangers could trigger (QA H8)', async () => {
     const riya = await newUser('riya19');
     const anon = anonClient();
-    for (let i = 1; i <= 4; i++) {
-      const r = await anon.rpc('note_sign_in_failure', { p_email: riya.email.toUpperCase() });
-      expect(r.data).toMatchObject({ failures: i, paused_until: null });
+    for (const [fn, args] of [['note_sign_in_failure', { p_email: riya.email }], ['sign_in_status', { p_email: riya.email }], ['clear_sign_in_failures', {}]] as const) {
+      const r = await anon.rpc(fn, args);
+      expect([fn, r.error?.code]).toEqual([fn, 'PGRST202']); // no such function
     }
-    const fifth = await anon.rpc('note_sign_in_failure', { p_email: riya.email });
-    expect(fifth.data.paused_until).not.toBeNull();
-    const status = await anonClient().rpc('sign_in_status', { p_email: ` ${riya.email} ` });
-    expect(new Date(status.data.paused_until).getTime()).toBeGreaterThan(Date.now() + 29 * 60_000);
-    await riya.client.rpc('clear_sign_in_failures');
-    const cleared = await anon.rpc('sign_in_status', { p_email: riya.email });
-    expect(cleared.data).toEqual({ failures: 0, paused_until: null });
+    // Five wrong passwords do not stop the right one.
+    for (let i = 0; i < 5; i++) {
+      const wrong = await anonClient().auth.signInWithPassword({ email: riya.email, password: 'not-the-password' });
+      expect(wrong.error?.code).toBe('invalid_credentials');
+    }
+    const right = await anonClient().auth.signInWithPassword({ email: riya.email, password: riya.password });
+    expect(right.error).toBeNull();
   });
 });
 

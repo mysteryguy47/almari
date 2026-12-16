@@ -5,6 +5,7 @@
  */
 import { activeAccountMembers, canSee, findMember } from './access';
 import { ageFrom, parseDob } from './dates';
+import { graphemes, hasLetter } from './graphemes';
 import { TEMPLATES } from './templates';
 import { compactUpper, digitsOnly, formatAadhaar } from './validation';
 import type { Account, Family, ID, IdKind, Member } from './types';
@@ -18,27 +19,54 @@ export function canJoinAnotherFamily(account: Pick<Account, 'familyIds'>): boole
   return account.familyIds.length < MAX_FAMILIES_PER_PERSON;
 }
 
+/** An initial, not a name: "R", "R.", "K.S.", "KS" (a father's or village initial, common in the south). */
+const isInitial = (word: string) => /^(?:\p{L}\.?)$|^(?:\p{L}\.){1,3}\p{L}?$|^\p{Lu}{2}$/u.test(word);
+
+/**
+ * The last real name in a full name, for naming the family: initials ("Lakshmi R")
+ * and words without letters ("Bruno 🐕") are passed over.
+ */
 export function surnameOf(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean);
-  const last = parts.length > 1 ? parts[parts.length - 1] : parts[0] ?? '';
-  return last ? last[0].toUpperCase() + last.slice(1) : '';
+  const words = fullName.trim().split(/\s+/).filter(hasLetter);
+  const names = words.filter((w) => !isInitial(w));
+  const last = names[names.length - 1] ?? words[words.length - 1] ?? '';
+  const [head, ...rest] = graphemes(last);
+  return head ? head.toUpperCase() + rest.join('') : '';
 }
 
-/** "Khurana's", "Khurana Parivaar", "Khurana Family". */
+/** The word for "family" in each Indian script, so a surname written in it is not given an English "'s". */
+const FAMILY_WORD: [RegExp, string][] = [
+  [/[\u0900-\u097F]/, 'परिवार'],
+  [/[\u0980-\u09FF]/, 'পরিবার'],
+  [/[\u0A00-\u0A7F]/, 'ਪਰਿਵਾਰ'],
+  [/[\u0A80-\u0AFF]/, 'પરિવાર'],
+  [/[\u0B00-\u0B7F]/, 'ପରିବାର'],
+  [/[\u0B80-\u0BFF]/, 'குடும்பம்'],
+  [/[\u0C00-\u0C7F]/, 'కుటుంబం'],
+  [/[\u0C80-\u0CFF]/, 'ಕುಟುಂಬ'],
+  [/[\u0D00-\u0D7F]/, 'കുടുംബം'],
+];
+
+/** "Khurana's", "Khurana Parivaar", "Khurana Family"; "अय्यर परिवार", "अय्यर Family". */
 export function familyNameSuggestions(fullName: string): string[] {
   const surname = surnameOf(fullName);
   if (!surname) return [];
+  const own = FAMILY_WORD.find(([script]) => script.test(surname))?.[1];
+  if (own) return [`${surname} ${own}`, `${surname} Family`];
+  if (!/\p{Script=Latin}/u.test(surname)) return [`${surname} Family`];
   const possessive = surname.endsWith('s') ? `${surname}'` : `${surname}'s`;
   return [possessive, `${surname} Parivaar`, `${surname} Family`];
 }
 
-/** The nameplate's "Est." year: the one the family set, or else the earliest birth year in the family. */
+/**
+ * The nameplate's "Est." year, only when the family chose one. It never falls back to
+ * someone's birth year: the nameplate is on the home screen, in view of anyone holding the phone.
+ */
 export function establishedYear(family: Family): number | undefined {
-  if (family.establishedYear) return family.establishedYear;
-  return eldestBirthYear(family);
+  return family.establishedYear || undefined;
 }
 
-/** The earliest birth year among the family's people (not pets). */
+/** The earliest birth year among the family's people (not pets): offered as a suggestion only. */
 export function eldestBirthYear(family: Family): number | undefined {
   const years = family.members
     .filter((m) => !m.isPet)
@@ -79,48 +107,75 @@ export function canApproveRemoval(family: Family, approverId: ID, memberId: ID):
 
 // ---------------------------------------------------------------- wrong PINs and passwords
 
-/** Wrong-password bookkeeping for one email. */
-export interface PasswordAttempts {
-  failedPasswordAttempts: number;
-  /** Password sign-in is paused until this time (epoch ms). */
-  passwordPausedUntil?: number;
-}
-
+/** Wrong app PINs allowed before the PIN pad starts to wait. */
 export const MAX_ATTEMPTS = 5;
-export const PASSWORD_PAUSE_MS = 30 * 60 * 1000;
 
 export function attemptsLeft(failures: number): number {
   return Math.max(0, MAX_ATTEMPTS - failures);
 }
 
-export function isPasswordPaused(account: Pick<PasswordAttempts, 'passwordPausedUntil'>, now: number): boolean {
-  return account.passwordPausedUntil !== undefined && now < account.passwordPausedUntil;
+// The most used 4-digit PINs that no rule below catches (from published PIN studies).
+const COMMON_PINS = new Set(['1004', '2000', '2001', '6969', '1010', '1230', '0007', '5683', '1984', '1994', '2580', '0852', '1478', '3698', '1590', '2468', '1357', '1379', '9731', '0101', '0202', '1101', '1001', '0110', '7410', '0147', '3690', '0963', '1470', '0741', '9630', '0369', '1236', '7896', '1793', '1397']);
+
+/** A run up or down the digits, wrapping round: 1234, 7890, 4321, 0987. */
+function isRun(pin: string): boolean {
+  const steps = [1, 2, 3].map((i) => (Number(pin[i]) - Number(pin[i - 1]) + 10) % 10);
+  return steps.every((s) => s === 1) || steps.every((s) => s === 9);
 }
 
 /**
- * After a wrong password. The fifth in a row pauses password sign-in for
- * 30 minutes (a pause, not a permanent lock, so a stranger cannot shut the
- * owner out); a reset link unlocks it at once.
+ * Whether a new app PIN is too easy to guess: a common PIN, one digit or a
+ * pattern (1111, 1212, 1122, 1221, 1234, 9876, keypad lines), a year someone
+ * might try (1940 to 2039), or built from a family member's birth date or the
+ * end of their mobile number. Returns the reason, or undefined when it is fine.
  */
-export function afterWrongPassword<T extends PasswordAttempts>(
-  account: T,
-  now: number,
-): T {
-  const failures = account.failedPasswordAttempts + 1;
-  if (failures >= MAX_ATTEMPTS) {
-    return { ...account, failedPasswordAttempts: 0, passwordPausedUntil: now + PASSWORD_PAUSE_MS };
+export function weakPinReason(pin: string, people: { dob?: string; phone?: string }[] = []): string | undefined {
+  if (!/^\d{4}$/.test(pin)) return 'Use 4 digits';
+  const [a, b, c, d] = pin;
+  if (a === b && b === c && c === d) return 'Too easy to guess. Try a less obvious PIN.';
+  if (isRun(pin) || COMMON_PINS.has(pin)) return 'Too easy to guess. Try a less obvious PIN.';
+  if ((a === c && b === d) || (a === b && c === d) || (a === d && b === c)) return 'Too easy to guess. Try a less obvious PIN.';
+  const year = Number(pin);
+  if (year >= 1940 && year <= 2039) return 'This looks like a year, which is easy to guess. Try another PIN.';
+  for (const person of people) {
+    const [y, m, day] = (person.dob ?? '').split('-');
+    const fromDate = [y, m && day ? `${day}${m}` : '', m && day ? `${m}${day}` : '', m && y ? `${m}${y.slice(2)}` : '', day && y ? `${day}${y.slice(2)}` : ''];
+    if (fromDate.some((p) => p && p.length === 4 && p === pin)) return 'This comes from a birth date in the family, which is easy to guess. Try another PIN.';
+    const digits = (person.phone ?? '').replace(/\D/g, '');
+    if (digits.length >= 8 && digits.endsWith(pin)) return 'This is the end of a mobile number in the family. Try another PIN.';
   }
-  return { ...account, failedPasswordAttempts: failures };
+  return undefined;
 }
 
-export function afterRightPassword<T extends PasswordAttempts>(account: T): T {
-  return { ...account, failedPasswordAttempts: 0, passwordPausedUntil: undefined };
+/**
+ * How long the PIN pad waits after this many wrong PINs in a row: nothing for
+ * the first four, then 30 seconds, then 5 minutes, then an hour for every
+ * wrong PIN after that. Guessing 10,000 PINs this way takes over a year, and
+ * nobody is ever locked out for good, so a grandchild playing with the phone
+ * only causes a wait. The count is kept until the right PIN (or a reset), so
+ * restarting the app or a lock-out never starts it again.
+ */
+export function pinWaitMs(failures: number): number {
+  if (failures < MAX_ATTEMPTS) return 0;
+  if (failures === MAX_ATTEMPTS) return 30_000;
+  if (failures === MAX_ATTEMPTS + 1) return 5 * 60_000;
+  return 60 * 60_000;
 }
 
-/** After a wrong app PIN: the fifth locks the app until the person signs in again. Nothing is wiped. */
-export function afterWrongPin(failures: number): { failures: number; lockedOut: boolean } {
+/** After a wrong app PIN: the new count, and when the next try is allowed (0: at once). Nothing is wiped. */
+export function afterWrongPin(failures: number, now: number): { failures: number; waitUntil: number } {
   const next = failures + 1;
-  return { failures: next, lockedOut: next >= MAX_ATTEMPTS };
+  const wait = pinWaitMs(next);
+  return { failures: next, waitUntil: wait ? now + wait : 0 };
+}
+
+/**
+ * Milliseconds until the next PIN try. A clock set back can make the saved
+ * time look far ahead; the wait never runs longer than its own length.
+ */
+export function pinWaitLeft(failures: number, waitUntil: number | undefined, now: number): number {
+  if (!waitUntil) return 0;
+  return Math.max(0, Math.min(waitUntil - now, pinWaitMs(failures)));
 }
 
 // ---------------------------------------------------------------- profile numbers
@@ -208,3 +263,6 @@ export function readiness(family: Family, viewerId: ID): { done: number; total: 
 
 /** Templates with a profile number, for the person page's "numbers first" block. */
 export const PROFILE_TEMPLATES = TEMPLATES.filter((t) => t.profileId);
+
+/** How long a deleted item stays in Recently deleted before it is gone for good, on every device and the server. */
+export const RECENTLY_DELETED_DAYS = 30;

@@ -19,7 +19,7 @@ import { appOrigin, signOutAndForget } from './account';
 import { inviteContext } from './contexts';
 import { queueChanges } from './engine';
 import { allRecords, emptyFamily } from './model';
-import { api, appReplica, deviceName, deviceReady, syncNow } from './runtime';
+import { api, appReplica, deviceName, deviceReady, setKeyChangedHandler, syncMemberships, syncNow } from './runtime';
 import { emptySync, type CloudState } from './types';
 import { approveRequest, checkApproval, makeKit, requestApproval, startFresh, openWithKit, type ApprovalCheck } from './vault';
 
@@ -98,11 +98,16 @@ interface InviteBox {
 }
 
 /** Makes an invite for an account member's email and keeps its link on their member card. */
-export async function inviteMember(memberId: ID): Promise<Result<string>> {
+export async function inviteMember(memberId: ID, familyId?: ID): Promise<Result<string>> {
   try {
     await initCrypto();
     const cloud = cloudOrThrow();
-    const { family, memberId: me } = currentFamily();
+    // The newest family key goes in the invite: one from before someone left would open nothing new.
+    await syncMemberships().catch(() => undefined);
+    const s = useApp.getState();
+    const family = familyId ? s.families[familyId] : currentFamily().family;
+    const me = family && s.cloud?.memberships[family.id]?.memberId;
+    if (!family || !me) return fail('No family open');
     const member = findMember(family, memberId);
     if (!member?.email || member.kind !== 'account') return fail('Add their email first');
     const fk = appReplica.currentFamilyKey(family.id);
@@ -126,6 +131,21 @@ export async function inviteMember(memberId: ID): Promise<Result<string>> {
     return fail(e);
   }
 }
+
+// After this device changed a family's key, the server cancelled the open invites (their links
+// carried the old key): each gets a new link on the member card, to send again.
+setKeyChangedHandler(async (familyId) => {
+  const family = useApp.getState().families[familyId];
+  const waiting = (family?.members ?? []).filter((m) => m.kind === 'account' && m.status === 'invited' && m.inviteId);
+  let renewed = 0;
+  for (const m of waiting) if ((await inviteMember(m.id, familyId)).ok) renewed++;
+  toast(
+    renewed
+      ? `Someone left ${family?.name ?? 'the family'}, so its lock was changed. ${renewed === 1 ? 'An invite has a new link' : `${renewed} invites have new links`}: send ${renewed === 1 ? 'it' : 'them'} again.`
+      : `Someone left ${family?.name ?? 'the family'}, so its lock was changed. Everything is sealed with the new one.`,
+    { tone: 'info' },
+  );
+});
 
 export async function cancelInvite(memberId: ID): Promise<Result> {
   try {
@@ -408,6 +428,7 @@ export function personName(userId: string): string {
 export async function approveDevice(request: DeviceRequest): Promise<Result> {
   try {
     await initCrypto();
+    await syncMemberships().catch(() => undefined); // the newest family keys
     const cloud = cloudOrThrow();
     const shared = Object.entries(cloud.sync)
       .filter(([, sync]) => Object.values(sync.members).includes(request.user_id))
@@ -433,6 +454,8 @@ export async function declineDevice(request: DeviceRequest): Promise<Result> {
 
 export async function listDevices(): Promise<(DeviceRow & { owner: string; thisDevice: boolean })[]> {
   const s = useApp.getState();
+  // No account on this device: nothing to ask the server (and no call it would refuse).
+  if (!s.cloud) return [];
   const rows = await api().devices();
   return rows.map((d) => ({ ...d, owner: personName(d.user_id), thisDevice: d.id === s.device.deviceId }));
 }

@@ -196,6 +196,7 @@ export function buildSampleFamily(now: Date = new Date()): Family {
     createdAt: t0,
     createdBy: 'sample',
     personalSharing: 'family',
+    establishedYear: 1972,
     members, documents, logins, bankAccounts, cards, notes, vehicles, tasks, contacts,
     activity: [
       // Newest first, as the app keeps it.

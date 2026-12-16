@@ -1,7 +1,7 @@
 import {
-  afterRightPassword, afterWrongPassword, afterWrongPin, canApproveRemoval, canJoinAnotherFamily, checkRemoval,
-  eAadhaarPasswordGuess, establishedYear, familyNameSuggestions, isPasswordPaused, normaliseIdNumber,
-  PASSWORD_PAUSE_MS, readiness,
+  afterWrongPin, canApproveRemoval, canJoinAnotherFamily, checkRemoval,
+  eAadhaarPasswordGuess, eldestBirthYear, establishedYear, familyNameSuggestions, normaliseIdNumber,
+  pinWaitLeft, readiness, weakPinReason,
 } from '../family-rules';
 import {
   bankFromIfsc, detectNetwork, formatRupees, groupCardNumber, maskAadhaar, ordinal, shareAccountText,
@@ -9,7 +9,7 @@ import {
 import { buildIndex, editDistance, searchEntries, templateEntries } from '../search';
 import { CATEGORIES, TEMPLATES, getTemplate, templateForIdKind } from '../templates';
 import { ID_KINDS, type BankAccount } from '../types';
-import { doc, family, member } from './factory';
+import { doc, family, member, task } from './factory';
 
 describe('search', () => {
   const entries = templateEntries(TEMPLATES);
@@ -23,6 +23,36 @@ describe('search', () => {
     expect(top('bijli')).toBe('electricity');
     expect(searchEntries('gaadi', entries).map((h) => h.id)).toEqual(expect.arrayContaining(['rc', 'vehicle-insurance', 'puc']));
     expect(searchEntries('bima', entries).map((h) => h.id)).toEqual(expect.arrayContaining(['life-insurance', 'family-floater']));
+  });
+
+  it('understands Hindi, with or without the nukta (report L8)', () => {
+    expect(top('आधार')).toBe('aadhaar');
+    expect(top('पैन कार्ड')).toBe('pan');
+    expect(top('बिजली बिल')).toBe('electricity');
+    expect(top('वीजा')).toBe('visa');
+    expect(top('वीज़ा')).toBe('visa');
+    expect(top('वसीयत')).toBe('will');
+    expect(top('रजिस्ट्री')).toBe('sale-deed');
+    expect(searchEntries('बीमा', entries).map((h) => h.id)).toEqual(expect.arrayContaining(['life-insurance', 'vehicle-insurance']));
+    expect(searchEntries('ज़मीन', entries).map((h) => h.id)).toContain('land-record');
+    // A saved paper is found by its kind's Hindi name.
+    const f = family({ documents: [doc('mine', { title: 'My Aadhaar', templateId: 'aadhaar', ownerId: 'ananya' })] });
+    expect(searchEntries('आधार', buildIndex(f, 'ananya')).map((h) => h.id)).toContain('mine');
+  });
+
+  it('shows a repeating task once, not every finished time round (report L8)', () => {
+    const f = family({
+      tasks: [
+        task('t1', { title: 'Link PAN with Aadhaar', repeat: 'monthly', done: true, nextTaskId: 't2' }),
+        task('t2', { title: 'Link PAN with Aadhaar', repeat: 'monthly', done: true, nextTaskId: 't3' }),
+        task('t3', { title: 'Link PAN with Aadhaar', repeat: 'monthly', done: true, nextTaskId: 't4' }),
+        task('t4', { title: 'Link PAN with Aadhaar', repeat: 'monthly' }),
+        task('gone', { title: 'Renew PAN', done: true, nextTaskId: 'deleted' }),
+        task('deleted', { title: 'Renew PAN', deletedAt: 1 }),
+      ],
+    });
+    const hits = searchEntries('pan', buildIndex(f, 'ananya')).filter((h) => h.kind === 'task').map((h) => h.id);
+    expect(hits.sort()).toEqual(['gone', 't4']);
   });
 
   it('needs every word to match something', () => {
@@ -100,7 +130,13 @@ describe('family rules', () => {
   it('suggests family names from the surname', () => {
     expect(familyNameSuggestions('Ayush Khurana')).toEqual(["Khurana's", 'Khurana Parivaar', 'Khurana Family']);
     expect(familyNameSuggestions('Neha Das')).toEqual(["Das'", 'Das Parivaar', 'Das Family']);
-    expect(establishedYear(family())).toBe(1944);
+  });
+
+  it('the nameplate shows a year only when the family chose one, never a birth year', () => {
+    const f = family();
+    expect(eldestBirthYear(f)).toBe(1944);
+    expect(establishedYear(f)).toBeUndefined();
+    expect(establishedYear({ ...f, establishedYear: 1972 })).toBe(1972);
   });
 
   it('removal needs a second member; nobody removes anyone in a family of two', () => {
@@ -120,25 +156,39 @@ describe('family rules', () => {
     expect(canApproveRemoval(f, 'kabir', 'papa')).toBe(false); // profile-only members cannot approve
   });
 
-  it('five wrong passwords pause password sign-in for 30 minutes', () => {
-    let account = { failedPasswordAttempts: 0, passwordPausedUntil: undefined as number | undefined };
+  it('wrong PINs: four free tries, then 30 seconds, 5 minutes and an hour each', () => {
     const t = 1_000_000;
-    for (let i = 0; i < 4; i++) account = afterWrongPassword(account, t);
-    expect(account.failedPasswordAttempts).toBe(4);
-    expect(isPasswordPaused(account, t)).toBe(false);
-    account = afterWrongPassword(account, t);
-    expect(isPasswordPaused(account, t)).toBe(true);
-    expect(isPasswordPaused(account, t + PASSWORD_PAUSE_MS)).toBe(false);
-    expect(afterRightPassword(account)).toEqual({ failedPasswordAttempts: 0, passwordPausedUntil: undefined });
+    let failures = 0;
+    let waitUntil = 0;
+    for (let i = 0; i < 4; i++) ({ failures, waitUntil } = afterWrongPin(failures, t));
+    expect(failures).toBe(4);
+    expect(waitUntil).toBe(0);
+    ({ failures, waitUntil } = afterWrongPin(failures, t));
+    expect(waitUntil).toBe(t + 30_000);
+    ({ failures, waitUntil } = afterWrongPin(failures, t));
+    expect(waitUntil).toBe(t + 5 * 60_000);
+    ({ failures, waitUntil } = afterWrongPin(failures, t));
+    expect(waitUntil).toBe(t + 60 * 60_000);
+    ({ failures, waitUntil } = afterWrongPin(failures, t));
+    expect(failures).toBe(8);
+    expect(waitUntil).toBe(t + 60 * 60_000);
   });
 
-  it('five wrong PINs lock the app', () => {
-    let failures = 0;
-    let locked = false;
-    for (let i = 0; i < 5; i++) ({ failures, lockedOut: locked } = afterWrongPin(failures));
-    expect(failures).toBe(5);
-    expect(locked).toBe(true);
-    expect(afterWrongPin(3).lockedOut).toBe(false);
+  it('refuses PINs that are easy to guess', () => {
+    for (const pin of ['1111', '1234', '7890', '9876', '3210', '1212', '1122', '1221', '2580', '0852', '1990', '2008', '6969', '1004']) {
+      expect([pin, weakPinReason(pin)]).toEqual([pin, expect.any(String)]);
+    }
+    const meera = { dob: '1990-08-15', phone: '+91 98765 41739' };
+    for (const pin of ['1508', '0815', '0890', '1590', '1739']) expect([pin, weakPinReason(pin, [meera])]).toEqual([pin, expect.any(String)]);
+    for (const pin of ['4826', '7351', '0619', '5082']) expect([pin, weakPinReason(pin, [meera])]).toEqual([pin, undefined]);
+    expect(weakPinReason('12a4')).toBe('Use 4 digits');
+  });
+
+  it('a PIN wait never runs longer than its own length, even if the clock is set back', () => {
+    expect(pinWaitLeft(5, 1_030_000, 1_000_000)).toBe(30_000);
+    expect(pinWaitLeft(5, 1_030_000, 1_031_000)).toBe(0);
+    expect(pinWaitLeft(5, 1_030_000, 0)).toBe(30_000); // clock moved back a long way
+    expect(pinWaitLeft(4, undefined, 0)).toBe(0);
   });
 
   it('guesses the e-Aadhaar password from the profile', () => {

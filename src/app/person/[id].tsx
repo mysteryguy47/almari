@@ -15,7 +15,7 @@ import { ageFrom, formatDate } from '@/domain/dates';
 import { eAadhaarPasswordGuess } from '@/domain/family-rules';
 import { ACCOUNT_TYPE_LABELS, CARD_TYPE_LABELS, listNumber, maskAadhaar, maskTail } from '@/domain/money';
 import { getCategory, getTemplate, templateForIdKind } from '@/domain/templates';
-import { ID_KINDS, ID_LABELS, type DocItem } from '@/domain/types';
+import { ID_KINDS, ID_LABELS, type DocItem, type IdKind } from '@/domain/types';
 import { digitsOnly } from '@/domain/validation';
 import { callNumber } from '@/lib/device';
 import { useCtx } from '@/store/hooks';
@@ -57,7 +57,11 @@ export default function Person() {
   const age = ageFrom(member.dob);
   const memorial = member.status === 'memorial';
   const guess = member.ids.aadhaar ? eAadhaarPasswordGuess(member.fullName, member.dob) : null;
-  const missing = ID_KINDS.filter((k) => !member.ids[k]);
+  // An "Only me" paper's number is not on the profile the family reads: show it to its creator here.
+  const privateNumber = (k: IdKind) => ctx.family.documents.find((d) => d.onlyMe && !d.deletedAt && d.createdBy === ctx.viewerId && d.ownerId === member.id && d.number && getTemplate(d.templateId).profileId === k)?.number;
+  const numbers = Object.fromEntries(ID_KINDS.map((k) => [k, member.ids[k] ?? privateNumber(k)])) as Partial<Record<IdKind, string>>;
+  const onlyYou = (k: IdKind) => !member.ids[k] && !!numbers[k];
+  const missing = ID_KINDS.filter((k) => !numbers[k]);
   const facts = [
     member.relation && member.relation !== member.fullName ? member.relation : null,
     age ? `${age.years}${age.approximate ? ' (approx.)' : ''} years` : null,
@@ -97,15 +101,15 @@ export default function Person() {
       {!member.isPet ? (
         <Section title="Numbers">
           <Card>
-            {ID_KINDS.filter((k) => member.ids[k]).map((k) => (
+            {ID_KINDS.filter((k) => numbers[k]).map((k) => (
               <ValueRow
                 key={k}
                 testID={`id-${k}`}
-                label={ID_LABELS[k]}
-                value={member.ids[k]}
+                label={onlyYou(k) ? `${ID_LABELS[k]} · only you` : ID_LABELS[k]}
+                value={numbers[k]}
                 secret={k === 'aadhaar'}
-                masked={k === 'aadhaar' ? maskAadhaar(member.ids[k] as string) : undefined}
-                copyValue={k === 'aadhaar' ? digitsOnly(member.ids[k] as string) : undefined}
+                masked={k === 'aadhaar' ? maskAadhaar(numbers[k] as string) : undefined}
+                copyValue={k === 'aadhaar' ? digitsOnly(numbers[k] as string) : undefined}
                 guard={k === 'aadhaar' ? 'Share Aadhaar only where it is truly needed. Nobody genuine asks for an OTP on a call.' : undefined}
                 mark={<DocMark templateId={templateForIdKind(k).id} size={22} />}
                 large

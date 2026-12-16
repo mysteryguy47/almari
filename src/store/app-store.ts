@@ -14,12 +14,12 @@ import { persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 
 import { displayName, findMember } from '@/domain/access';
-import { afterWrongPin, attemptsLeft, canApproveRemoval, checkRemoval, MAX_MEMBERS, normaliseIdNumber } from '@/domain/family-rules';
+import { afterWrongPin, attemptsLeft, canApproveRemoval, checkRemoval, MAX_ATTEMPTS, MAX_MEMBERS, normaliseIdNumber, pinWaitLeft, RECENTLY_DELETED_DAYS } from '@/domain/family-rules';
 import { buildSampleFamily, SAMPLE_FAMILY_ID, SAMPLE_VIEWER_ID } from '@/domain/sample';
 import { getTemplate } from '@/domain/templates';
 import type {
   ActivityKind, BankAccount, CardItem, Contact, DocItem, Family, FileRef, ID, IdKind, LoginItem, Member,
-  PersonalSharing, ReminderPrefs, SecureNote, Task, ThemePref, Vehicle,
+  PersonalSharing, ReminderPrefs, SecureNote, Task, TextSizePref, ThemePref, Vehicle,
 } from '@/domain/types';
 import { MAIN_VERSION } from '@/domain/types';
 import { docVersions, freshLabel, versionFiles } from '@/domain/versions';
@@ -27,8 +27,13 @@ import { normalisePlate } from '@/domain/vehicles';
 import { normaliseEmail } from '@/domain/validation';
 import type { CloudState } from '@/sync/types';
 
+import { backupFileKey, initCrypto, normaliseKitWords, toB64 } from '@/lib/crypto';
+
 import { removeFile } from './files';
 import { kv } from './kv';
+import * as vault from './vault';
+import { startTab } from '@/lib/one-tab';
+
 import { batchedStorage } from './persist-storage';
 import { hashSecret, newId, newSalt } from './secrets';
 import { formatDate, nextRepeatDue } from '@/domain/dates';
@@ -43,10 +48,19 @@ function withArticle(words: string): string {
   return `${/^[aeiou]/i.test(words) ? 'an' : 'a'} ${words}`;
 }
 
-export const RECENTLY_DELETED_DAYS = 30;
+export { RECENTLY_DELETED_DAYS };
+
+/**
+ * device.pinHash on the web once the PIN locks the saved data (report H1, vault.web.ts):
+ * there is no hash to keep, only the fact that a PIN is set.
+ */
+export const VAULT_PIN = 'vault';
 
 export interface Device {
   theme: ThemePref;
+  /** "Bada text" on this device; unset is normal. */
+  textSize?: TextSizePref;
+  /** A salted hash of the PIN (Android), or VAULT_PIN on the web. */
   pinHash?: string;
   pinSalt?: string;
   pinFailures: number;
@@ -55,12 +69,39 @@ export interface Device {
   seenPrototypeNote: boolean;
   /** This device's id on the server (Settings → Devices). */
   deviceId: string;
-  /** Five wrong PINs: the person must sign in again. Nothing is wiped. */
+  /** After five wrong PINs in a row, no PIN is tried before this time (epoch ms). */
+  pinWaitUntil?: number;
+  /**
+   * Families without an account: a hash of the 12 recovery words that let the
+   * owner set a new PIN. The words themselves are never kept.
+   */
+  recoveryHash?: string;
+  recoverySalt?: string;
+  /**
+   * The key that locks backup files of the phone-only families (base64), made
+   * from the recovery words when they are made, so a backup needs no typing.
+   * Restoring on another device needs the words.
+   */
+  backupKey?: string;
+  /** When a backup file was last saved. */
+  lastBackupAt?: number;
+  /**
+   * "Forgot your PIN?" on a device with an account: the person must sign in
+   * again as this same account before a new PIN can be set. Kept on the
+   * device because a Google sign-in on the web leaves the page and comes back.
+   */
+  pinReset?: { userId: string; at: number; verified?: boolean };
+  /** Older versions only: replaced by pinWaitUntil (read once, when the app updates). */
   lockedOut?: boolean;
   /** Using Almari on this phone only, without an account. */
   noAccount?: boolean;
   /** Families this device keeps no copy of ("cloud only"). They load from the server each time. */
   cloudOnly?: Record<ID, true>;
+  /**
+   * First-run setup after the family is made: the step still to answer, so
+   * reopening the app goes back to it rather than straight to the PIN.
+   */
+  setupStep?: 'members' | 'privacy';
 }
 
 export interface Session {
@@ -82,7 +123,11 @@ export type Result<T = undefined> = { ok: true; value: T } | { ok: false; error:
 const ok = <T,>(value: T): Result<T> => ({ ok: true, value });
 const fail = (error: string): Result<never> => ({ ok: false, error });
 
-export type PinResult = { status: 'ok' } | { status: 'wrong'; attemptsLeft: number } | { status: 'locked-out' };
+export type PinResult =
+  | { status: 'ok' }
+  | { status: 'wrong'; attemptsLeft: number }
+  /** Too many wrong PINs: no try is checked until `until` (epoch ms). */
+  | { status: 'wait'; until: number };
 
 export type Collection = 'documents' | 'logins' | 'bankAccounts' | 'cards' | 'notes' | 'vehicles';
 
@@ -115,7 +160,7 @@ export interface AppState extends PersistedState {
   forgetFamily(familyId: ID): void;
   switchFamily(familyId: ID): void;
   renameFamily(name: string): void;
-  /** The nameplate's year; undefined goes back to the eldest member's birth year. */
+  /** The nameplate's year; undefined takes the year off the nameplate. */
   setEstablishedYear(year: number | undefined): void;
   setPersonalSharing(value: PersonalSharing): void;
   /** Before leaving: the viewer's personal items and member card leave the family with them. */
@@ -151,6 +196,8 @@ export interface AppState extends PersistedState {
   deleteItem(collection: Collection, id: ID): void;
   restoreItem(collection: Collection, id: ID): void;
   purgeDeleted(now?: number): void;
+  /** Takes the numbers of "Only me" ID papers off the family-visible profile (report M7). */
+  unsharePrivateNumbers(): void;
   toggleMute(collection: 'documents' | 'cards', id: ID): void;
   setReminderPrefs(patch: Partial<ReminderPrefs>): void;
   dismissNudge(key: string): void;
@@ -166,8 +213,22 @@ export interface AppState extends PersistedState {
 
   // ---- this device
   setTheme(theme: ThemePref): void;
+  setTextSize(size: TextSizePref): void;
   setPin(pin: string): Promise<void>;
-  verifyPin(pin: string): Promise<PinResult>;
+  verifyPin(pin: string, now?: number): Promise<PinResult>;
+  /** The fingerprint opened the app: the wrong-PIN count starts again. */
+  noteUnlocked(): void;
+  /** Families without an account: keeps a hash of new recovery words (words separated by spaces). */
+  setRecoveryWords(words: string): Promise<void>;
+  markBackedUp(at: number): void;
+  setSetupStep(step: Device['setupStep']): void;
+  /** Families from a backup file, added to this device (ones already here are skipped). */
+  restoreLocalFamilies(families: Family[]): Result<ID[]>;
+  checkRecoveryWords(words: string): Promise<boolean>;
+  /** "Forgot your PIN?": the account that must sign in again; verified once it has. */
+  startPinReset(userId: string): void;
+  markPinResetVerified(): void;
+  cancelPinReset(): void;
   setBiometrics(on: boolean): void;
   markPrototypeNoteSeen(): void;
 
@@ -270,8 +331,22 @@ function binPersonalItems(family: Family, memberId: ID, by: ID) {
   }
 }
 
-function freshDevice(theme: ThemePref = 'system'): Device {
-  return { theme, pinFailures: 0, biometrics: false, seenPrototypeNote: false, deviceId: newId() };
+/** How long "Forgot your PIN?" waits for the same account to sign in again. */
+export const PIN_RESET_MS = 30 * 60_000;
+
+/** The PIN reset in progress on this device, if it is still fresh. */
+export function activePinReset(device: Device, now = Date.now()): Device['pinReset'] {
+  const reset = device.pinReset;
+  return reset && now - reset.at >= 0 && now - reset.at < PIN_RESET_MS ? reset : undefined;
+}
+
+/** Recovery words as typed: any case, extra spaces or line breaks. */
+export function normaliseRecoveryWords(words: string): string {
+  return normaliseKitWords(words).join(' ');
+}
+
+function freshDevice(theme: ThemePref = 'system', textSize?: TextSizePref): Device {
+  return { theme, ...(textSize ? { textSize } : {}), pinFailures: 0, biometrics: false, seenPrototypeNote: false, deviceId: newId() };
 }
 
 const INITIAL: PersistedState = {
@@ -308,7 +383,7 @@ export const useApp = create<AppState>()(
             s.families = {};
             s.session = {};
             s.cloud = undefined;
-            s.device = freshDevice(s.device.theme);
+            s.device = freshDevice(s.device.theme, s.device.textSize);
           });
         },
 
@@ -393,7 +468,7 @@ export const useApp = create<AppState>()(
             if (family.establishedYear === year) return;
             if (year) family.establishedYear = year;
             else delete family.establishedYear;
-            log(family, viewer, 'changed', year ? `set the family's year to ${year}` : "set the family's year back to the eldest member's birth year");
+            log(family, viewer, 'changed', year ? `set the family's year to ${year}` : "took the year off the family nameplate");
           });
         },
 
@@ -440,10 +515,10 @@ export const useApp = create<AppState>()(
               const wasProfile = existing.kind === 'profile';
               Object.assign(existing, { ...input, email, ids });
               if (wasProfile && existing.kind === 'account' && !existing.accountId) existing.status = 'invited';
-              // One stored value: the profile number and its document can never disagree.
+              // One stored value: the profile number and its shared document can never disagree.
               for (const doc of f.documents) {
                 const kind = getTemplate(doc.templateId).profileId;
-                if (kind && doc.ownerId === id && ids[kind]) doc.number = ids[kind];
+                if (kind && doc.ownerId === id && ids[kind] && !doc.onlyMe) doc.number = ids[kind];
               }
               log(f, by, 'changed', `updated ${existing.fullName}'s profile`);
             } else {
@@ -535,11 +610,16 @@ export const useApp = create<AppState>()(
             const template = getTemplate(input.templateId);
             const kind = template.profileId;
             const number = kind && input.number ? normaliseIdNumber(kind, input.number) : input.number?.trim() || undefined;
+            const before = input.id ? family.documents.find((d) => d.id === input.id) : undefined;
+            const wasShared = before && !before.onlyMe ? before.number : undefined;
             const result = upsert(family.documents, { ...input, number }, viewer, { mutedBy: [] } as Partial<DocItem>);
             id = result.id;
-            if (kind && number && input.ownerId) {
-              const owner = findMember(family, input.ownerId);
-              if (owner) owner.ids[kind] = number;
+            const owner = kind && input.ownerId ? findMember(family, input.ownerId) : undefined;
+            if (kind && owner) {
+              // The profile is read by the whole family: an "Only me" paper's number stays off it,
+              // and a paper made "Only me" takes back the number it had put there.
+              if (!input.onlyMe && number) owner.ids[kind] = number;
+              else if (input.onlyMe && wasShared && owner.ids[kind] === wasShared) delete owner.ids[kind];
             }
             log(family, viewer, result.created ? 'added' : 'changed', `${result.created ? 'added' : 'updated'} ${input.title}`);
           });
@@ -748,6 +828,21 @@ export const useApp = create<AppState>()(
           });
         },
 
+        unsharePrivateNumbers() {
+          // Before this version an "Only me" ID paper copied its number to the family-visible profile.
+          // Only the paper's creator holds it, so this runs on their device and the fix syncs to the rest.
+          set((s) => {
+            for (const family of Object.values(s.families)) {
+              for (const doc of family.documents) {
+                const kind = getTemplate(doc.templateId).profileId;
+                if (!doc.onlyMe || doc.deletedAt || !kind || !doc.number || !doc.ownerId) continue;
+                const owner = findMember(family, doc.ownerId);
+                if (owner && owner.ids[kind] === doc.number) delete owner.ids[kind];
+              }
+            }
+          });
+        },
+
         purgeDeleted(now = Date.now()) {
           const cutoff = now - RECENTLY_DELETED_DAYS * 86_400_000;
           set((s) => {
@@ -799,7 +894,10 @@ export const useApp = create<AppState>()(
           onFamily((f, viewer) => {
             const existing = input.id ? f.tasks.find((t) => t.id === input.id) : undefined;
             if (existing) {
+              const moved = input.dueAt?.slice(0, 10) !== existing.dueAt?.slice(0, 10);
               Object.assign(existing, input);
+              // A new due date is a new day for the repeat to keep to.
+              if (moved) existing.repeatDay = undefined;
               log(f, viewer, 'task', `updated the task ${input.title}`);
               return;
             }
@@ -826,16 +924,17 @@ export const useApp = create<AppState>()(
               const untouched = next && !next.done && !next.deletedAt && !next.lastNudgedAt && !next.history?.length
                 && next.title === task.title && next.note === task.note && next.repeat === task.repeat && next.linkedDocId === task.linkedDocId
                 && next.assignees.join() === task.assignees.join()
-                && next.dueAt === nextRepeatDue(task.dueAt, task.repeat, new Date(next.createdAt));
+                && next.dueAt === nextRepeatDue(task.dueAt, task.repeat, new Date(next.createdAt), task.repeatDay);
               if (untouched) family.tasks = family.tasks.filter((t) => t.id !== next.id);
               if (untouched || !next) task.nextTaskId = undefined;
             }
             // A repeating task comes round again: the next one is made once, even if this is ticked twice.
-            const nextDue = done && !family.tasks.some((t) => t.id === task.nextTaskId && !t.deletedAt) ? nextRepeatDue(task.dueAt, task.repeat) : undefined;
+            const nextDue = done && !family.tasks.some((t) => t.id === task.nextTaskId && !t.deletedAt) ? nextRepeatDue(task.dueAt, task.repeat, new Date(), task.repeatDay) : undefined;
             if (nextDue) {
               const nextId = newId();
               family.tasks.push({
                 id: nextId, title: task.title, note: task.note, assignees: [...task.assignees], dueAt: nextDue, repeat: task.repeat,
+                repeatDay: task.repeatDay ?? Number(task.dueAt!.slice(8, 10)),
                 linkedDocId: task.linkedDocId, done: false, createdAt: Date.now(), createdBy: viewer,
               });
               task.nextTaskId = nextId;
@@ -907,32 +1006,141 @@ export const useApp = create<AppState>()(
           });
         },
 
+        setTextSize(size) {
+          set((s) => {
+            if (size === 'large') s.device.textSize = 'large';
+            else delete s.device.textSize;
+          });
+        },
+
         async setPin(pin) {
-          const salt = newSalt();
-          const hash = await hashSecret(pin, salt);
+          // On the web the PIN locks the vault key itself: no hash is kept.
+          if (vault.VAULT_LOCK) await vault.setPin(pin);
+          const salt = vault.VAULT_LOCK ? undefined : newSalt();
+          const hash = salt ? await hashSecret(pin, salt) : VAULT_PIN;
           set((s) => {
             s.device.pinHash = hash;
             s.device.pinSalt = salt;
             s.device.pinFailures = 0;
+            s.device.pinWaitUntil = undefined;
+            s.device.pinReset = undefined;
+            s.device.setupStep = undefined;
           });
         },
 
-        async verifyPin(pin) {
+        async verifyPin(pin, now = Date.now()) {
           const { device } = get();
+          if (device.pinHash === VAULT_PIN) {
+            // The web: the PIN opens the vault key's box; wrong tries are counted beside it.
+            const result = await vault.checkPin(pin, now);
+            const after = vault.info();
+            set((s) => {
+              s.device.pinFailures = after.failures;
+              s.device.pinWaitUntil = after.waitUntil;
+            });
+            return result;
+          }
           if (!device.pinHash || !device.pinSalt) return { status: 'ok' };
+          // While waiting, a PIN is not even checked, so guesses typed meanwhile count for nothing.
+          const left = pinWaitLeft(device.pinFailures, device.pinWaitUntil, now);
+          if (left > 0) return { status: 'wait', until: now + left };
           const hash = await hashSecret(pin, device.pinSalt);
           if (hash === device.pinHash) {
             set((s) => {
               s.device.pinFailures = 0;
+              s.device.pinWaitUntil = undefined;
             });
+            // A web device from before the vault lock (report H1): the right PIN now locks the
+            // saved data too, and the hash is no longer kept.
+            if (vault.VAULT_LOCK) {
+              await vault.setPin(pin);
+              set((s) => {
+                s.device.pinHash = VAULT_PIN;
+                s.device.pinSalt = undefined;
+              });
+            }
             return { status: 'ok' };
           }
-          const { failures, lockedOut } = afterWrongPin(device.pinFailures);
+          const { failures, waitUntil } = afterWrongPin(device.pinFailures, now);
           set((s) => {
-            s.device.pinFailures = lockedOut ? 0 : failures;
-            if (lockedOut) s.device.lockedOut = true; // sign in again; nothing is wiped
+            s.device.pinFailures = failures;
+            s.device.pinWaitUntil = waitUntil || undefined;
           });
-          return lockedOut ? { status: 'locked-out' } : { status: 'wrong', attemptsLeft: attemptsLeft(failures) };
+          return waitUntil ? { status: 'wait', until: waitUntil } : { status: 'wrong', attemptsLeft: attemptsLeft(failures) };
+        },
+
+        noteUnlocked() {
+          if (!get().device.pinFailures && !get().device.pinWaitUntil) return;
+          set((s) => {
+            s.device.pinFailures = 0;
+            s.device.pinWaitUntil = undefined;
+          });
+        },
+
+        async setRecoveryWords(words) {
+          const salt = newSalt();
+          const normal = normaliseRecoveryWords(words);
+          const hash = await hashSecret(normal, salt);
+          await initCrypto();
+          const key = backupFileKey(normal.split(' '));
+          // The words can also open this browser's saved data, if the PIN is forgotten.
+          if (vault.VAULT_LOCK) await vault.setWordsKey(key);
+          set((s) => {
+            s.device.recoveryHash = hash;
+            s.device.recoverySalt = salt;
+            // New words lock new backups; files saved with the old words still open with the old words.
+            s.device.backupKey = key ? toB64(key) : undefined;
+          });
+        },
+
+        markBackedUp(at) {
+          set((s) => {
+            s.device.lastBackupAt = at;
+          });
+        },
+
+        setSetupStep(step) {
+          set((s) => {
+            s.device.setupStep = step;
+          });
+        },
+
+        restoreLocalFamilies(families) {
+          const have = get().families;
+          const fresh = families.filter((f) => f.storage === 'local' && !f.isSample && !have[f.id]);
+          const room = 3 - Object.values(have).filter((f) => !f.isSample).length;
+          if (!fresh.length) return fail('These families are already on this device.');
+          if (fresh.length > room) return fail('You can be in up to 3 families. Leave one to restore these.');
+          set((s) => {
+            s.device.noAccount = s.cloud ? s.device.noAccount : true;
+            for (const f of fresh) s.families[f.id] = f;
+            s.session = { familyId: fresh[0].id };
+          });
+          return ok(fresh.map((f) => f.id));
+        },
+
+        async checkRecoveryWords(words) {
+          const { recoveryHash, recoverySalt } = get().device;
+          if (!recoveryHash || !recoverySalt) return false;
+          return (await hashSecret(normaliseRecoveryWords(words), recoverySalt)) === recoveryHash;
+        },
+
+        startPinReset(userId) {
+          set((s) => {
+            s.device.pinReset = { userId, at: Date.now() };
+          });
+        },
+
+        markPinResetVerified() {
+          set((s) => {
+            if (s.device.pinReset) s.device.pinReset.verified = true;
+          });
+        },
+
+        cancelPinReset() {
+          set((s) => {
+            s.device.pinReset = undefined;
+          });
         },
 
         setBiometrics(on) {
@@ -975,6 +1183,8 @@ export const useApp = create<AppState>()(
     {
       name: 'almari-state',
       version: 2,
+      // Loaded by startTab below: on the web, only once this tab is the one that saves.
+      skipHydration: true,
       storage: batchedStorage<PersistedState>(kv),
       // A "cloud only" family is not written to this device: only an empty shell, and its sync
       // state starts again from zero, so it loads from the server next time. Unsent changes stay
@@ -1000,9 +1210,22 @@ export const useApp = create<AppState>()(
       },
       onRehydrateStorage: () => (state, error) => {
         if (error) console.warn('Could not read saved data', error);
+        if (state?.device.lockedOut) {
+          // Before this version, five wrong PINs sent the person to sign in again. Now the PIN pad
+          // asks them to wait instead, and the next wrong PIN starts a 5-minute wait.
+          useApp.setState((d) => {
+            d.device.lockedOut = undefined;
+            d.device.pinFailures = Math.max(d.device.pinFailures, MAX_ATTEMPTS);
+            d.device.pinWaitUntil = undefined;
+          });
+        }
+        // The 30-day clean-up (purgeDeleted) runs from the root layout once the cloud is watching,
+        // so it reaches the server too (report M8).
         useApp.setState({ hydrated: true });
-        state?.purgeDeleted();
       },
     },
   ),
 );
+
+// Load the saved data. On the web this waits until no other tab has Almari open (see one-tab.web).
+void startTab(() => useApp.persist.rehydrate());

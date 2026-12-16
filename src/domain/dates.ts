@@ -112,14 +112,19 @@ export function addMonths(date: YMD, months: number): YMD {
 
 /**
  * When a repeating task comes round again: its due date moved on by the
- * repeat (1, 6 or 12 months, the day kept or clamped to a short month), at
- * the same time of day, and moved on again until it lies ahead of now. A
- * task with no repeat or no date does not come round.
+ * repeat (1, 6 or 12 months), at the same time of day, and moved on again
+ * until it lies ahead of now. The day of the month is the task's repeat day
+ * (its first due date's day), clamped only within a short month: the 31st
+ * goes 28 Feb, then back to 31 Mar. A task with no repeat or no date does
+ * not come round.
  */
-export function nextRepeatDue(dueAt: string | undefined, repeat: 'none' | 'monthly' | 'half-yearly' | 'yearly', now: Date = new Date()): string | undefined {
+export function nextRepeatDue(
+  dueAt: string | undefined, repeat: 'none' | 'monthly' | 'half-yearly' | 'yearly', now: Date = new Date(), repeatDay?: number,
+): string | undefined {
   const months = repeat === 'monthly' ? 1 : repeat === 'half-yearly' ? 6 : repeat === 'yearly' ? 12 : 0;
-  const day = parseISODate(dueAt);
-  if (!months || !day || !dueAt) return undefined;
+  const due = parseISODate(dueAt);
+  if (!months || !due || !dueAt) return undefined;
+  const day = { ...due, d: repeatDay && repeatDay >= due.d && repeatDay <= 31 ? repeatDay : due.d };
   const time = dueAt.slice(10); // "T18:00", or "" for a date alone
   const nowISO = nowLocalISO(now);
   let step = 1;
@@ -178,8 +183,12 @@ export function formatShort(iso: string | undefined): string {
   return ymd ? `${ymd.d} ${MONTHS[ymd.m - 1]}` : '';
 }
 
-/** "Fri 14 Nov, 6:00 pm" for a local "2026-11-14T18:00". */
-export function formatDateTime(isoDateTime: string | undefined): string {
+/**
+ * "Fri 14 Nov, 6:00 pm" for a local "2026-11-14T18:00", with the year when it
+ * is not this year ("Tue 15 Feb 2028, 6:00 pm"), so a date in another year is
+ * never mistaken for one in this one.
+ */
+export function formatDateTime(isoDateTime: string | undefined, now: Date = new Date()): string {
   const ymd = parseISODate(isoDateTime);
   if (!ymd || !isoDateTime) return '';
   const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(utc(ymd)).getUTCDay()];
@@ -191,7 +200,21 @@ export function formatDateTime(isoDateTime: string | undefined): string {
     const h12 = h % 12 === 0 ? 12 : h % 12;
     suffix = `, ${h12}:${min} ${h < 12 ? 'am' : 'pm'}`;
   }
-  return `${weekday} ${ymd.d} ${MONTHS[ymd.m - 1]}${suffix}`;
+  const year = ymd.y === now.getFullYear() ? '' : ` ${ymd.y}`;
+  return `${weekday} ${ymd.d} ${MONTHS[ymd.m - 1]}${year}${suffix}`;
+}
+
+/**
+ * A date picked on a wheel for something still to do: turning the month
+ * wheel to a month already gone this year means that month next year (in
+ * December, "Feb" is next February), not ten months ago.
+ */
+export function rollPickedDate(picked: string, previous: string, today: YMD): string {
+  const next = parseISODate(picked);
+  const before = parseISODate(previous);
+  if (!next || !before || next.m === before.m || next.y !== today.y || next.m >= today.m) return picked;
+  const y = next.y + 1;
+  return toISODate({ y, m: next.m, d: Math.min(next.d, daysInMonth(y, next.m)) });
 }
 
 /** Human phrasing for a day count: "today", "tomorrow", "in 12 days", "3 days ago". */

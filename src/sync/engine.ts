@@ -6,6 +6,7 @@
  * the keys), so the same code runs in the app and in tests that play two
  * family members against the local server.
  */
+import { RECENTLY_DELETED_DAYS } from '@/domain/family-rules';
 import type { DocItem, Family, FileRef } from '@/domain/types';
 import {
   CryptoError, decryptBytes, decryptJson, encryptBytes, encryptJson, fromB64, openSealed, randomKey, seal, toB64,
@@ -100,7 +101,7 @@ export function queueChanges(replica: Replica, familyId: string, changes: Change
         delete s.outbox[c.id]; // made and removed before it ever reached the server
         continue;
       }
-      s.outbox[c.id] = { kind: c.kind, data: c.data, at: tick() };
+      s.outbox[c.id] = { kind: c.kind, data: c.data, at: tick(), ...(s.outbox[c.id]?.fresh ? { fresh: true } : {}) };
       if (c.kind === 'document' && c.data) {
         const known = new Set(filesOf(s.base[c.id]?.data).map((f) => f.id));
         for (const f of filesOf(c.data)) {
@@ -126,7 +127,7 @@ function encode(replica: Replica, familyId: string, id: string, entry: OutboxEnt
   const sync = replica.sync(familyId);
   if (!family || !sync) return 'wait';
   const visibleTo = desiredVisibility(family, entry.kind, entry.data, (memberId) => sync.members[memberId]);
-  const ik = base?.ik ? fromB64(base.ik) : randomKey();
+  const ik = base?.ik && !entry.fresh ? fromB64(base.ik) : randomKey();
   let keyBox: string;
   let keyRef: string;
   if (visibleTo === null) {
@@ -140,25 +141,31 @@ function encode(replica: Replica, familyId: string, id: string, entry: OutboxEnt
     keyBox = seal(ik, fromB64(pk.key));
     keyRef = `u:${visibleTo}:${pk.version}`;
   }
+  const deletedAt = (entry.data as { deletedAt?: unknown }).deletedAt;
+  const deleted = typeof deletedAt === 'number' && Number.isFinite(deletedAt) ? new Date(deletedAt).toISOString() : null;
   return {
     row: {
       id, kind: entry.kind, visible_to: visibleTo, key_ref: keyRef, key_box: keyBox,
       data_box: encryptJson(entry.data, ik, recordContext(familyId, id, entry.kind)), base_seq: base?.seq ?? null,
+      deleted_at: deleted,
+      ...(deleted && entry.kind === 'document' ? { file_ids: filesOf(entry.data).map((f) => f.id).slice(0, 100) } : {}),
     },
     ik: toB64(ik),
     visibleTo,
   };
 }
 
-type Opened = { data: unknown; ik: string; visibleTo: string | null } | 'locked';
+type Opened = { data: unknown; ik: string; visibleTo: string | null; keyVersion?: number } | 'locked';
 
 export function openRow(replica: Replica, familyId: string, row: PullRow): Opened {
   if (!row.key_ref || !row.key_box || !row.data_box) return 'locked';
   try {
     let ik: Uint8Array;
     let visibleTo: string | null = null;
+    let keyVersion: number | undefined;
     if (row.key_ref.startsWith('f:')) {
-      const fk = replica.familyKey(familyId, Number(row.key_ref.slice(2)));
+      keyVersion = Number(row.key_ref.slice(2));
+      const fk = replica.familyKey(familyId, keyVersion);
       if (!fk) return 'locked';
       ik = decryptBytes(row.key_box, fk, ikContext(familyId, row.id));
     } else if (row.key_ref.startsWith('u:')) {
@@ -172,7 +179,7 @@ export function openRow(replica: Replica, familyId: string, row: PullRow): Opene
       return 'locked';
     }
     const data = decryptJson(row.data_box, ik, recordContext(familyId, row.id, row.kind));
-    return { data, ik: toB64(ik), visibleTo };
+    return { data, ik: toB64(ik), visibleTo, keyVersion };
   } catch (e) {
     if (e instanceof CryptoError || e instanceof SyntaxError) return 'locked';
     throw e;
@@ -213,6 +220,9 @@ function receive(replica: Replica, familyId: string, row: PullRow, notices: Sync
     return;
   }
   const remote: BaseEntry = { seq: row.seq, kind, data: opened.data, ik: opened.ik, visibleTo: opened.visibleTo };
+  // Sealed with a family key from before someone left (a device that had not heard yet): seal it again.
+  const current = replica.currentFamilyKey(familyId)?.version;
+  const stale = opened.keyVersion !== undefined && current !== undefined && opened.keyVersion < current;
 
   if (!pending || kind === 'activity') {
     replica.applyRemote(familyId, (d) => applyRecord(d, kind, row.id, opened.data));
@@ -220,6 +230,7 @@ function receive(replica: Replica, familyId: string, row: PullRow, notices: Sync
       s.base[row.id] = remote;
       delete s.locked[row.id];
       if (kind === 'activity') delete s.outbox[row.id];
+      if (stale) s.outbox[row.id] = { kind, data: opened.data, at: tick(), fresh: true };
     });
     return;
   }
@@ -238,8 +249,9 @@ function receive(replica: Replica, familyId: string, row: PullRow, notices: Sync
   replica.updateSync(familyId, (s) => {
     s.base[row.id] = remote;
     delete s.locked[row.id];
-    if (same) delete s.outbox[row.id];
-    else s.outbox[row.id] = { kind, data: m.merged, at: tick() };
+    const fresh = stale || s.outbox[row.id]?.fresh;
+    if (same && !fresh) delete s.outbox[row.id];
+    else s.outbox[row.id] = { kind, data: m.merged, at: tick(), ...(fresh ? { fresh: true } : {}) };
   });
   if (m.overwritten.length || m.restored) notices.merged?.(familyId, kind, titleOf(kind, m.merged), m.restored);
 }
@@ -270,11 +282,13 @@ export async function uploadFiles(api: CloudApi, replica: Replica, familyId: str
 }
 
 export async function push(api: CloudApi, replica: Replica, familyId: string, notices: SyncNotices = {}, files?: CipherStore): Promise<void> {
+  // Items the server answered in a way this version does not understand: kept, and sent again next sync.
+  const held = new Set<string>();
   for (let round = 0; round < 50; round++) {
     const sync = replica.sync(familyId);
     if (!sync) return;
     // Kinds the server refused wait; they must not take the batch's places from the rest.
-    const ids = Object.keys(sync.outbox).filter((id) => !refusedKinds.has(sync.outbox[id].kind)).slice(0, 100);
+    const ids = Object.keys(sync.outbox).filter((id) => !refusedKinds.has(sync.outbox[id].kind) && !held.has(id)).slice(0, 100);
     if (ids.length === 0) return;
     const sent = new Map<string, { at: number; entry: OutboxEntry; ik?: string; visibleTo: string | null }>();
     const rows: PushRow[] = [];
@@ -337,18 +351,23 @@ export async function push(api: CloudApi, replica: Replica, familyId: string, no
       } else if (res.status === 'conflict' && res.current) {
         conflicts++;
         receive(replica, familyId, { ...res.current, visible: true }, notices, files);
-      } else {
-        // forbidden or gone: it is no longer ours to have.
+      } else if (res.status === 'forbidden' || res.status === 'gone') {
+        // It is no longer ours to have.
         replica.applyRemote(familyId, (d) => applyRecord(d, item.entry.kind, res.id, null));
         replica.updateSync(familyId, (s) => {
           delete s.outbox[res.id];
           delete s.base[res.id];
         });
+      } else {
+        // Anything else (a newer server's answer, or one missing its parts) must never cost the item:
+        // it stays here and in the outbox, and goes again with the next sync (report L15).
+        console.warn(`Sync: kept ${item.entry.kind} ${res.id} after an unexpected answer from the server: ${JSON.stringify(res.status)}`);
+        held.add(res.id);
       }
     }
     // Go round again only for merged conflicts or items edited again while they were being sent.
     // Anything else left is waiting for a key and goes with a later sync.
-    const left = Object.keys(replica.sync(familyId)?.outbox ?? {});
+    const left = Object.keys(replica.sync(familyId)?.outbox ?? {}).filter((id) => !held.has(id));
     const attempted = new Set(ids);
     if (conflicts === 0 && !left.some((id) => sent.has(id) || !attempted.has(id))) return;
   }
@@ -396,12 +415,69 @@ export function reconcile(replica: Replica, familyId: string): number {
   return queue.length;
 }
 
+/**
+ * After the family key changed (someone left): every record the family reads is sealed again with
+ * the new key and a new record key, so the old keys open nothing written from now on. Queues them;
+ * the next push does the work. Records only one account reads use that account's key: unchanged.
+ */
+export function resealAll(replica: Replica, familyId: string): number {
+  const family = replica.family(familyId);
+  const sync = replica.sync(familyId);
+  if (!family || !sync) return 0;
+  let queued = 0;
+  replica.updateSync(familyId, (s) => {
+    for (const [id, base] of Object.entries(s.base)) {
+      if (base.data === null || base.visibleTo !== null) continue;
+      const waiting = s.outbox[id];
+      if (waiting?.data === null) continue; // a purge: nothing to seal
+      s.outbox[id] = waiting ? { ...waiting, fresh: true } : { kind: base.kind, data: readRecord(family, base.kind, id) ?? base.data, at: tick(), fresh: true };
+      queued++;
+    }
+  });
+  return queued;
+}
+
+/**
+ * Report M8: what has been in Recently deleted for 30 days goes for good, from the server too.
+ * Also catches what older versions removed only on the device: the server copy still says deleted.
+ */
+export function purgeExpired(replica: Replica, familyId: string, now = Date.now()): number {
+  const sync = replica.sync(familyId);
+  if (!sync) return 0;
+  const cutoff = now - RECENTLY_DELETED_DAYS * 86_400_000;
+  const expired = Object.entries(sync.base).filter(([id, b]) => {
+    const at = (b.data as { deletedAt?: unknown } | null)?.deletedAt;
+    if (typeof at !== 'number' || at >= cutoff) return false;
+    const waiting = sync.outbox[id];
+    // A restore (or any edit) waiting to go wins; so does a purge already queued.
+    return !waiting || (waiting.data !== null && typeof (waiting.data as { deletedAt?: unknown }).deletedAt === 'number' && (waiting.data as { deletedAt: number }).deletedAt < cutoff);
+  });
+  if (expired.length === 0) return 0;
+  replica.applyRemote(familyId, (d) => {
+    for (const [id, b] of expired) applyRecord(d, b.kind, id, null);
+  });
+  replica.updateSync(familyId, (s) => {
+    for (const [id, b] of expired) s.outbox[id] = { kind: b.kind, data: null, at: tick() };
+  });
+  return expired.length;
+}
+
+/** Removes from storage the files of papers the server expired (report M8). */
+export async function removeExpiredFiles(api: CloudApi, familyId: string, files?: CipherStore): Promise<number> {
+  const ids = await api.expiredFiles(familyId);
+  if (ids.length === 0) return 0;
+  await api.removeFiles(familyId, ids);
+  if (files) for (const id of ids) await files.forget(id).catch(() => undefined);
+  await api.clearExpiredFiles(familyId, ids);
+  return ids.length;
+}
+
 /** Lets in people who asked to join with their invited email but without the link. */
 export async function completeJoins(api: CloudApi, replica: Replica, familyId: string): Promise<number> {
   const waiting = await api.pendingJoins(familyId);
   const fk = replica.currentFamilyKey(familyId);
   if (!fk || waiting.length === 0) return 0;
-  for (const w of waiting) await api.completeJoin(w.invite_id, seal(fk.key, fromB64(w.public_key)));
+  for (const w of waiting) await api.completeJoin(w.invite_id, seal(fk.key, fromB64(w.public_key)), fk.version);
   return waiting.length;
 }
 
@@ -436,11 +512,13 @@ export async function syncFamily(
   if (opts.files) await uploadFiles(api, replica, familyId, opts.files);
   await push(api, replica, familyId, notices, opts.files);
   await pull(api, replica, familyId, notices, opts.files);
+  purgeExpired(replica, familyId);
   if (reconcile(replica, familyId) > 0 || Object.keys(replica.sync(familyId)?.outbox ?? {}).length) {
     await push(api, replica, familyId, notices, opts.files);
     await pull(api, replica, familyId, notices, opts.files);
   }
   if ((await completeJoins(api, replica, familyId)) > 0) await refreshMembers(api, replica, familyId);
+  await removeExpiredFiles(api, familyId, opts.files).catch((e) => console.warn('Could not remove expired files yet', e));
   if (opts.files && opts.prefetch) await prefetchFiles(api, replica, familyId, opts.files);
   replica.updateSync(familyId, (s) => {
     s.lastSyncedAt = Date.now();

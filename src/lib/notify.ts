@@ -10,8 +10,8 @@ import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notificat
 import { router, type Href } from 'expo-router';
 import { AppState, Linking } from 'react-native';
 
-import { plannedNotifications, routeForReminder } from '@/domain/reminders';
-import { useApp, viewerIdIn, type PersistedState } from '@/store/app-store';
+import { reminderPlans } from '@/lib/reminder-plan';
+import { useApp } from '@/store/app-store';
 import { kv } from '@/store/kv';
 
 export const NOTIFY_AVAILABLE = true;
@@ -19,9 +19,19 @@ export const NOTIFY_AVAILABLE = true;
 /** 'on'; 'off' (Android can still ask); 'blocked' (only the system settings can turn it on). */
 export type NotifyStatus = 'on' | 'off' | 'blocked';
 
+/** Why reminders cannot be turned on here yet. The web has reasons (notify.web.ts); a phone never does. */
+export type NotifyBlocker = 'install' | 'account' | 'unsupported';
+
+export function notifyBlocker(): NotifyBlocker | null {
+  return null;
+}
+
+/** On a phone, notifications are turned off in Android's settings for Almari. */
+export async function turnOffNotifications(): Promise<void> {
+  await Linking.openSettings();
+}
+
 const CHANNEL = 'reminders';
-/** Android keeps up to 500 alarms per app; the next 60 cover weeks of a busy family. */
-const MAX_SCHEDULED = 60;
 const ASKED_KEY = 'notify-asked';
 
 let channel: Promise<unknown> | null = null;
@@ -76,42 +86,12 @@ export async function askOnceForReminders(): Promise<void> {
   }
 }
 
-/** "2026-11-14T09:00" in the phone's own time zone. */
-function localTime(at: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(at);
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])) : null;
-}
-
-interface Plan {
-  date: Date;
-  title: string;
-  body: string;
-  route: string;
-  familyId: string;
-}
-
-function plansFor(state: PersistedState, now = new Date()): Plan[] {
-  const out: Plan[] = [];
-  for (const family of Object.values(state.families)) {
-    if (family.isSample) continue; // the made-up family never reminds anyone
-    const viewerId = viewerIdIn(state, family);
-    if (!viewerId) continue;
-    for (const p of plannedNotifications(family, viewerId, now)) {
-      const date = localTime(p.at);
-      const route = routeForReminder(p.key);
-      if (!date || !route || date.getTime() <= now.getTime() + 60_000) continue;
-      out.push({ date, title: p.title, body: p.body, route, familyId: family.id });
-    }
-  }
-  return out.sort((a, b) => a.date.getTime() - b.date.getTime()).slice(0, MAX_SCHEDULED);
-}
-
 let lastSignature = '';
 let running: Promise<void> | null = null;
 
 /** Replaces what is scheduled with the current plan; does nothing when the plan has not changed. */
 async function reschedule(force = false): Promise<void> {
-  const plans = plansFor(useApp.getState());
+  const plans = reminderPlans(useApp.getState());
   const signature = JSON.stringify(plans.map((p) => [p.date.getTime(), p.title, p.body, p.route, p.familyId]));
   if (!force && signature === lastSignature) return;
   await ensureChannel();

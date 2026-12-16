@@ -2,6 +2,7 @@
  * Offline search that forgives typos and understands Hinglish: "pen card"
  * finds PAN, "adhar" finds Aadhaar, "gaadi" finds the car's papers.
  */
+import { HINDI_CATEGORY_WORDS, HINDI_TEMPLATE_WORDS } from './hindi-words';
 import { displayName, findMember, visibleTo } from './access';
 import { getCategory, getTemplate, type Template } from './templates';
 import { findBank } from './banks';
@@ -29,6 +30,9 @@ export function normalise(text: string): string {
   return text
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
+    // The nukta (ज़, फ़) is often left out when typing Hindi: वीजा and वीज़ा are one word.
+    // Joiners inside a word shape its letters; they must not split it.
+    .replace(/[\u093C\u200C\u200D]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9ऀ-෿]+/g, ' ')
     .trim();
@@ -114,12 +118,12 @@ export function searchEntries(query: string, entries: readonly SearchEntry[], li
 }
 
 function templateWords(template: Template): string[] {
-  return [template.name, ...(template.synonyms ?? [])];
+  return [template.name, ...(template.synonyms ?? []), ...(HINDI_TEMPLATE_WORDS[template.id] ?? [])];
 }
 
 function categoryWords(template: Template): string[] {
   const category = getCategory(template.category);
-  return [category.name, ...category.synonyms];
+  return [category.name, ...category.synonyms, ...(HINDI_CATEGORY_WORDS[category.id] ?? [])];
 }
 
 /** Everything the viewer can see, as search entries. */
@@ -169,7 +173,9 @@ export function buildIndex(family: Family, viewerId: ID): SearchEntry[] {
   for (const note of visibleTo(family, viewerId, family.notes)) {
     entries.push({ kind: 'note', id: note.id, title: note.title, keywords: ['note'] });
   }
-  for (const task of family.tasks.filter((t) => !t.deletedAt)) {
+  // A repeating task leaves a done copy each time round: only the latest of each is found.
+  const live = new Set(family.tasks.filter((t) => !t.deletedAt).map((t) => t.id));
+  for (const task of family.tasks.filter((t) => !t.deletedAt && !(t.done && t.nextTaskId && live.has(t.nextTaskId)))) {
     entries.push({ kind: 'task', id: task.id, title: task.title, subtitle: task.done ? 'Done' : 'To-do', keywords: ['task', 'kaam', 'todo'] });
   }
   for (const contact of family.contacts) {

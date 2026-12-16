@@ -11,6 +11,8 @@ Supabase (Postgres, Auth, Storage, Realtime) stores and relays. It never holds a
 | How many records a family has, their kinds, sizes and times | Passwords, bank and card details, notes |
 | Who can read a record (whole family, or one account) | Task titles, family name, activity text |
 | Devices: a name like "Chrome on Mac", last seen | Any key |
+| For browsers with reminders on: a push address and the times of the next reminders | What a reminder is about |
+| When a record was deleted, and which files it had, until they are cleared | What was deleted |
 
 ## Keys
 
@@ -21,7 +23,13 @@ All cryptography is libsodium (`libsodium-wrappers` on the web): XChaCha20-Poly1
 - **Family key (FK)**, 32 random bytes per family. The server keeps one copy per member, sealed to that member's public key (`family_keys`).
 - **Item key**, 32 random bytes per record. `key_box` is the item key sealed with the family key (shared items) or sealed to one account's public key (private items). `data_box` is the record's JSON encrypted with the item key. Making an item private or shared re-seals only the item key.
 - **File key**, 32 random bytes per file, kept inside the document record. Files are encrypted before upload and stay encrypted in the browser's storage.
-- **Device key**: a non-extractable WebCrypto AES-GCM key kept in IndexedDB. Everything the web app saves on the device (records, keys, sync state) is encrypted with it.
+- **Vault key** (web): 32 random bytes. Everything the web app saves on the device (records, keys, the sign-in, sync state) is encrypted with it (AES-GCM). It is kept only in sealed boxes (XChaCha20-Poly1305), in a small header (`src/store/vault.web.ts`):
+  - sealed with a key made from the PIN by Argon2id (64 MB, 3 passes; libsodium's sumo build). Opening Almari means typing the PIN; until then nothing is read, decrypted or drawn.
+  - sealed with a key made from the 12 recovery words, for families kept in this browser only.
+  - sealed with a random secret that only the server keeps (`device_unlock`), and gives only to the same account, signed in afresh (an emailed code email code or the password), for a device that has not been removed. That is "Forgot your PIN?" for account families.
+  - before a PIN is set, the key itself, protected by the device key alone.
+  Locking again (a minute in the background) saves and reloads the page, which drops everything decrypted.
+- **Device key**: a non-extractable WebCrypto AES-GCM key kept in IndexedDB. It seals the vault header. On Android the saved data is encrypted with a key in Android Keystore instead, in the app's private storage, and the PIN is checked by the app.
 - Every box binds its context as associated data (family id, record id, kind), so the server cannot move a box to another record without the app noticing.
 
 ## Who can read a record
@@ -57,20 +65,54 @@ Any app that can read a record and sees its visibility is out of date re-seals i
 3. **Recovery Kit**: 24 words (BIP39) and a QR code, printed and kept in the almari. They open `recovery_box`, which holds the whole keyring.
 4. None of these: shared papers come back when a family member approves; Only-me items cannot be recovered, by design.
 
-A removed device wipes its data the next time it connects.
+A removed device wipes its data the next time it connects. Only the person who uses a device can remove it (`revoke_device`); family members cannot remove each other's.
+
+## Recently deleted
+
+Deleted records stay in Recently deleted for 30 days on every device. The server keeps `deleted_at` and the deleted record's file ids. Every night (`pg_cron`, 03:17 UTC) `purge_expired_records` empties records deleted more than 32 days ago and lists their files in `expired_files`; the next app to sync removes those files from storage and clears the list (`clear_expired_files`).
+
+## Reminders
+
+- Android schedules them on the phone (`src/lib/notify.ts`), from the family data it already has.
+- The web uses Web Push with no content (`src/lib/notify.web.ts`, `public/sw.js`). Turning reminders on gives the server the browser's push address (`save_push_device`) and, whenever the family changes, the times of the next 60 reminders (`set_push_times`): times only. Every five minutes, when something is due, `pg_cron` calls the `send-reminders` edge function through `pg_net`; it takes what is due (`take_due_pushes`) and sends each browser one empty push, signed with the VAPID key. The service worker shows "Something in Almari needs you"; Almari shows what once it is unlocked. Addresses the push service says are gone are dropped; failed sends are tried again in ten minutes; times more than six hours late are dropped.
+- On iPhone, Safari allows web push only once Almari is added to the Home Screen; the Reminders screen says so.
+
+### Deploying the vault lock (H1)
+
+The migration `20261215160000_device_unlock.sql`, and the email for "Forgot your PIN?": in the dashboard, Authentication → Email Templates → Magic Link, subject "Your Almari code", with the text of `supabase/templates/magic_link.html` (it must contain `{{ .Token }}`). Without that change the email holds only a link, and the code box cannot be used.
+
+### Deploying web reminders
+
+The VAPID key pair and the shared secret are in `supabase/web-push.secret.env` (git-ignored; only the public key is in the app). Once, on the production project:
+
+```bash
+npx supabase secrets set --env-file supabase/web-push.secret.env
+npx supabase functions deploy send-reminders --no-verify-jwt
+```
+
+Then in the SQL editor (the function's address and the `REMINDERS_SECRET` value):
+
+```sql
+select vault.create_secret('https://<project-ref>.supabase.co/functions/v1/send-reminders', 'almari_reminders_url');
+select vault.create_secret('<REMINDERS_SECRET>', 'almari_reminders_secret');
+```
+
+Until both Vault entries exist the five-minute job does nothing. Keep the private key: a new key pair would make every browser turn reminders on again.
 
 ## Sign-in
 
 - Supabase Auth: email and password (with email confirmation), Google, reset by email link, a Google user can add a password.
-- Five wrong passwords pause password sign-in for that email for 30 minutes. The app enforces it and the server records failures, so the pause shows on every device. Supabase can enforce it server-side only on its Teams plan (Password Verification Hook); the table is ready for that hook.
+- Wrong passwords are limited by Supabase Auth's own rate limits. The app's earlier five-tries pause was removed (report H8): anyone could trigger it to lock a person out of their own account, and it held back only the app, not a script calling Supabase directly. A real server-side limit needs Supabase's Password Verification Hook (Teams plan).
 - Deleting an account: the app removes the person's personal records and files, then `delete_my_account` removes their memberships, keys, devices and the auth user. A family with no account member left is deleted with all its records and files.
 
 ## Honest limits
 
 - Key distribution trusts the server to hand out the right public keys (trust on first use). The six-symbol check covers device approval; invites and joins rely on the server and on the email match. The audit should look here first.
-- The five-wrong-passwords pause is enforced by the app and recorded on the server (so every device sees it), but someone calling Supabase directly is held back only by Supabase's own rate limits. A true server-side pause needs Supabase's Password Verification Hook (Teams plan); `sign_in_failures` is ready for it.
-- Family keys are not rotated when someone leaves or a device is lost. Removed members lose access to everything new on the server, but keep anything already on their device. Rotation is planned for Phase 2.
-- The app PIN gates the screens; it does not encrypt. The device key does.
+- Password guessing is held back only by Supabase Auth's rate limits. Tighten them in the dashboard (Authentication → Rate Limits) or add a captcha.
+- When someone leaves or is removed, the family key is changed (`rotate_family_key`): the next app of a remaining member to sync makes a new key, seals it to every remaining member, and re-seals the family's records under it. Until that happens, and for anything already on their device, the person who left keeps what they had. Open invites are cancelled and made again with the new key.
+- Web reminders tell the server when a browser should be woken, so it learns the times of a family's reminders (not what they are about).
+- On the web the PIN locks the vault key, but a 4-digit PIN has 10,000 values: someone who copies the browser's files can try them all, at Argon2id's cost (about 0.1 s each on a fast computer, so hours, not years). Wrong tries in the app make it wait; a copy is not slowed by that. WebAuthn PRF (a passkey) would remove this limit where browsers support it.
+- On Android the PIN is checked by the app; the data's protection is Android Keystore and the app's private storage.
 
 ## Where it lives, and how it is tested
 
@@ -80,7 +122,8 @@ A removed device wipes its data the next time it connects.
 | Encryption | `src/lib/crypto/` | `src/lib/crypto/__tests__/`: 13 |
 | Records, merging, the sync engine | `src/sync/model.ts`, `merge.ts`, `engine.ts` | `src/sync/__tests__/` (16) and `tests/backend/sync.test.ts`: two family members' devices against the server (9) |
 | Device set-up, approval, Recovery Kit, starting fresh | `src/sync/vault.ts` | `tests/backend/vault.test.ts` (5) |
-| Sign-in, invites, removals, devices in the app | `src/sync/account.ts`, `actions.ts`, `runtime.ts` | Scripted browser runs: sign-up with real confirmation emails, invites by link and by email, Only me, file sync, live updates, offline, own-device and family approval, the kit by words and by photo, the password pause and reset, PIN lockout, leaving, deleting an account, the production build |
+| Key changes, Recently deleted expiry, web push | `supabase/migrations/2026121513*`, `…140000`, `…150000`, `supabase/functions/send-reminders` | `tests/backend/rotation*.test.ts`, `sync.test.ts`, `web-push.test.ts`; browser runs `h5-web-push*.json` (turn on and off, the note, a real push through pg_cron, the function and Google's push service) |
+| Sign-in, invites, removals, devices in the app | `src/sync/account.ts`, `actions.ts`, `runtime.ts` | Scripted browser runs: sign-up with real confirmation emails, invites by link and by email, Only me, file sync, live updates, offline, own-device and family approval, the kit by words and by photo, password reset, PIN lockout, leaving, deleting an account, the production build |
 
 `npx supabase start` runs the local Supabase (Docker); `npm run test:backend` runs the server tests against it.
 

@@ -13,12 +13,14 @@ export const PIN_LENGTH = 4;
 
 /**
  * Four dots and big keys. `onSubmit` returns true when the PIN is accepted;
- * otherwise the dots shake and clear.
+ * otherwise the dots shake and clear. While `disabled` (waiting after wrong
+ * PINs) the digit keys do nothing; the fingerprint key still works.
  */
-export function PinPad({ onSubmit, onBiometric, message, testID }: {
+export function PinPad({ onSubmit, onBiometric, message, disabled = false, testID }: {
   onSubmit: (pin: string) => Promise<boolean> | boolean;
   onBiometric?: () => void;
   message?: string;
+  disabled?: boolean;
   testID?: string;
 }) {
   const { palette } = useTheme();
@@ -28,7 +30,7 @@ export function PinPad({ onSubmit, onBiometric, message, testID }: {
   const dotsStyle = useAnimatedStyle(() => ({ transform: [{ translateX: shake.get() }] }));
 
   const press = async (digit: string) => {
-    if (busy || pin.length >= PIN_LENGTH) return;
+    if (busy || disabled || pin.length >= PIN_LENGTH) return;
     haptic.tap();
     const next = pin + digit;
     setPin(next);
@@ -47,14 +49,16 @@ export function PinPad({ onSubmit, onBiometric, message, testID }: {
     }
   };
 
-  const key = (label: string, onPress: () => void, a11y: string, content?: ReactNode) => (
+  const key = (label: string, onPress: () => void, a11y: string, content?: ReactNode, off = false) => (
     <Pressable
       key={a11y}
       testID={testID ? `${testID}-${a11y}` : undefined}
       onPress={onPress}
+      disabled={off}
       accessibilityRole="button"
       accessibilityLabel={a11y}
-      style={({ pressed }) => [styles.key, { backgroundColor: pressed ? palette.surfaceAlt : palette.surface, borderColor: palette.line }]}
+      accessibilityState={{ disabled: off }}
+      style={({ pressed }) => [styles.key, { backgroundColor: pressed ? palette.surfaceAlt : palette.surface, borderColor: palette.line, opacity: off ? 0.4 : 1 }]}
     >
       {content ?? <T variant="numberLarge">{label}</T>}
     </Pressable>
@@ -71,12 +75,12 @@ export function PinPad({ onSubmit, onBiometric, message, testID }: {
         {message ?? ' '}
       </T>
       <View style={styles.grid}>
-        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => key(d, () => press(d), d))}
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => key(d, () => press(d), d, undefined, disabled))}
         {onBiometric
           ? key('', onBiometric, 'Use fingerprint', <Icon name="FingerprintPattern" size={28} color="accent" />)
           : <View style={styles.keySpacer} />}
-        {key('0', () => press('0'), '0')}
-        {key('', () => setPin((p) => p.slice(0, -1)), 'Delete', <Icon name="ChevronLeft" size={26} color="ink2" />)}
+        {key('0', () => press('0'), '0', undefined, disabled)}
+        {key('', () => setPin((p) => p.slice(0, -1)), 'Delete', <Icon name="ChevronLeft" size={26} color="ink2" />, disabled)}
       </View>
     </View>
   );

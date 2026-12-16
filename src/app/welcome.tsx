@@ -1,5 +1,5 @@
 import { Redirect, router } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { AlmariArt } from '@/components/Art';
 import { IconTile, Stamp } from '@/components/Bits';
@@ -59,6 +59,9 @@ export default function Welcome() {
             router.push('/start/you');
           }}
         />
+        {Platform.OS === 'web' ? (
+          <Button label="Restore from a backup file" variant="ghost" icon="Folder" testID="restore-backup" onPress={() => router.push('/restore')} />
+        ) : null}
         <Button
           label="Explore a sample family"
           variant="ghost"

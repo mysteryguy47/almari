@@ -1,0 +1,95 @@
+{
+ "profile": "h5-push",
+ "base": "http://localhost:8090",
+ "steps": [
+  [
+   "go",
+   "/",
+   3000
+  ],
+  [
+   "grant",
+   "notifications"
+  ],
+  [
+   "go",
+   "/reminders",
+   5000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-5"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "waitFor",
+   "Browser notifications are on",
+   15000
+  ],
+  [
+   "wait",
+   4000
+  ],
+  [
+   "shot",
+   "h5-04-on"
+  ],
+  [
+   "tap",
+   "notify-turn-off"
+  ],
+  [
+   "waitFor",
+   "Browser notifications are off",
+   15000
+  ],
+  [
+   "eval",
+   "navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((s) => s ? 'EXPECTED no address, still ' + s.endpoint : 'ok: this browser has no push address now')"
+  ],
+  [
+   "reload",
+   5000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-5"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "wait",
+   8000
+  ],
+  [
+   "waitFor",
+   "Browser notifications are off",
+   10000
+  ],
+  [
+   "eval",
+   "navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((s) => s ? 'EXPECTED to stay off, but a new address was made: ' + s.endpoint.slice(0, 50) : 'ok: still off after a reload')"
+  ]
+ ]
+}

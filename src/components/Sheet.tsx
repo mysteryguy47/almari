@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Keyboard, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -67,6 +67,22 @@ export function Sheet({ visible, onClose, title, subtitle, children, testID }: S
     onClose();
   };
 
+  // The web Modal is a dialog with no name: point it at the sheet's title, so a screen reader says what opened.
+  // The Modal's content attaches a frame or two after this effect, so it looks again until it finds it.
+  const titleId = `sheet-title-${useId().replace(/[^a-zA-Z0-9-]/g, '')}`;
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !mounted || !title) return;
+    let frame = 0;
+    let tries = 0;
+    const look = () => {
+      const dialog = document.getElementById(titleId)?.closest('[role="dialog"]');
+      if (dialog) dialog.setAttribute('aria-labelledby', titleId);
+      else if (tries++ < 30) frame = requestAnimationFrame(look);
+    };
+    look();
+    return () => cancelAnimationFrame(frame);
+  }, [mounted, title, titleId]);
+
   if (!mounted) return null;
   return (
     <Modal transparent visible animationType="none" onRequestClose={back} statusBarTranslucent navigationBarTranslucent>
@@ -84,7 +100,7 @@ export function Sheet({ visible, onClose, title, subtitle, children, testID }: S
             <GestureDetector gesture={pan}>
               <View style={styles.grab}>
                 <View style={[styles.handle, { backgroundColor: palette.line }]} />
-                {title ? <T variant="title" align="center">{title}</T> : null}
+                {title ? <T variant="title" align="center" nativeID={titleId}>{title}</T> : null}
                 {subtitle ? <T variant="body" color="ink2" align="center">{subtitle}</T> : null}
               </View>
             </GestureDetector>

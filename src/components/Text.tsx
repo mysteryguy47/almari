@@ -25,14 +25,25 @@ export interface TProps extends TextProps {
   align?: TextStyle['textAlign'];
 }
 
-/** Text in the app's type scale. Follows the phone's font size, up to double. */
+const SCALED: Record<number, Record<Variant, TextStyle>> = {};
+
+/** The type scale at a text size: "Bada text" makes every variant 1.125x (body 16 to 18). */
+export function variantsAt(scale: number): Record<Variant, TextStyle> {
+  if (scale === 1) return VARIANTS;
+  SCALED[scale] ??= Object.fromEntries(
+    Object.entries(VARIANTS).map(([k, v]) => [k, { ...v, fontSize: Math.round(v.fontSize! * scale), lineHeight: Math.round(v.lineHeight! * scale) }]),
+  ) as Record<Variant, TextStyle>;
+  return SCALED[scale];
+}
+
+/** Text in the app's type scale. Follows the phone's font size, up to double, and the app's "Bada text". */
 export function T({ variant = 'body', color = 'ink', align, style, ...rest }: TProps) {
-  const { palette } = useTheme();
+  const { palette, textScale } = useTheme();
   return (
     <Text
       maxFontSizeMultiplier={2}
       {...rest}
-      style={[VARIANTS[variant], { color: palette[color], textAlign: align }, style]}
+      style={[variantsAt(textScale)[variant], { color: palette[color], textAlign: align }, style]}
     />
   );
 }

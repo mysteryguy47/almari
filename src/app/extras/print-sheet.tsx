@@ -8,7 +8,8 @@ import { Icon } from '@/components/Icon';
 import { Card, EmptyState, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { displayName, findMember, visibleTo } from '@/domain/access';
-import { buildPrintSheet, CARDS_PER_PAGE } from '@/domain/pdf';
+import { buildPrintSheet, CARDS_PER_PAGE } from '@/lib/pdf-lazy';
+import { pdfFonts } from '@/lib/pdf-fonts';
 import { getTemplate } from '@/domain/templates';
 import { fileToPdfSource } from '@/lib/doc-sources';
 import { shareBytes } from '@/store/files';
@@ -55,7 +56,7 @@ export default function PrintSheet() {
           back: mainFiles(d)[1] ? await fileToPdfSource(mainFiles(d)[1]) : undefined,
         })),
       );
-      const bytes = await buildPrintSheet(sheet, ctx.family.name);
+      const bytes = await buildPrintSheet(sheet, ctx.family.name, pdfFonts);
       const pages = Math.ceil(chosen.length / CARDS_PER_PAGE);
       setMade({ key, bytes, pages });
       toast(`Sheet ready: ${pages} A4 page${pages > 1 ? 's' : ''}. Print at actual size.`, { tone: 'success' });

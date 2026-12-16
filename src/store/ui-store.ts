@@ -1,3 +1,4 @@
+import type { Gender } from '@/domain/types';
 /**
  * Short-lived UI state that is never saved: whether the app is locked, the
  * grace window after a fingerprint or PIN check, toasts, and the Add sheet.
@@ -73,6 +74,27 @@ interface UiState {
   finishReauth(ok: boolean): void;
   pendingInvite?: PendingInvite;
   setPendingInvite(invite: PendingInvite | undefined): void;
+  /**
+   * The email typed on one sign-in screen, handed to the next (Forgot
+   * password?) in memory, so it never goes into the page address, the
+   * browser history or a server log.
+   */
+  authEmail?: string;
+  setAuthEmail(email: string | undefined): void;
+  /**
+   * First-run answers ("About you") on their way to the family step. Kept in
+   * memory, not the page address: a name, birth date and mobile in the URL end
+   * up in the browser history and in server logs.
+   */
+  setupAbout?: SetupAbout;
+  setSetupAbout(about: SetupAbout | undefined): void;
+}
+
+export interface SetupAbout {
+  fullName: string;
+  dob?: string;
+  gender?: Gender;
+  phone?: string;
 }
 
 let toastId = 0;
@@ -86,6 +108,8 @@ export const useUi = create<UiState>()((set) => ({
     savePendingInvite(invite);
     set({ pendingInvite: invite });
   },
+  setAuthEmail: (email) => set({ authEmail: email }),
+  setSetupAbout: (about) => set({ setupAbout: about }),
   lock: () => set({ locked: true, reauthUntil: 0 }),
   unlock: () => set({ locked: false, backgroundAt: undefined, reauthUntil: Date.now() + REAUTH_GRACE_MS }),
   markBackground: (at) => set({ backgroundAt: at }),

@@ -1,0 +1,52 @@
+{
+ "profile": "e-riya",
+ "steps": [
+  [
+   "go",
+   "/settings/devices",
+   5000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-2"
+  ],
+  [
+   "tap",
+   "lock-pin-4"
+  ],
+  [
+   "tap",
+   "lock-pin-6"
+  ],
+  [
+   "tap",
+   "lock-pin-9"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "waitFor",
+   "Your family’s",
+   15000
+  ],
+  [
+   "eval",
+   "(() => { const btns = [...document.querySelectorAll('[data-testid^=\"remove-\"]')]; return btns.length === 0 ? 'ok: no Remove on papa\\'s device or this one' : 'UNEXPECTED ' + btns.length + ' Remove button(s)'; })()"
+  ],
+  [
+   "expect",
+   "Only the person who uses a device can remove it"
+  ],
+  [
+   "shot",
+   "m9-01-devices"
+  ]
+ ]
+}

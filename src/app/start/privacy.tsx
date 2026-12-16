@@ -28,6 +28,7 @@ export default function Privacy() {
           testID="privacy-continue"
           onPress={() => {
             setPersonalSharing(value);
+            useApp.getState().setSetupStep(undefined);
             router.push('/start/pin');
           }}
         />

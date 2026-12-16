@@ -1,0 +1,116 @@
+{
+ "profile": "s1-sw",
+ "fresh": true,
+ "base": "http://localhost:8090",
+ "steps": [
+  [
+   "go",
+   "/",
+   6000
+  ],
+  [
+   "eval",
+   "(async () => { const r = await navigator.serviceWorker.ready; return r.active ? 'ok: service worker ' + r.active.state : 'EXPECTED a service worker'; })()"
+  ],
+  [
+   "reload",
+   4000
+  ],
+  [
+   "eval",
+   "navigator.serviceWorker.controller ? 'ok: page is served through the worker' : 'EXPECTED a controlled page'"
+  ],
+  [
+   "eval",
+   "(async () => (await caches.match('/')) ? 'ok: app saved' : 'EXPECTED the app saved')()"
+  ],
+  [
+   "eval",
+   "fetch('/__test/pages?mode=stall&ms=12000').then(r => r.text())"
+  ],
+  [
+   "go",
+   "/",
+   500
+  ],
+  [
+   "waitFor",
+   "Ghar ke saare kaagaz",
+   6000
+  ],
+  [
+   "eval",
+   "(() => { const n = performance.getEntriesByType('navigation')[0]; const ms = Math.round(n.responseStart); return ms < 4500 ? 'ok: page answered after ' + ms + ' ms' : 'EXPECTED the saved app within 4.5 s, took ' + ms + ' ms'; })()"
+  ],
+  [
+   "shot",
+   "s1-01-weak-signal"
+  ],
+  [
+   "wait",
+   10000
+  ],
+  [
+   "eval",
+   "fetch('/__test/pages?mode=error').then(r => r.text())"
+  ],
+  [
+   "go",
+   "/",
+   500
+  ],
+  [
+   "waitFor",
+   "Ghar ke saare kaagaz",
+   6000
+  ],
+  [
+   "eval",
+   "(async () => { const t = await (await caches.match('/')).text(); return t.includes('Server error') ? 'UNEXPECTED: the error page was saved as the app' : 'ok: the saved app is still the app'; })()"
+  ],
+  [
+   "eval",
+   "fetch('/__test/pages?mode=normal').then(r => r.text())"
+  ],
+  [
+   "eval",
+   "fetch('/__test/pages?mode=stall&ms=4000').then(r => r.text())"
+  ],
+  [
+   "go",
+   "/",
+   500
+  ],
+  [
+   "waitFor",
+   "Ghar ke saare kaagaz",
+   6000
+  ],
+  [
+   "eval",
+   "(() => { const n = performance.getEntriesByType('navigation')[0]; const ms = Math.round(n.responseStart); return ms < 4500 ? 'ok: page answered after ' + ms + ' ms' : 'EXPECTED the saved app within 4.5 s, took ' + ms + ' ms'; })()"
+  ],
+  [
+   "eval",
+   "fetch('/__test/pages?mode=normal').then(r => r.text())"
+  ],
+  [
+   "wait",
+   4500
+  ],
+  [
+   "go",
+   "/",
+   3000
+  ],
+  [
+   "waitFor",
+   "Ghar ke saare kaagaz",
+   6000
+  ],
+  [
+   "eval",
+   "(() => { const n = performance.getEntriesByType('navigation')[0]; return n.responseStart < 1500 ? 'ok: ' + Math.round(n.responseStart) + ' ms' : 'EXPECTED a quick answer, took ' + Math.round(n.responseStart); })()"
+  ]
+ ]
+}

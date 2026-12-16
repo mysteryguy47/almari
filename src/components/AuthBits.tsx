@@ -11,7 +11,8 @@ import { Button } from './Button';
 import { Card } from './Layout';
 import { T } from './Text';
 
-export function GoogleButton() {
+/** `onSignedIn` replaces the usual "go where the app should open next" (the lock screen uses it). */
+export function GoogleButton({ onSignedIn }: { onSignedIn?: () => void } = {}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -28,8 +29,10 @@ export function GoogleButton() {
           const result = await signInWithGoogle();
           if (result.status === 'redirecting') return; // the page is leaving for Google
           setBusy(false);
-          if (result.status === 'signed-in') router.replace(nextRoute());
-          else if (result.status === 'error') setError(result.message);
+          if (result.status === 'signed-in') {
+            if (onSignedIn) onSignedIn();
+            else router.replace(nextRoute());
+          } else if (result.status === 'error') setError(result.message);
         }}
       />
       {error ? <T variant="smallStrong" color="sindoor" style={styles.error}>{error}</T> : null}
@@ -46,12 +49,6 @@ export function NotConnected() {
       <T variant="small" color="ink2">This copy of Almari was built without its server address, so accounts cannot be used. The sample family still works.</T>
     </Card>
   );
-}
-
-export function timeOf(ms: number): string {
-  const d = new Date(ms);
-  const h = d.getHours();
-  return `${h % 12 === 0 ? 12 : h % 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
 }
 
 const styles = StyleSheet.create({

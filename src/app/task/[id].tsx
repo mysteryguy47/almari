@@ -1,17 +1,17 @@
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Bits';
-import { ChipChoice, TextField, ToggleRow } from '@/components/Fields';
+import { ChipChoice, DateField, TextField, ToggleRow } from '@/components/Fields';
 import { Card, goBack, Screen, Section } from '@/components/Layout';
 import { MemberPicker } from '@/components/MemberPicker';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { T } from '@/components/Text';
 import { DateWheel, TimeWheel, WheelFrame } from '@/components/Wheel';
 import { activeAccountMembers, displayName, findMember, visibleTo } from '@/domain/access';
-import { addDays, dueTimeToday, formatDate, formatDateTime, nowLocalISO, toISODate, ymdFromDate } from '@/domain/dates';
+import { addDays, dueTimeToday, formatDate, formatDateTime, nowLocalISO, rollPickedDate, toISODate, ymdFromDate } from '@/domain/dates';
 import type { Repeat } from '@/domain/types';
 import { checkTaskTitle, LIMITS } from '@/domain/validation';
 import { REPEATS } from '@/lib/options';
@@ -19,10 +19,12 @@ import { askOnceForReminders } from '@/lib/notify';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
+import { useLargeTap } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 
 /** A family task: what, for whom (or anyone), by when, repeating or not, linked to a paper. */
 export default function TaskScreen() {
+  const tap = useLargeTap();
   const { id, doc: docParam } = useLocalSearchParams<{ id: string; doc?: string }>();
   const ctx = useCtx();
   const saveTask = useApp((s) => s.saveTask);
@@ -41,6 +43,8 @@ export default function TaskScreen() {
   const [repeat, setRepeat] = useState<Repeat>(task?.repeat ?? 'none');
   const [linkedDocId, setLinkedDocId] = useState<string | undefined>(task?.linkedDocId ?? docParam);
   const [tried, setTried] = useState(false);
+  // Wheels, or the date typed into day / month / year boxes (easier with a keyboard, a screen reader, or for elders).
+  const [typing, setTyping] = useState(false);
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
@@ -79,7 +83,8 @@ export default function TaskScreen() {
     ...(toSunday > 1 && toSunday < 7 ? [{ key: 'sunday', label: 'Sunday', value: toISODate(addDays(today, toSunday)) }] : []),
     { key: 'week', label: 'Next week', value: toISODate(addDays(today, 7)) },
   ];
-  const pickDate = (value: string) => {
+  const pickDate = (picked: string) => {
+    const value = rollPickedDate(picked, date, today);
     setDate(value);
     // Today at a time already gone (6 pm, picked at 10 pm) would be overdue at once and never remind.
     if (value === toISODate(today)) setTime((t) => dueTimeToday(t));
@@ -110,11 +115,22 @@ export default function TaskScreen() {
               ))}
             </View>
             {duePassed ? (
-              <T variant="small" color="sindoor" testID="task-due-passed">That time has already passed, so the task will show as overdue. Pick a later time.</T>
+              <T variant="small" color="sindoor" testID="task-due-passed">
+                {date < toISODate(today)
+                  ? `${formatDate(date)} has already passed, so the task will show as overdue. Pick a later date.`
+                  : 'That time has already passed, so the task will show as overdue. Pick a later time.'}
+              </T>
             ) : null}
-            <WheelFrame>
-              <DateWheel value={date} onChange={pickDate} fromYear={thisYear} toYear={thisYear + 5} testID="task-date" />
-            </WheelFrame>
+            {typing ? (
+              <DateField key="typed" label="Due date" value={date} onChange={(v) => v && setDate(v)} testID="task-date-typed" />
+            ) : (
+              <WheelFrame>
+                <DateWheel value={date} onChange={pickDate} fromYear={Math.min(thisYear, Number(date.slice(0, 4)))} toYear={thisYear + 5} testID="task-date" />
+              </WheelFrame>
+            )}
+            <Pressable onPress={() => setTyping((t) => !t)} accessibilityRole="button" hitSlop={8} style={[styles.typeIt, tap]} testID="task-date-type">
+              <T variant="smallStrong" color="accent">{typing ? 'Use the wheels instead' : 'Type the date instead'}</T>
+            </Pressable>
             <WheelFrame>
               <TimeWheel value={time} onChange={setTime} testID="task-time" />
             </WheelFrame>
@@ -189,6 +205,7 @@ const styles = StyleSheet.create({
   actions: { gap: space.md, marginTop: space.md },
   due: { marginBottom: space.lg, paddingVertical: space.xs },
   dueBody: { gap: space.md, paddingBottom: space.md },
+  typeIt: { alignSelf: 'center', minHeight: 44, justifyContent: 'center' },
   quick: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   repeat: { marginBottom: 0, marginTop: space.sm },
   linkNote: { marginBottom: space.lg },

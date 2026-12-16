@@ -140,47 +140,60 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: space.md, marginTop: space.sm, alignItems: 'center', flexWrap: 'wrap' },
 });
 
-/** The nameplate's "Est." year: set by hand, or the eldest member's birth year. */
+/**
+ * The nameplate's "Est." year. There is none until the family picks one: a birth year on the home
+ * screen tells anyone holding the phone how old someone is. The eldest member's birth year is
+ * offered as one choice, never filled in on its own.
+ */
 function EstablishedYear() {
   const ctx = useCtx();
   const setEstablishedYear = useApp((st) => st.setEstablishedYear);
   const thisYear = new Date().getFullYear();
   const current = ctx ? establishedYear(ctx.family) : undefined;
+  const [picking, setPicking] = useState(false);
   const [year, setYear] = useState(current ?? thisYear);
   const years = useMemo(() => Array.from({ length: thisYear - 1850 + 1 }, (_, i) => ({ value: thisYear - i, label: String(thisYear - i) })), [thisYear]);
   if (!ctx) return null;
   const eldest = eldestBirthYear(ctx.family);
-  const custom = !!ctx.family.establishedYear;
+  const open = picking || !!current;
+  const save = (y: number) => {
+    setEstablishedYear(y);
+    setYear(y);
+    toast(`The nameplate now says Est. ${y}`, { tone: 'success' });
+  };
   return (
     <Section title="Year on the nameplate">
       <View style={yearStyles.preview}>
-        <Nameplate name={ctx.family.name} est={year} />
+        <Nameplate name={ctx.family.name} est={open ? year : undefined} />
       </View>
-      <WheelFrame>
-        <WheelColumn items={years} value={year} onChange={setYear} width={110} label="Year of establishment" testID="family-year" />
-      </WheelFrame>
+      {open ? (
+        <WheelFrame>
+          <WheelColumn items={years} value={year} onChange={setYear} width={110} label="Year of establishment" testID="family-year" />
+        </WheelFrame>
+      ) : null}
       <View style={yearStyles.actions}>
-        {year !== current ? (
-          <Button
-            label={`Save ${year}`}
-            size="md"
-            onPress={() => {
-              setEstablishedYear(year);
-              toast(`The nameplate now says Est. ${year}`, { tone: 'success' });
-            }}
-            testID="family-year-save"
-          />
+        {open && year !== current ? <Button label={`Save ${year}`} size="md" onPress={() => save(year)} testID="family-year-save" /> : null}
+        {!open ? <Button label="Add a year" icon="Plus" size="md" variant="secondary" full={false} onPress={() => setPicking(true)} testID="family-year-add" /> : null}
+        {eldest && year !== eldest && current !== eldest ? (
+          <Chip label={`Use the eldest member’s birth year (${eldest})`} onPress={() => save(eldest)} testID="family-year-eldest" />
         ) : null}
-        {custom && eldest ? (
+        {open ? (
           <Chip
-            label={`Use the eldest member’s birth year (${eldest})`}
+            label="No year on the nameplate"
             onPress={() => {
-              setEstablishedYear(undefined);
-              setYear(eldest);
+              if (current) {
+                setEstablishedYear(undefined);
+                toast('The year is off the nameplate', { tone: 'success' });
+              }
+              setPicking(false);
+              setYear(thisYear);
             }}
+            testID="family-year-none"
           />
         ) : null}
-        <T variant="small" color="ink3">{custom ? 'Set by your family.' : eldest ? 'From the eldest member’s birth year. Choose another if the family dates further back.' : 'Choose the year the family was established.'}</T>
+        <T variant="small" color="ink3">
+          {current ? 'Everyone in the family sees this year on their home screen.' : 'No year is shown. Add the year your family dates from, if you like.'}
+        </T>
       </View>
     </Section>
   );

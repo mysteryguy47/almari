@@ -6,6 +6,7 @@ import { Button } from '@/components/Button';
 import { Card, Row, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { ageFrom } from '@/domain/dates';
+import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
 import { space } from '@/theme/tokens';
 
@@ -27,7 +28,10 @@ export default function AddMembers() {
       title="Who is in the family?"
       subtitle="Step 3 of 4"
       back={false}
-      footer={<Button label={others.length ? 'Continue' : 'Skip for now'} variant={others.length ? 'primary' : 'secondary'} onPress={() => router.push('/start/privacy')} testID="members-continue" />}
+      footer={<Button label={others.length ? 'Continue' : 'Skip for now'} variant={others.length ? 'primary' : 'secondary'} onPress={() => {
+        useApp.getState().setSetupStep('privacy');
+        router.push('/start/privacy');
+      }} testID="members-continue" />}
       testID="start-members"
     >
       <T variant="body" color="ink2" style={styles.lead}>

@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { IconName } from '@/domain/icons';
 import type { Tint } from '@/domain/templates';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { MAX_WIDTH, radius, space } from '@/theme/tokens';
 
 import { Icon } from './Icon';
@@ -45,6 +45,7 @@ export function useLift(): ViewStyle | null {
 }
 
 export function Screen({ title, large, heading, subtitle, mark, back = true, right, children, footer, bottomInset = 0, scroll = true, testID }: ScreenProps) {
+  const tap = useLargeTap(true);
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   // Once the page scrolls, the header gets a hairline edge so it reads as sitting above the content.
@@ -71,7 +72,7 @@ export function Screen({ title, large, heading, subtitle, mark, back = true, rig
               accessibilityRole="button"
               accessibilityLabel="Back"
               hitSlop={12}
-              style={[styles.back, { backgroundColor: palette.surface, borderColor: palette.line }]}
+              style={[styles.back, tap, { backgroundColor: palette.surface, borderColor: palette.line }]}
             >
               <Icon name="ChevronLeft" size={22} />
             </Pressable>

@@ -10,6 +10,7 @@ import { itemMark } from '@/components/ItemMark';
 import { Card, Row, Screen, Section, Tile } from '@/components/Layout';
 import { CategoryMark } from '@/components/Marks';
 import { Pressy } from '@/components/Pressy';
+import { StorageWarning } from '@/components/StorageWarning';
 import { T } from '@/components/Text';
 import { displayName, familyRow, findMember, firstName, visibleTo } from '@/domain/access';
 import { relativeDays } from '@/domain/dates';
@@ -19,7 +20,7 @@ import { attentionFor } from '@/domain/reminders';
 import { COMMON_CATEGORIES, getTemplate } from '@/domain/templates';
 import { attentionHref, stampFor } from '@/lib/attention';
 import { useCtx } from '@/store/hooks';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { radius, space, TAB_BAR_HEIGHT } from '@/theme/tokens';
 import { vehiclesOf } from '@/domain/vehicles';
 
@@ -32,6 +33,7 @@ const LINES = [
 ];
 
 export default function Home() {
+  const tap = useLargeTap(true);
   const ctx = useCtx();
   const { palette } = useTheme();
   const [switcher, setSwitcher] = useState(false);
@@ -67,7 +69,7 @@ export default function Home() {
           onPress={() => router.push('/search')}
           accessibilityRole="button"
           accessibilityLabel="Search"
-          style={[styles.round, { backgroundColor: palette.surface, borderColor: palette.line }]}
+          style={[styles.round, tap, { backgroundColor: palette.surface, borderColor: palette.line }]}
         >
           <Icon name="Search" size={22} />
         </Pressable>
@@ -97,6 +99,8 @@ export default function Home() {
         <Icon name="Search" size={20} color="ink3" />
         <T variant="body" color="ink3">Search “pan”, “gaadi”, “bima”…</T>
       </Pressy>
+
+      <StorageWarning />
 
       {data.attention.length > 0 ? (
         <Section
@@ -149,7 +153,7 @@ export default function Home() {
       <Section
         title="Family"
         action={
-          <Pressable onPress={() => router.push('/member/new')} accessibilityRole="button" hitSlop={8}>
+          <Pressable onPress={() => router.push('/member/new')} accessibilityRole="button" accessibilityLabel="Add a family member" hitSlop={8} testID="home-add-member">
             <T variant="smallStrong" color="accent">Add</T>
           </Pressable>
         }

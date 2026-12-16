@@ -1,0 +1,88 @@
+{
+ "profile": "h5-push",
+ "base": "http://localhost:8090",
+ "steps": [
+  [
+   "go",
+   "/",
+   5000
+  ],
+  [
+   "grant",
+   "notifications"
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-5"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "eval",
+   "navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((n) => Promise.all(n.map((x) => x.close()))).then(() => 'cleared old notes')"
+  ],
+  [
+   "push",
+   ""
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "eval",
+   "navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((n) => n.length === 1 && n[0].title === 'Almari' && n[0].body === 'Something in Almari needs you. Open Almari to see what.' && n[0].tag === 'almari-reminder' && n[0].data && n[0].data.url === '/reminders' ? 'ok: ' + n[0].title + ' / ' + n[0].body : 'EXPECTED one Almari note, got ' + JSON.stringify(n.map((x) => [x.title, x.body, x.tag])))"
+  ],
+  [
+   "push",
+   ""
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "eval",
+   "navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((n) => n.length === 1 ? 'ok: two pushes, still one note' : 'EXPECTED one note, got ' + n.length)"
+  ],
+  [
+   "eval",
+   "(navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'almari-open', path: '/reminders' } })), 'tap on the note, as the worker tells an open tab')"
+  ],
+  [
+   "waitFor",
+   "Coming up on this device",
+   8000
+  ],
+  [
+   "eval",
+   "location.pathname === '/reminders' ? 'ok: on the Reminders screen' : 'EXPECTED /reminders, at ' + location.pathname"
+  ],
+  [
+   "eval",
+   "(navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'almari-open', path: '/settings/account' } })), 'a message naming another screen')"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "eval",
+   "location.pathname === '/reminders' ? 'ok: other paths are ignored' : 'EXPECTED to stay, moved to ' + location.pathname"
+  ]
+ ]
+}

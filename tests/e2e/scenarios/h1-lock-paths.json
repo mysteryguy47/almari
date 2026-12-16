@@ -1,0 +1,369 @@
+{
+ "profile": "h1-paths",
+ "fresh": true,
+ "steps": [
+  [
+   "go",
+   "/welcome",
+   6000
+  ],
+  [
+   "tap",
+   "no-account"
+  ],
+  [
+   "waitFor",
+   "About you",
+   10000
+  ],
+  [
+   "type",
+   "you-name",
+   "Meera Test Iyer"
+  ],
+  [
+   "tap",
+   "you-continue"
+  ],
+  [
+   "waitFor",
+   "Name your family",
+   10000
+  ],
+  [
+   "tap",
+   "create-family"
+  ],
+  [
+   "waitFor",
+   "Who is in the family?",
+   20000
+  ],
+  [
+   "tap",
+   "members-continue"
+  ],
+  [
+   "waitFor",
+   "Who sees personal papers?",
+   10000
+  ],
+  [
+   "tap",
+   "privacy-continue"
+  ],
+  [
+   "waitFor",
+   "Set your app PIN",
+   10000
+  ],
+  [
+   "tap",
+   "set-pin-1"
+  ],
+  [
+   "tap",
+   "set-pin-2"
+  ],
+  [
+   "tap",
+   "set-pin-3"
+  ],
+  [
+   "tap",
+   "set-pin-4"
+  ],
+  [
+   "waitFor",
+   "Too easy to guess",
+   3000
+  ],
+  [
+   "tap",
+   "set-pin-1"
+  ],
+  [
+   "tap",
+   "set-pin-9"
+  ],
+  [
+   "tap",
+   "set-pin-9"
+  ],
+  [
+   "tap",
+   "set-pin-0"
+  ],
+  [
+   "waitFor",
+   "looks like a year",
+   3000
+  ],
+  [
+   "tap",
+   "set-pin-1"
+  ],
+  [
+   "tap",
+   "set-pin-4"
+  ],
+  [
+   "tap",
+   "set-pin-7"
+  ],
+  [
+   "tap",
+   "set-pin-2"
+  ],
+  [
+   "waitFor",
+   "Enter it once more",
+   5000
+  ],
+  [
+   "tap",
+   "set-pin-1"
+  ],
+  [
+   "tap",
+   "set-pin-4"
+  ],
+  [
+   "tap",
+   "set-pin-7"
+  ],
+  [
+   "tap",
+   "set-pin-2"
+  ],
+  [
+   "waitFor",
+   "Write these 12 words on paper",
+   5000
+  ],
+  [
+   "save",
+   "words",
+   "[...Array(12)].map((_, i) => __q('recovery-word-' + (i + 1)).textContent).join(' ')"
+  ],
+  [
+   "tap",
+   "recovery-saved"
+  ],
+  [
+   "waitFor",
+   "Your PIN is set.",
+   5000
+  ],
+  [
+   "tap",
+   "open-family"
+  ],
+  [
+   "waitFor",
+   "Namaste, Meera",
+   10000
+  ],
+  [
+   "go",
+   "/bank/new",
+   5000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-4"
+  ],
+  [
+   "tap",
+   "lock-pin-7"
+  ],
+  [
+   "tap",
+   "lock-pin-2"
+  ],
+  [
+   "waitFor",
+   "New bank account",
+   8000
+  ],
+  [
+   "type",
+   "bank-number",
+   "000123456789"
+  ],
+  [
+   "text",
+   "State Bank of India"
+  ],
+  [
+   "tap",
+   "bank-save"
+  ],
+  [
+   "waitFor",
+   "ACCOUNT NUMBER",
+   8000
+  ],
+  [
+   "wait",
+   2500
+  ],
+  [
+   "eval",
+   "(async () => { const db = await new Promise((r, j) => { const q = indexedDB.open('almari'); q.onsuccess = () => r(q.result); q.onerror = j; }); const all = await new Promise((r) => { const out = []; const t = db.transaction('kv').objectStore('kv').openCursor(); t.onsuccess = () => { const c = t.result; if (!c) return r(out); out.push([c.key, c.value]); c.continue(); }; }); db.close(); const bytes = (v) => { if (typeof v === 'string') return v; if (v instanceof ArrayBuffer) return new TextDecoder('latin1').decode(v); if (ArrayBuffer.isView(v)) return new TextDecoder('latin1').decode(v); if (v && typeof v === 'object') return Object.values(v).map(bytes).join('|'); return String(v); }; const text = all.map(([k, v]) => bytes(v)).join('\\n'); const leak = ['Meera', 'Iyer', '000123456789', 'State Bank', 'SBIN'].filter((w) => text.includes(w)); const plain = all.filter(([k, v]) => typeof v === 'string').map(([k]) => k); return leak.length || plain.length ? 'UNEXPECTED readable on disk: ' + leak.join(', ') + ' plain keys: ' + plain.join(', ') : 'ok: ' + all.length + ' saved values, none readable (' + all.map(([k]) => k).join(', ') + ')'; })()"
+  ],
+  [
+   "eval",
+   "window.__beforeLock = 1; 'marked'"
+  ],
+  [
+   "eval",
+   "(() => { let hidden = true; Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') }); Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden }); document.dispatchEvent(new Event('visibilitychange')); const real = Date.now; Date.now = () => real() + 2 * 60 * 1000; hidden = false; document.dispatchEvent(new Event('visibilitychange')); return 'ok: two minutes in the background'; })()"
+  ],
+  [
+   "wait",
+   4000
+  ],
+  [
+   "waitFor",
+   "Almari is locked. Enter your PIN.",
+   8000
+  ],
+  [
+   "eval",
+   "window.__beforeLock === undefined ? 'ok: the page was reloaded, nothing decrypted is left' : 'EXPECTED a reload'"
+  ],
+  [
+   "expectNot",
+   "000123456789"
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-4"
+  ],
+  [
+   "tap",
+   "lock-pin-7"
+  ],
+  [
+   "tap",
+   "lock-pin-2"
+  ],
+  [
+   "waitFor",
+   "000123456789",
+   10000
+  ],
+  [
+   "go",
+   "/",
+   5000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-4"
+  ],
+  [
+   "tap",
+   "lock-pin-7"
+  ],
+  [
+   "tap",
+   "lock-pin-2"
+  ],
+  [
+   "waitFor",
+   "Namaste, Meera",
+   10000
+  ],
+  [
+   "reload",
+   5000
+  ],
+  [
+   "waitFor",
+   "Almari is locked. Enter your PIN.",
+   8000
+  ],
+  [
+   "tap",
+   "forgot-pin"
+  ],
+  [
+   "waitFor",
+   "Use my 12 recovery words",
+   3000
+  ],
+  [
+   "tap",
+   "forgot-erase"
+  ],
+  [
+   "waitFor",
+   "deleted for good",
+   3000
+  ],
+  [
+   "shot",
+   "h1-03-erase"
+  ],
+  [
+   "slide",
+   "erase-slide"
+  ],
+  [
+   "wait",
+   6000
+  ],
+  [
+   "eval",
+   "location.pathname"
+  ],
+  [
+   "expectNot",
+   "Almari is locked"
+  ],
+  [
+   "expectNot",
+   "Meera"
+  ],
+  [
+   "eval",
+   "(async () => { const db = await new Promise((r, j) => { const q = indexedDB.open('almari'); q.onsuccess = () => r(q.result); q.onerror = j; }); const keys = await new Promise((r) => { const t = db.transaction('kv').objectStore('kv').getAllKeys(); t.onsuccess = () => r(t.result); }); const files = await new Promise((r) => { const t = db.transaction('files').objectStore('files').count(); t.onsuccess = () => r(t.result); }); db.close(); return files === 0 ? 'ok: no files; kv now ' + JSON.stringify(keys) + ' (a new, empty start)' : 'EXPECTED no files, found ' + files; })()"
+  ],
+  [
+   "expect",
+   "Ghar ke saare kaagaz"
+  ],
+  [
+   "reload",
+   5000
+  ],
+  [
+   "expectNot",
+   "Almari is locked"
+  ],
+  [
+   "waitFor",
+   "Ghar ke saare kaagaz",
+   8000
+  ]
+ ]
+}

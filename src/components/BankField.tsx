@@ -4,7 +4,7 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { findBank, POPULAR_BANKS, searchBanks } from '@/domain/banks';
 import type { Check } from '@/domain/validation';
 import { haptic } from '@/lib/device';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 
 import { TextField } from './Fields';
@@ -28,6 +28,7 @@ export function BankField({
   label = 'Bank', value, onChange, check, showCheck, issuers, testID,
 }: { label?: string; value: string; onChange: (v: string) => void; check?: Check; showCheck?: boolean; issuers?: boolean; testID?: string }) {
   const { palette } = useTheme();
+  const tap = useLargeTap();
   const lift = useLift();
   const known = findBank(value);
   const exact = known && known.name.toLowerCase() === value.trim().toLowerCase();
@@ -75,7 +76,7 @@ export function BankField({
       ) : !value.trim() ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={styles.scroller} contentContainerStyle={styles.row} testID="bank-suggestions">
           {POPULAR_BANKS.map((name) => (
-            <Pressy key={name} onPress={() => pick(name)} accessibilityLabel={name} style={[styles.quick, { backgroundColor: palette.surface, borderColor: palette.line }]} scaleTo={0.96}>
+            <Pressy key={name} onPress={() => pick(name)} accessibilityLabel={name} style={[styles.quick, tap, { backgroundColor: palette.surface, borderColor: palette.line }]} scaleTo={0.96}>
               <BankMark bank={name} size={24} />
               <T variant="smallStrong">{CHIP[name] ?? name}</T>
             </Pressy>

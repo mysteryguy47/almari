@@ -1,5 +1,5 @@
 import * as SystemUI from 'expo-system-ui';
-import { createContext, useContext, useEffect, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import { Platform, useColorScheme } from 'react-native';
 
 import { useApp } from '@/store/app-store';
@@ -9,16 +9,31 @@ import { dark, light, type Palette } from './tokens';
 interface ThemeValue {
   palette: Palette;
   scheme: 'light' | 'dark';
+  /** "Bada text": text 1.125x (16 px body becomes 18), darker secondary text, tap targets at least 48. */
+  large: boolean;
+  /** Multiply font sizes by this. */
+  textScale: number;
 }
 
-const ThemeContext = createContext<ThemeValue>({ palette: light, scheme: 'light' });
+const ThemeContext = createContext<ThemeValue>({ palette: light, scheme: 'light', large: false, textScale: 1 });
+
+/** The smallest tap target in "Bada text". */
+export const LARGE_TAP = 48;
+
+/** Secondary text one step darker (light) or brighter (dark), for eyes that need more contrast. */
+function strongerInk(palette: Palette, scheme: 'light' | 'dark'): Palette {
+  return { ...palette, ink2: scheme === 'dark' ? '#DDD6C9' : '#3B3730', ink3: palette.ink2 };
+}
 
 /** Follows the phone's light or dark setting unless the person picked Day or Night. */
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const pref = useApp((s) => s.device.theme);
   const system = useColorScheme();
   const scheme: 'light' | 'dark' = pref === 'system' ? (system === 'dark' ? 'dark' : 'light') : pref;
-  const palette = scheme === 'dark' ? dark : light;
+  const large = useApp((s) => s.device.textSize === 'large');
+  const base = scheme === 'dark' ? dark : light;
+  const palette = useMemo(() => (large ? strongerInk(base, scheme) : base), [base, large, scheme]);
+  const value = useMemo(() => ({ palette, scheme, large, textScale: large ? 1.125 : 1 }), [palette, scheme, large]);
 
   useEffect(() => {
     // The window behind the app, so screen transitions never flash white.
@@ -30,9 +45,19 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
   }, [palette.bg, scheme]);
 
-  return <ThemeContext.Provider value={{ palette, scheme }}>{children}</ThemeContext.Provider>;
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme(): ThemeValue {
   return useContext(ThemeContext);
+}
+
+/**
+ * In "Bada text", the extra size a small control needs to reach a 48 px tap target.
+ * Pass round for circular buttons, so they stay circles.
+ */
+export function useLargeTap(round = false) {
+  const { large } = useTheme();
+  if (!large) return undefined;
+  return round ? { width: LARGE_TAP, height: LARGE_TAP, borderRadius: LARGE_TAP / 2 } : { minHeight: LARGE_TAP };
 }

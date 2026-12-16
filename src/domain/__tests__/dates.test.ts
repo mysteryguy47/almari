@@ -1,5 +1,5 @@
 import {
-  addDays, addMonths, ageFrom, nextRepeatDue, daysUntil, dueTimeToday, formatDate, formatDateTime, nowLocalISO, parseISODate, readDateBoxes, relativeDays,
+  addDays, addMonths, ageFrom, nextRepeatDue, rollPickedDate, daysUntil, dueTimeToday, formatDate, formatDateTime, nowLocalISO, parseISODate, readDateBoxes, relativeDays,
 } from '../dates';
 import { NOW } from './factory';
 
@@ -38,8 +38,12 @@ describe('dates', () => {
 
   it('formats for people', () => {
     expect(formatDate('2026-11-10')).toBe('10 Nov 2026');
-    expect(formatDateTime('2026-11-14T18:00')).toBe('Sat 14 Nov, 6:00 pm');
-    expect(formatDateTime('2026-11-16T00:30')).toBe('Mon 16 Nov, 12:30 am');
+    const nov = new Date(2026, 10, 1);
+    expect(formatDateTime('2026-11-14T18:00', nov)).toBe('Sat 14 Nov, 6:00 pm');
+    expect(formatDateTime('2026-11-16T00:30', nov)).toBe('Mon 16 Nov, 12:30 am');
+    // Another year says so (report M2: "Due Sun 15 Feb" was ten months ago).
+    expect(formatDateTime('2027-02-15T18:00', nov)).toBe('Mon 15 Feb 2027, 6:00 pm');
+    expect(formatDateTime('2026-02-15T18:00', new Date(2027, 0, 1))).toBe('Sun 15 Feb 2026, 6:00 pm');
     expect(relativeDays(0)).toBe('today');
     expect(relativeDays(12)).toBe('in 12 days');
     expect(relativeDays(-3)).toBe('3 days ago');
@@ -84,5 +88,34 @@ describe('dates', () => {
     expect(nextRepeatDue('2026-06-15T09:00', 'monthly', now)).toBe('2026-12-15T09:00');
     expect(nextRepeatDue('2026-12-04T18:00', 'none', now)).toBeUndefined();
     expect(nextRepeatDue(undefined, 'monthly', now)).toBeUndefined();
+  });
+
+  it('a month already gone, picked on the wheel, means next year (report M2)', () => {
+    const dec14 = { y: 2026, m: 12, d: 14 };
+    expect(rollPickedDate('2026-02-15', '2026-12-15', dec14)).toBe('2027-02-15');
+    expect(rollPickedDate('2026-02-31', '2026-12-31', dec14)).toBe('2026-02-31'); // not a date: left alone
+    expect(rollPickedDate('2026-02-28', '2026-12-31', dec14)).toBe('2027-02-28');
+    // This month, a later month, or another year picked on purpose: as picked.
+    expect(rollPickedDate('2026-12-10', '2026-11-10', dec14)).toBe('2026-12-10');
+    expect(rollPickedDate('2027-03-01', '2027-12-01', dec14)).toBe('2027-03-01');
+    expect(rollPickedDate('2026-03-01', '2027-03-01', dec14)).toBe('2026-03-01'); // the year wheel, not the month
+    expect(rollPickedDate('2026-12-09', '2026-12-14', dec14)).toBe('2026-12-09'); // the day wheel: warned, not moved
+    // Leap day, rolled into a year without one.
+    expect(rollPickedDate('2028-02-29', '2028-12-29', { y: 2028, m: 12, d: 1 })).toBe('2029-02-28');
+  });
+
+  it('a repeat keeps its day: the 31st goes to 28 Feb and back to 31 Mar (report M3)', () => {
+    const jan = new Date(2027, 0, 31, 12);
+    const feb = nextRepeatDue('2027-01-31T10:00', 'monthly', jan, 31);
+    expect(feb).toBe('2027-02-28T10:00');
+    expect(nextRepeatDue(feb, 'monthly', new Date(2027, 1, 28, 12), 31)).toBe('2027-03-31T10:00');
+    expect(nextRepeatDue('2027-03-31T10:00', 'monthly', new Date(2027, 2, 31, 12), 31)).toBe('2027-04-30T10:00');
+    expect(nextRepeatDue('2027-04-30T10:00', 'monthly', new Date(2027, 3, 30, 12), 31)).toBe('2027-05-31T10:00');
+    // Leap years: the 29th of February only when there is one.
+    expect(nextRepeatDue('2027-01-30T10:00', 'monthly', jan, 30)).toBe('2027-02-28T10:00');
+    expect(nextRepeatDue('2028-01-30T10:00', 'monthly', new Date(2028, 0, 30, 12), 30)).toBe('2028-02-29T10:00');
+    // A repeat day earlier than the date (the task was moved by hand) is ignored, and nonsense too.
+    expect(nextRepeatDue('2027-01-20T10:00', 'monthly', jan, 5)).toBe('2027-02-20T10:00');
+    expect(nextRepeatDue('2027-01-20T10:00', 'monthly', jan, 40)).toBe('2027-02-20T10:00');
   });
 });

@@ -20,7 +20,8 @@ import { canSee, displayName, findMember } from '@/domain/access';
 import { daysUntil, formatDate, relativeDays } from '@/domain/dates';
 import { eAadhaarPasswordGuess } from '@/domain/family-rules';
 import { maskAadhaar, maskTail } from '@/domain/money';
-import { buildDocumentPdf } from '@/domain/pdf';
+import { buildDocumentPdf } from '@/lib/pdf-lazy';
+import { pdfFonts } from '@/lib/pdf-fonts';
 import { expiryRecipients } from '@/domain/reminders';
 import { getCategory, getTemplate, nameInSentence } from '@/domain/templates';
 import { MAIN_VERSION, type DocItem, type DocVersion, type FileRef } from '@/domain/types';
@@ -34,7 +35,7 @@ import { useApp } from '@/store/app-store';
 import { shareBytes, shareFile } from '@/store/files';
 import { useCtx } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { MAX_WIDTH, radius, space } from '@/theme/tokens';
 
 function Preview({ file, templateId, width }: { file: FileRef | undefined; templateId: string; width: number }) {
@@ -58,6 +59,7 @@ function pdfName(doc: DocItem, version: DocVersion, suffix = ''): string {
 type Made = { bytes: Uint8Array; name: string; pages: number };
 
 export default function DocumentView() {
+  const tap = useLargeTap();
   const { id, version: initialVersion } = useLocalSearchParams<{ id: string; version?: string }>();
   const ctx = useCtx();
   const { width } = useWindowDimensions();
@@ -141,7 +143,7 @@ export default function DocumentView() {
     setMaking(layout);
     try {
       const sources = await docToPdfSources(doc, current.id);
-      const bytes = await buildDocumentPdf({ title: doc.title, sources, layout });
+      const bytes = await buildDocumentPdf({ title: doc.title, sources, layout }, pdfFonts);
       const m = { bytes, name: pdfName(doc, current, layout === 'one-page' ? '-one-page' : ''), pages: layout === 'one-page' ? 1 : pages.length };
       // A phone can share straight away; a browser wants a fresh tap after the work is done.
       if (Platform.OS === 'web') setMade(m);
@@ -216,7 +218,7 @@ export default function DocumentView() {
               accessibilityState={{ selected: on }}
               accessibilityLabel={`${v.label}, ${count} ${count === 1 ? 'page' : 'pages'}`}
               accessibilityHint={on ? 'Opens options for this version' : undefined}
-              style={[styles.version, { backgroundColor: on ? palette.accent : palette.surface, borderColor: on ? palette.accent : palette.line }]}
+              style={[styles.version, tap, { backgroundColor: on ? palette.accent : palette.surface, borderColor: on ? palette.accent : palette.line }]}
               testID={`version-${v.label}`}
             >
               <T variant="smallStrong" color={on ? 'onAccent' : 'ink'}>{v.label}</T>
@@ -229,7 +231,7 @@ export default function DocumentView() {
           <Pressable
             onPress={() => router.push({ pathname: '/doc/new', params: { id: doc.id, version: 'new' } })}
             accessibilityRole="button"
-            style={[styles.version, styles.addVersion, { borderColor: palette.line }]}
+            style={[styles.version, tap, styles.addVersion, { borderColor: palette.line }]}
             testID="version-add"
           >
             <Icon name="Plus" size={16} color="accent" />

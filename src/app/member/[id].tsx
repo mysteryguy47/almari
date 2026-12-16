@@ -2,6 +2,7 @@ import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { useSaveAnyway } from '@/components/SaveAnyway';
 import { Button } from '@/components/Button';
 import { ChipChoice, DateField, Segmented, TextField, ToggleRow } from '@/components/Fields';
 import { InviteActions, InviteSheet, inviteMessage } from '@/components/InviteShare';
@@ -47,6 +48,7 @@ export default function MemberScreen() {
   const [ids, setIds] = useState<Partial<Record<IdKind, string>>>(m?.ids ?? {});
   const [emergency, setEmergency] = useState(m?.emergency ?? {});
   const [tried, setTried] = useState(false);
+  const saveAnyway = useSaveAnyway();
   const [error, setError] = useState<string>();
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -69,6 +71,13 @@ export default function MemberScreen() {
     if (checks.name.level === 'error' || checks.email.level === 'error') return;
     // The date sits under More, which may be closed: say what is wrong with it here too.
     if (dobProblem) return toast(`Date of birth: ${dobProblem}`, { tone: 'warn' });
+    saveAnyway.confirm(
+      [...ID_KINDS.map((k) => [ID_LABELS[k], ID_CHECKS[k](ids[k] ?? '')] as [string, Check]), ['Mobile', checkPhone(phone)], ['Email', checks.email]],
+      () => void commit(),
+    );
+  };
+
+  const commit = async () => {
     const result = saveMember({
       id: m?.id, kind: isPet ? 'profile' : kind, accountId: m?.accountId, fullName: fullName.trim(), relation: relation.trim() || undefined,
       gender, dob, phone: phone.trim() || undefined, email: email.trim() || undefined, bloodGroup, isPet,
@@ -128,7 +137,7 @@ export default function MemberScreen() {
       ) : null}
       {kind === 'profile' && !m ? <ToggleRow title="This is a pet" subtitle="Vaccinations, registration, the vet’s number" value={isPet} onValueChange={setIsPet} /> : null}
 
-      <TextField label={isPet ? 'Name' : 'Full name, as on Aadhaar'} value={fullName} onChangeText={setFullName} required check={checks.name} showCheck={tried} testID="member-name" />
+      <TextField label={isPet ? 'Name' : 'Full name, as on Aadhaar'} value={fullName} onChangeText={setFullName} autoCapitalize="words" required check={checks.name} showCheck={tried} testID="member-name" />
       <TextField label="What you call them (optional)" value={relation} onChangeText={setRelation} placeholder="Papa, Mummy, Dadi, Chotu" testID="member-relation" />
       {kind === 'account' || m?.email ? (
         <TextField
@@ -271,6 +280,7 @@ export default function MemberScreen() {
           link={invite.link}
         />
       ) : null}
+      {saveAnyway.sheet}
     </Screen>
   );
 }

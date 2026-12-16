@@ -1,20 +1,17 @@
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { Avatar } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { SyncLine } from '@/components/CloudStatus';
 import { Segmented } from '@/components/Fields';
-import { Sheet } from '@/components/Sheet';
-import { SlideToConfirm } from '@/components/SlideToConfirm';
+import { useSignOut } from '@/components/SignOut';
 import { Card, Row, Screen, Section } from '@/components/Layout';
 import { T } from '@/components/Text';
-import type { ThemePref } from '@/domain/types';
+import type { TextSizePref, ThemePref } from '@/domain/types';
 import { useApp } from '@/store/app-store';
 import { useAccount, useCtx } from '@/store/hooks';
 import { useUi } from '@/store/ui-store';
-import { signOutAndForget } from '@/sync/account';
 import { space, TAB_BAR_HEIGHT } from '@/theme/tokens';
 
 export default function Settings() {
@@ -22,12 +19,14 @@ export default function Settings() {
   const account = useAccount();
   const theme = useApp((s) => s.device.theme);
   const setTheme = useApp((s) => s.setTheme);
+  const textSize = useApp((s) => s.device.textSize ?? 'normal');
+  const setTextSize = useApp((s) => s.setTextSize);
   const kitMade = useApp((s) => !!s.cloud?.kitCreatedAt);
   const signedIn = useApp((s) => !!s.cloud);
+  const hasLocal = useApp((s) => Object.values(s.families).some((f) => f.storage === 'local' && !f.isSample));
+  const lastBackupAt = useApp((s) => s.device.lastBackupAt);
   const familyStorage = useApp((s) => (ctx ? (ctx.family.storage === 'local' ? 'This phone only' : s.device.cloudOnly?.[ctx.family.id] ? 'Cloud only' : 'This phone and the cloud') : ''));
-  const families = useApp((s) => s.families);
-  const localFamilies = useMemo(() => Object.values(families).filter((f) => f.storage === 'local').map((f) => f.name), [families]);
-  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const signOut = useSignOut();
   const exitSample = useApp((s) => s.exitSample);
   if (!ctx) return null;
   const { family, viewer } = ctx;
@@ -39,7 +38,7 @@ export default function Settings() {
         <Avatar member={viewer} size={52} />
         <View style={styles.flex}>
           <T variant="heading">{viewer.fullName}</T>
-          <T variant="small" color="ink2">{sample ? 'Sample family member' : account?.email}</T>
+          <T variant="small" color="ink2">{sample ? 'Sample family member' : account?.email ?? 'No account: on this phone only'}</T>
         </View>
       </Card>
       {!sample ? (
@@ -55,6 +54,14 @@ export default function Settings() {
           onChange={setTheme}
           options={[{ value: 'light', label: 'Din (Day)' }, { value: 'dark', label: 'Raat (Night)' }, { value: 'system', label: 'Like phone' }]}
         />
+        <T variant="smallStrong" color="ink2">Text size</T>
+        <Segmented<TextSizePref>
+          testID="text-size"
+          value={textSize}
+          onChange={setTextSize}
+          options={[{ value: 'normal', label: 'Normal' }, { value: 'large', label: 'Bada text' }]}
+        />
+        <T variant="small" color="ink3">Bada text makes words bigger and darker, and buttons easier to tap, on this phone only.</T>
       </Section>
 
       <Section title="Family">
@@ -71,6 +78,9 @@ export default function Settings() {
       <Section title="You and this phone">
         <Card padded={false}>
           {!sample && !signedIn ? <Row title="Back up to the cloud" subtitle="Create an account: papers stay locked, and come back on a new phone" icon="Cloud" tint="almari" onPress={() => router.push('/auth/sign-up')} testID="settings-backup" /> : null}
+          {Platform.OS === 'web' && hasLocal ? (
+            <Row title="Backup file" subtitle={lastBackupAt ? `A second copy of phone-only families. Last saved ${new Date(lastBackupAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}.` : 'A second copy of phone-only families, kept somewhere else'} icon="Download" tint={lastBackupAt ? 'almari' : 'haldi'} divider onPress={() => router.push('/settings/backup')} testID="settings-backup-file-row" />
+          ) : null}
           {!sample && signedIn ? <Row title="Sign-in" subtitle={account?.google ? (account.hasPassword ? 'Google and password' : 'Google. Add a password too?') : 'Email and password'} icon="Mail" tint="inland" onPress={() => router.push('/settings/sign-in')} testID="settings-sign-in" /> : null}
           {!sample ? <Row title="App lock" subtitle="PIN and fingerprint" icon="Lock" tint="stamp" divider onPress={() => router.push('/settings/lock')} /> : null}
           {!sample && signedIn ? <Row title="Recovery Kit" subtitle={kitMade ? 'Made. Keep it in the almari.' : 'Not made yet. It lets you back in if you lose every phone.'} icon="QrCode" tint={kitMade ? 'almari' : 'haldi'} divider onPress={() => router.push('/settings/kit')} testID="settings-kit" /> : null}
@@ -92,30 +102,11 @@ export default function Settings() {
               useUi.getState().lock();
               return router.replace('/');
             }
-            if (localFamilies.length) return setConfirmSignOut(true);
-            await signOutAndForget();
-            router.replace('/welcome');
+            signOut.start();
           }}
         />
       ) : null}
-      <Sheet
-        visible={confirmSignOut}
-        onClose={() => setConfirmSignOut(false)}
-        title="Sign out and remove phone-only papers?"
-        subtitle={`${localFamilies.join(', ')} ${localFamilies.length > 1 ? 'are' : 'is'} kept on this phone only. Signing out removes ${localFamilies.length > 1 ? 'them' : 'it'} from this phone, and there is no other copy. Move ${localFamilies.length > 1 ? 'them' : 'it'} to the cloud first if you want to keep ${localFamilies.length > 1 ? 'them' : 'it'}.`}
-      >
-        <View style={styles.sheet}>
-          <SlideToConfirm
-            label="Slide to sign out and remove"
-            tone="sindoor"
-            onConfirm={async () => {
-              setConfirmSignOut(false);
-              await signOutAndForget();
-              router.replace('/welcome');
-            }}
-          />
-        </View>
-      </Sheet>
+      {signOut.sheet}
     </Screen>
   );
 }

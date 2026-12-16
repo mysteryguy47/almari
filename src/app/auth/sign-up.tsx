@@ -75,7 +75,7 @@ export default function SignUp() {
       <NotConnected />
       <GoogleButton />
       <OrDivider />
-      <TextField label="Your name" value={name} onChangeText={setName} autoComplete="name" check={checks.name} showCheck={tried} testID="name" />
+      <TextField label="Your name" value={name} onChangeText={setName} autoComplete="name" autoCapitalize="words" check={checks.name} showCheck={tried} testID="name" />
       <TextField label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoComplete="email" check={checks.email} showCheck={tried} testID="email" />
       <TextField label="Password" value={password} onChangeText={setPassword} secure autoComplete="new-password" check={checks.password} showCheck={tried || password.length > 0} helper="At least 8 characters" testID="password" />
       {error ? <T variant="smallStrong" color="sindoor" style={styles.error}>{error}</T> : null}

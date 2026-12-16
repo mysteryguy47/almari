@@ -16,14 +16,17 @@ export default function Families() {
   const families = useApp((s) => s.families);
   const switchFamily = useApp((s) => s.switchFamily);
   if (!ctx) return <Redirect href="/" />;
-  if (ctx.family.isSample || !account) {
+  if (ctx.family.isSample) {
     return (
       <Screen title="Your families">
         <Card><T variant="body" color="ink2">The sample family stands alone. Create an account to start your own, and you can belong to up to {MAX_FAMILIES_PER_PERSON} families.</T></Card>
       </Screen>
     );
   }
-  const mine = account.familyIds.map((id) => families[id]).filter(Boolean);
+  // Without an account, the families are the ones kept on this phone.
+  const mine = account
+    ? account.familyIds.map((id) => families[id]).filter(Boolean)
+    : Object.values(families).filter((f) => f.storage === 'local' && !f.isSample);
   return (
     <Screen title="Your families" subtitle={`${mine.length} of ${MAX_FAMILIES_PER_PERSON}`} testID="families">
       <Card padded={false}>
@@ -31,7 +34,7 @@ export default function Families() {
           <Row
             key={f.id}
             title={f.name}
-            subtitle={`${f.members.length} ${f.members.length === 1 ? 'member' : 'members'}`}
+            subtitle={`${f.members.length} ${f.members.length === 1 ? 'member' : 'members'}${f.storage === 'local' ? ' · on this phone only' : ''}`}
             icon="House"
             tint="inland"
             divider={i > 0}

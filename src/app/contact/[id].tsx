@@ -51,7 +51,7 @@ export default function ContactScreen() {
 
   return (
     <Screen title={c ? 'Edit number' : 'Kaam ka number'} footer={<Button label="Save" onPress={save} testID="contact-save" />} testID="contact">
-      <TextField label="Name" value={name} onChangeText={setName} required check={checks.name} showCheck={tried} placeholder="Dr. Mehta" testID="contact-name" />
+      <TextField label="Name" value={name} onChangeText={setName} autoCapitalize="words" required check={checks.name} showCheck={tried} placeholder="Dr. Mehta" testID="contact-name" />
       <TextField label="Number" value={phone} onChangeText={setPhone} keyboardType="phone-pad" required check={checks.phone.level === 'error' ? checks.phone : checkPhone(phone)} showCheck={tried || phone.length > 6} testID="contact-phone" />
       <Section title="Who are they?">
         <View style={styles.chips}>

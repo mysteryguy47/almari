@@ -1,0 +1,101 @@
+{
+ "profile": "d-look",
+ "steps": [
+  [
+   "go",
+   "/doc/new?template=pan&owner=papa",
+   5000
+  ],
+  [
+   "file",
+   "pick-files",
+   "testimg/empty.jpg"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "expect",
+   "This file is empty"
+  ],
+  [
+   "file",
+   "pick-files",
+   "testimg/fake.pdf"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "expect",
+   "not a real PDF"
+  ],
+  [
+   "shot",
+   "l1-01-fake"
+  ],
+  [
+   "file",
+   "pick-photos",
+   "testimg/photo-test.heic"
+  ],
+  [
+   "wait",
+   2500
+  ],
+  [
+   "expect",
+   "cannot open HEIC"
+  ],
+  [
+   "file",
+   "pick-photos",
+   "testimg/huge-noise.png"
+  ],
+  [
+   "waitFor",
+   "Made the photo smaller",
+   15000
+  ],
+  [
+   "save",
+   "madeSmaller",
+   "document.body.innerText.split('\\n').find(l => l.includes('Made the photo smaller'))"
+  ],
+  [
+   "eval",
+   "document.body.innerText.includes('huge-noise.jpg') ? 'ok: kept as huge-noise.jpg' : 'EXPECTED a huge-noise.jpg tile'"
+  ],
+  [
+   "expectNot",
+   "The limit is 10 MB"
+  ],
+  [
+   "shot",
+   "m15-01-made-smaller"
+  ],
+  [
+   "file",
+   "pick-photos",
+   "testimg/eleven/page-1.png,testimg/eleven/page-2.png,testimg/eleven/page-3.png,testimg/eleven/page-4.png,testimg/eleven/page-5.png,testimg/eleven/page-6.png,testimg/eleven/page-7.png,testimg/eleven/page-8.png,testimg/eleven/page-9.png,testimg/eleven/page-10.png,testimg/eleven/page-11.png"
+  ],
+  [
+   "wait",
+   4000
+  ],
+  [
+   "eval",
+   "(() => { const m = /Only 10 pages per document; (\\d+) not added/.exec(document.body.innerText); return m && m[1] === '2' ? 'ok: ' + m[0] : 'EXPECTED: Only 10 pages; 2 not added, got ' + (m && m[0]); })()"
+  ],
+  [
+   "eval",
+   "(() => { const n = (document.body.innerText.match(/page-\\d+\\.png/g) || []).length; return n === 9 ? 'ok: 9 more pages added (10 in all)' : 'EXPECTED 9 new pages, got ' + n; })()"
+  ],
+  [
+   "shot",
+   "l2-01-eleven"
+  ]
+ ]
+}

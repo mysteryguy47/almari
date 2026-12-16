@@ -1,0 +1,58 @@
+{
+ "base": "http://localhost:8090",
+ "profile": "ahi",
+ "steps": [
+  [
+   "go",
+   "/doc/new?template=pan",
+   5000
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-5"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "file",
+   "pick-photos",
+   "testimg/photo-test.png"
+  ],
+  [
+   "tap",
+   "doc-more"
+  ],
+  [
+   "type",
+   "doc-number",
+   "ABCPE1234F"
+  ],
+  [
+   "tap",
+   "doc-save"
+  ],
+  [
+   "waitFor",
+   "Safe in the almari",
+   15000
+  ],
+  [
+   "wait",
+   5000
+  ]
+ ]
+}

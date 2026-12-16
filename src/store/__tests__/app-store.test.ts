@@ -21,7 +21,8 @@ jest.mock('expo-crypto', () => {
 const mockMemory = new Map<string, string>();
 jest.mock('@/store/kv', () => ({
   kv: {
-    getItem: async (k: string) => mockMemory.get(k) ?? null,
+    // The store loads as it is imported, before this file's own lines run: empty storage then.
+    getItem: async (k: string) => mockMemory?.get(k) ?? null,
     setItem: async (k: string, v: string) => void mockMemory.set(k, v),
     removeItem: async (k: string) => void mockMemory.delete(k),
   },
@@ -142,6 +143,13 @@ describe('on this phone only, and cloud only', () => {
     expect(JSON.parse(mockMemory.get('almari-state') as string).state.families['fam-1'].notes).toHaveLength(1);
   });
 
+  it('Bada text is on or off for this device; off leaves no field behind', () => {
+    store().setTextSize('large');
+    expect(store().device.textSize).toBe('large');
+    store().setTextSize('normal');
+    expect('textSize' in store().device).toBe(false);
+  });
+
   it('sets and clears the family year', () => {
     signedInFamily();
     store().setEstablishedYear(1931);
@@ -165,6 +173,37 @@ describe('documents and profile numbers', () => {
     const meMember = family().members.find((m) => m.id === me)!;
     store().saveMember({ ...meMember, ids: { ...meMember.ids, pan: 'ABCPE9999F' } });
     expect(family().documents.find((d) => d.id === docId)?.number).toBe('ABCPE9999F');
+  });
+
+  it('an "Only me" number never reaches the profile the family reads (report M7)', () => {
+    const me = viewer();
+    const file = { id: 'f1', name: 'pan.jpg', mime: 'image/jpeg', size: 1000, kind: 'image' as const };
+    const docId = store().saveDocument({ templateId: 'pan', title: 'My PAN', scope: 'personal', ownerId: me, onlyMe: true, number: 'ABCPE1234F', files: [file] });
+    expect(family().members.find((m) => m.id === me)?.ids.pan).toBeUndefined();
+
+    // Shared, then made private: the number it put on the profile comes off again.
+    store().saveDocument({ id: docId, templateId: 'pan', title: 'My PAN', scope: 'personal', ownerId: me, onlyMe: false, number: 'ABCPE1234F', files: [file] });
+    expect(family().members.find((m) => m.id === me)?.ids.pan).toBe('ABCPE1234F');
+    store().saveDocument({ id: docId, templateId: 'pan', title: 'My PAN', scope: 'personal', ownerId: me, onlyMe: true, number: 'ABCPE1234F', files: [file] });
+    expect(family().members.find((m) => m.id === me)?.ids.pan).toBeUndefined();
+
+    // A profile edit leaves the private paper's own number alone.
+    const meMember = family().members.find((m) => m.id === me)!;
+    store().saveMember({ ...meMember, ids: { ...meMember.ids, pan: 'ZZZPZ9999Z' } });
+    expect(family().documents.find((d) => d.id === docId)?.number).toBe('ABCPE1234F');
+  });
+
+  it('repairs a number an older version copied from an "Only me" paper (report M7)', () => {
+    const me = viewer();
+    const file = { id: 'f1', name: 'a.jpg', mime: 'image/jpeg', size: 1000, kind: 'image' as const };
+    store().saveDocument({ templateId: 'voter-id', title: 'Voter ID', scope: 'personal', ownerId: me, onlyMe: true, number: 'ABC1234567', files: [file] });
+    // What the old version did: the same number on the profile.
+    const meMember = family().members.find((m) => m.id === me)!;
+    store().saveMember({ ...meMember, ids: { ...meMember.ids, voter: 'ABC1234567', pan: 'ABCPE1234F' } });
+    store().unsharePrivateNumbers();
+    const after = family().members.find((m) => m.id === me)!;
+    expect(after.ids.voter).toBeUndefined();
+    expect(after.ids.pan).toBe('ABCPE1234F'); // a number with no private paper stays
   });
 
   it('deletes are soft, restorable, and purged after 30 days', () => {
@@ -236,6 +275,30 @@ describe('documents and profile numbers', () => {
     expect(family().tasks.filter((x) => x.title === 'Buy a gas cylinder')).toHaveLength(1);
   });
 
+  it('a monthly task on the 31st stays on month ends, not the 28th (report M3)', () => {
+    jest.useFakeTimers({ now: new Date(2027, 0, 31, 12), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    try {
+      const t = store().saveTask({ title: 'Pay rent', assignees: [], repeat: 'monthly', dueAt: '2027-01-31T10:00' });
+      let id = t.ok ? t.value : '';
+      const seen: string[] = [];
+      for (const day of [new Date(2027, 1, 28, 12), new Date(2027, 2, 31, 12), new Date(2027, 3, 30, 12)]) {
+        store().setTaskDone(id, true);
+        const next = family().tasks.find((x) => x.id === family().tasks.find((y) => y.id === id)?.nextTaskId)!;
+        seen.push(next.dueAt!);
+        id = next.id;
+        jest.setSystemTime(day);
+      }
+      expect(seen).toEqual(['2027-02-28T10:00', '2027-03-31T10:00', '2027-04-30T10:00']);
+      // Moving a copy's date by hand makes that the new day.
+      store().saveTask({ ...family().tasks.find((x) => x.id === id)!, dueAt: '2027-04-15T10:00' });
+      store().setTaskDone(id, true);
+      const after = family().tasks.find((x) => x.id === family().tasks.find((y) => y.id === id)?.nextTaskId)!;
+      expect(after.dueAt).toBe('2027-05-15T10:00');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('reopening a repeating task takes back its next copy, unless someone changed that copy', () => {
     // Seen on a tester: ticked by mistake, unticked, and two "life certificate" tasks stayed open.
     const t = store().saveTask({ title: 'Life certificate', assignees: [], repeat: 'yearly', dueAt: '2026-12-26T11:00' });
@@ -286,17 +349,48 @@ describe('removing a member needs a second member', () => {
 });
 
 describe('app PIN', () => {
-  it('five wrong PINs lock the app until a sign-in; nothing is wiped', async () => {
+  it('five wrong PINs make the pad wait, longer each time; nothing is wiped and nothing unlocks', async () => {
     signedInFamily();
-    await store().setPin('2468');
-    expect(await store().verifyPin('2468')).toEqual({ status: 'ok' });
+    await store().setPin('4826');
+    const t = 1_000_000_000;
+    expect(await store().verifyPin('4826', t)).toEqual({ status: 'ok' });
     for (let left = 4; left >= 1; left--) {
-      expect(await store().verifyPin('0000')).toEqual({ status: 'wrong', attemptsLeft: left });
+      expect(await store().verifyPin('0000', t)).toEqual({ status: 'wrong', attemptsLeft: left });
     }
-    expect(await store().verifyPin('0000')).toEqual({ status: 'locked-out' });
-    expect(store().device.lockedOut).toBe(true);
+    expect(await store().verifyPin('0000', t)).toEqual({ status: 'wait', until: t + 30_000 });
+    // While waiting, even the right PIN is not checked.
+    expect(await store().verifyPin('4826', t + 29_000)).toEqual({ status: 'wait', until: t + 30_000 });
+    // The count is kept across the wait: the next wrong PIN waits 5 minutes, then an hour.
+    expect(await store().verifyPin('0000', t + 30_000)).toEqual({ status: 'wait', until: t + 30_000 + 300_000 });
+    expect(await store().verifyPin('0000', t + 330_000)).toEqual({ status: 'wait', until: t + 330_000 + 3_600_000 });
+    expect(store().device.pinFailures).toBe(7);
     expect(Object.keys(store().families)).toHaveLength(1);
     expect(store().cloud?.userId).toBe('user-ayush');
+    // The right PIN after the wait opens and starts the count again.
+    expect(await store().verifyPin('4826', t + 3_930_000)).toEqual({ status: 'ok' });
+    expect(store().device.pinFailures).toBe(0);
+    expect(store().device.pinWaitUntil).toBeUndefined();
+  });
+
+  it('recovery words: only a hash is kept, typed in any case and spacing they still match', async () => {
+    const words = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+    await store().setRecoveryWords(words);
+    expect(JSON.stringify(store().device)).not.toContain('abandon');
+    expect(await store().checkRecoveryWords(`  ABANDON ability\nable about above absent absorb abstract absurd abuse access accident `)).toBe(true);
+    expect(await store().checkRecoveryWords(words.replace('accident', 'account'))).toBe(false);
+  });
+
+  it('a new PIN clears the wait and any reset in progress', async () => {
+    signedInFamily();
+    await store().setPin('4826');
+    for (let i = 0; i < 6; i++) await store().verifyPin('0000', 1_000);
+    store().startPinReset('user-ayush');
+    store().markPinResetVerified();
+    await store().setPin('7351');
+    expect(store().device.pinFailures).toBe(0);
+    expect(store().device.pinWaitUntil).toBeUndefined();
+    expect(store().device.pinReset).toBeUndefined();
+    expect(await store().verifyPin('7351')).toEqual({ status: 'ok' });
   });
 });
 
@@ -330,14 +424,16 @@ describe('saving on this device', () => {
     expect(saved.state.hydrated).toBeUndefined();
   });
 
-  it('signing out wipes everything but the theme', async () => {
+  it('signing out wipes everything but the look (theme and text size)', async () => {
     signedInFamily();
     store().setTheme('dark');
+    store().setTextSize('large');
     const before = store().device.deviceId;
     store().clearLocal();
     expect(store().families).toEqual({});
     expect(store().cloud).toBeUndefined();
     expect(store().device.theme).toBe('dark');
+    expect(store().device.textSize).toBe('large');
     expect(store().device.deviceId).not.toBe(before);
   });
 });

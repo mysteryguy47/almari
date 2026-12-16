@@ -8,10 +8,9 @@ import type { Href } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
 
-import { attemptsLeft } from '@/domain/family-rules';
 import { normaliseEmail } from '@/domain/validation';
 import { initCrypto } from '@/lib/crypto';
-import { useApp } from '@/store/app-store';
+import { activePinReset, useApp } from '@/store/app-store';
 import { flushSaves } from '@/store/persist-storage';
 import { toast, useUi } from '@/store/ui-store';
 
@@ -115,15 +114,21 @@ async function setUpAfterSignIn(): Promise<void> {
   if (!user) throw new CloudError('The sign-in did not finish. Try again.');
   await initCrypto();
   const s = useApp.getState();
-  if (s.cloud && s.cloud.userId !== user.id) s.clearLocal();
+  // Never switch accounts behind the person's back: this device's papers and keys belong to the
+  // account already on it. Someone else's sign-in (another account typed in, or a link made for
+  // another account) is undone, and nothing here is wiped or opened.
+  if (s.cloud && s.cloud.userId !== user.id) {
+    await supabase().auth.signOut({ scope: 'local' }).catch(() => undefined);
+    throw new CloudError(`Almari on this device belongs to ${s.cloud.email}. Sign in as that account, or sign out of it first in Settings.`);
+  }
+  // Signing in never opens the app lock. After "Forgot your PIN?", signing in again as the same
+  // account lets the person choose a new PIN (the lock screen asks for it).
+  const reset = activePinReset(s.device);
+  if (reset && reset.userId === user.id) useApp.getState().markPinResetVerified();
   useApp.setState((d) => {
     d.cloud = cloudFor(user, d.cloud);
-    d.device.lockedOut = false;
-    d.device.pinFailures = 0;
     d.device.noAccount = false;
   });
-  useUi.getState().unlock();
-  void api().clearSignInFailures().catch(() => undefined);
 
   const cloud = useApp.getState().cloud as CloudState;
   const state = await checkDevice(api(), user.id, useApp.getState().device.deviceId, cloud.keyring);
@@ -153,12 +158,18 @@ export function nextRoute(): Href {
   const s = useApp.getState();
   const pendingInvite = useUi.getState().pendingInvite;
   const localFamilies = Object.values(s.families).filter((f) => f.storage === 'local').length;
-  if (!s.cloud) return s.device.noAccount || localFamilies ? (localFamilies ? (s.device.pinHash ? '/' : '/start/pin') : '/start/you') : '/welcome';
+  if (!s.cloud) return s.device.noAccount || localFamilies ? (localFamilies ? (s.device.pinHash ? '/' : pinOrSetupStep()) : '/start/you') : '/welcome';
   if (!deviceReady()) return '/setup/device';
   if (pendingInvite) return { pathname: '/join/[id]', params: { id: pendingInvite.id } };
   if (Object.keys(s.cloud.memberships).length === 0 && localFamilies === 0) return '/start/you';
-  if (!s.device.pinHash) return '/start/pin';
+  if (!s.device.pinHash) return pinOrSetupStep();
   return '/';
+}
+
+/** Before the PIN, any setup step still unanswered (reopened mid-setup). */
+export function pinOrSetupStep(): Href {
+  const step = useApp.getState().device.setupStep;
+  return step ? `/start/${step}` : '/start/pin';
 }
 
 // ---------------------------------------------------------------- email and password
@@ -187,29 +198,22 @@ export async function resendConfirmation(email: string): Promise<string | null> 
 
 export type SignInOutcome =
   | { status: 'ok' }
-  | { status: 'wrong'; attemptsLeft: number }
-  | { status: 'paused'; until: number }
+  | { status: 'wrong' }
   | { status: 'unconfirmed' }
   | { status: 'error'; message: string };
 
+/**
+ * Email and password. Repeated guessing is held back by Supabase Auth's own
+ * limit on sign-in attempts per IP address (it answers 429, shown as "Too
+ * many tries just now"). There is deliberately no per-email pause: anyone
+ * could trigger one for someone else's email and shut them out.
+ */
 export async function signIn(email: string, password: string): Promise<SignInOutcome> {
   const address = normaliseEmail(email);
-  try {
-    const status = await api().signInStatus(address);
-    if (status.paused_until && new Date(status.paused_until).getTime() > Date.now()) {
-      return { status: 'paused', until: new Date(status.paused_until).getTime() };
-    }
-  } catch (e) {
-    if (e instanceof CloudError && e.offline) return { status: 'error', message: 'No internet. Connect and try again.' };
-  }
   const { error } = await supabase().auth.signInWithPassword({ email: address, password });
   if (error) {
     if (error.code === 'email_not_confirmed') return { status: 'unconfirmed' };
-    if (error.code === 'invalid_credentials' || /invalid login credentials/i.test(error.message)) {
-      const after = await api().noteSignInFailure(address).catch(() => null);
-      if (after?.paused_until) return { status: 'paused', until: new Date(after.paused_until).getTime() };
-      return { status: 'wrong', attemptsLeft: attemptsLeft(after?.failures ?? 1) };
-    }
+    if (error.code === 'invalid_credentials' || /invalid login credentials/i.test(error.message)) return { status: 'wrong' };
     return { status: 'error', message: friendly(error) };
   }
   await afterSignIn();
@@ -248,7 +252,9 @@ export async function signInWithGoogle(): Promise<GoogleOutcome> {
     const result = await WebBrowser.openAuthSessionAsync(data.url, NATIVE_REDIRECT);
     if (result.type !== 'success') return { status: 'cancelled' };
     const { queryParams: back } = Linking.parse(result.url);
-    const done = await finishRedirect({ code: firstParam(back?.code), error_description: firstParam(back?.error_description) });
+    const done = await finishRedirect({
+      code: firstParam(back?.code), error: firstParam(back?.error), error_code: firstParam(back?.error_code), error_description: firstParam(back?.error_description),
+    });
     if (done.status === 'error') return { status: 'error', message: done.confirmed ? 'The sign-in did not finish. Try again.' : done.message };
     await afterSignIn();
     return { status: 'signed-in' };
@@ -273,10 +279,23 @@ export async function sendPasswordReset(email: string): Promise<string | null> {
  * Finishes a link from an email or from Google: a PKCE code, or a token hash
  * (when the email templates use {{ .TokenHash }}). Returns what kind of link it was.
  */
-export async function finishRedirect(params: { code?: string; token_hash?: string; type?: string; error_description?: string }): Promise<
+/**
+ * The words shown for an error that came back in a link. Only these fixed
+ * sentences: text from the link itself is never shown, so a made-up link
+ * cannot put its own message ("your account is suspended, call…") on our page.
+ */
+export function linkErrorMessage(code: string | undefined, error: string | undefined): string {
+  if (code === 'otp_expired' || code === 'flow_state_expired' || code === 'flow_state_not_found') return 'This link has expired or was already used. Ask for a new one.';
+  if (error === 'access_denied' || code === 'access_denied') return 'The sign-in was cancelled or not allowed. Try again.';
+  if (code === 'email_not_confirmed') return 'Confirm your email first: open the link we sent when you signed up.';
+  if (code === 'over_request_rate_limit' || code === 'over_email_send_rate_limit') return 'Too many tries just now. Wait a few minutes and try again.';
+  return 'This link did not work. Ask for a new one, or sign in.';
+}
+
+export async function finishRedirect(params: { code?: string; token_hash?: string; type?: string; error?: string; error_code?: string; error_description?: string }): Promise<
   { status: 'ok'; recovery: boolean } | { status: 'error'; message: string; confirmed?: boolean }
 > {
-  if (params.error_description) return { status: 'error', message: params.error_description.replace(/\+/g, ' ') };
+  if (params.error || params.error_code || params.error_description) return { status: 'error', message: linkErrorMessage(params.error_code, params.error) };
   if (params.token_hash && params.type) {
     const type = params.type as 'signup' | 'recovery' | 'email' | 'invite' | 'magiclink' | 'email_change';
     const { error } = await supabase().auth.verifyOtp({ token_hash: params.token_hash, type });
@@ -302,7 +321,6 @@ export async function finishRedirect(params: { code?: string; token_hash?: strin
 export async function setNewPassword(password: string): Promise<string | null> {
   const { error } = await supabase().auth.updateUser({ password, data: { has_password: true } });
   if (error) return friendly(error);
-  await api().clearSignInFailures().catch(() => undefined);
   useApp.setState((d) => {
     if (d.cloud) d.cloud.hasPassword = true;
   });
@@ -316,10 +334,7 @@ export async function changePassword(next: string, current?: string): Promise<st
   if (current !== undefined) {
     const { error } = await supabase().auth.signInWithPassword({ email, password: current });
     if (error) {
-      if (error.code === 'invalid_credentials' || /invalid login credentials/i.test(error.message)) {
-        await api().noteSignInFailure(email).catch(() => undefined);
-        return 'Your current password is not right';
-      }
+      if (error.code === 'invalid_credentials' || /invalid login credentials/i.test(error.message)) return 'Your current password is not right';
       return friendly(error);
     }
   }
@@ -364,7 +379,8 @@ export async function resumeSession(): Promise<void> {
   const user = data.session?.user;
   if (!user) return; // signed out (or never signed in): local data stays until someone signs in
   if (s.cloud && s.cloud.userId !== user.id) {
-    s.clearLocal();
+    // Another account's sign-in was left in this browser: end it, and keep this device's papers.
+    await supabase().auth.signOut({ scope: 'local' }).catch(() => undefined);
     return;
   }
   if (!s.cloud) {

@@ -2,28 +2,29 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { GoogleButton, NotConnected, timeOf } from '@/components/AuthBits';
+import { GoogleButton, NotConnected } from '@/components/AuthBits';
 import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
 import { Card, OrDivider, Screen } from '@/components/Layout';
+import { useSignOut } from '@/components/SignOut';
 import { T } from '@/components/Text';
 import { checkEmail } from '@/domain/validation';
 import { useApp } from '@/store/app-store';
-import { toast } from '@/store/ui-store';
-import { nextRoute, resendConfirmation, signIn, signOutAndForget } from '@/sync/account';
+import { toast, useUi } from '@/store/ui-store';
+import { nextRoute, resendConfirmation, signIn } from '@/sync/account';
 import { useSyncStatus } from '@/sync/runtime';
 import { space } from '@/theme/tokens';
 
 export default function SignIn() {
   const cloud = useApp((s) => s.cloud);
-  const lockedOut = useApp((s) => !!s.device.lockedOut);
   const signedOut = useSyncStatus((s) => s.state === 'signed-out');
-  // Signing in again as the same account: after five wrong PINs, or after the sign-in ended elsewhere.
-  const again = !!cloud && (lockedOut || signedOut);
+  // Signing in again as the same account, after the sign-in ended (expired, or ended on another device).
+  const again = !!cloud && signedOut;
   const [email, setEmail] = useState(again ? cloud.email : '');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; reset?: boolean; resend?: boolean }>();
+  const signOut = useSignOut();
 
   const submit = async () => {
     if (checkEmail(email, true).level === 'error') return setMessage({ text: 'Please enter the email you signed up with' });
@@ -38,14 +39,7 @@ export default function SignIn() {
         case 'unconfirmed':
           return setMessage({ text: 'Confirm your email first: open the link we sent when you signed up.', resend: true });
         case 'wrong':
-          return setMessage({
-            text: result.attemptsLeft === 1
-              ? 'Wrong email or password. One more wrong try pauses password sign-in for 30 minutes.'
-              : `Wrong email or password. ${result.attemptsLeft} tries left. If you signed up with Google, use Continue with Google.`,
-            reset: true,
-          });
-        case 'paused':
-          return setMessage({ text: `Five wrong tries, so password sign-in is paused until ${timeOf(result.until)}. Reset your password to unlock it now.`, reset: true });
+          return setMessage({ text: 'Wrong email or password. If you signed up with Google, use Continue with Google.', reset: true });
         case 'error':
           return setMessage({ text: result.message });
       }
@@ -57,7 +51,7 @@ export default function SignIn() {
   };
 
   return (
-    <Screen title={again ? 'Sign in again' : 'Welcome back'} subtitle={again ? 'Five wrong PINs. Nothing was deleted.' : undefined} back={!again} testID="sign-in">
+    <Screen title={again ? 'Sign in again' : 'Welcome back'} subtitle={again ? 'Your sign-in ended. Nothing was deleted.' : undefined} back={!again} testID="sign-in">
       <NotConnected />
       {again ? (
         <Card style={styles.card}>
@@ -86,11 +80,14 @@ export default function SignIn() {
         </>
       ) : null}
       <View style={styles.links}>
-        <T variant="smallStrong" color="accent" onPress={() => router.push({ pathname: '/auth/forgot', params: { email } })} accessibilityRole="link">
+        <T variant="smallStrong" color="accent" onPress={() => {
+          useUi.getState().setAuthEmail(email);
+          router.push('/auth/forgot');
+        }} accessibilityRole="link">
           Forgot password?
         </T>
         {again ? (
-          <T variant="smallStrong" color="accent" onPress={() => void signOutAndForget().then(() => router.replace('/welcome'))} accessibilityRole="link">
+          <T variant="smallStrong" color="accent" onPress={signOut.start} accessibilityRole="link" testID="use-another-account">
             Use another account
           </T>
         ) : (
@@ -99,6 +96,7 @@ export default function SignIn() {
           </T>
         )}
       </View>
+      {signOut.sheet}
     </Screen>
   );
 }

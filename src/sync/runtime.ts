@@ -8,16 +8,17 @@ import { createClient, type RealtimeChannel, type SupabaseClient } from '@supaba
 import { AppState as RNAppState, Platform } from 'react-native';
 import { create } from 'zustand';
 
-import { fromB64, initCrypto, keyPairFromMaster, openSealed, toB64, type KeyPair } from '@/lib/crypto';
+import { fromB64, initCrypto, keyPairFromMaster, openSealed, randomKey, seal, toB64, type KeyPair } from '@/lib/crypto';
 import { useApp } from '@/store/app-store';
 import { newId } from '@/store/secrets';
 import { cipherStore, setFileKeepPolicy, setFileRemote } from '@/store/files';
 import { kv } from '@/store/kv';
+import * as vault from '@/store/vault';
 import { flushSaves } from '@/store/persist-storage';
 import { toast } from '@/store/ui-store';
 
 import { CloudApi, CloudError, type DeviceRequest } from './api';
-import { queueChanges, syncFamily, type Replica, type SyncNotices } from './engine';
+import { queueChanges, resealAll, syncFamily, type Replica, type SyncNotices } from './engine';
 import { diffFamily, emptyFamily } from './model';
 import { emptySync } from './types';
 import { currentEntry } from './vault';
@@ -120,6 +121,19 @@ export const appReplica: Replica = {
 };
 
 /** The device holds the account's current key: it can sync. */
+/**
+ * Web only (report H1): lets this account, signed in again, open this browser's saved data
+ * after a forgotten PIN. Done once per account and device, while the vault is open.
+ */
+async function saveUnlockSecret(): Promise<void> {
+  const s = useApp.getState();
+  if (!vault.VAULT_LOCK || !vault.isOpen() || !s.cloud) return;
+  const { userId, email } = s.cloud;
+  const deviceId = s.device.deviceId;
+  if (vault.accountKeyFor(userId, deviceId, email)) return;
+  await vault.setAccountKey({ userId, email, deviceId }, (secret) => api().setDeviceUnlock(deviceId, secret));
+}
+
 export function deviceReady(): boolean {
   const cloud = useApp.getState().cloud;
   return !!cloud && cloud.currentVersion > 0 && !!currentEntry(cloud.keyring, cloud.currentVersion);
@@ -144,6 +158,13 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let onRevoked: (() => void) | null = null;
 
 /** What to do when this device was removed from the account (set by the account module). */
+let onKeyChanged: ((familyId: string) => Promise<void>) | null = null;
+
+/** Told after this device changed a family's key: open invites were cancelled and need new links. */
+export function setKeyChangedHandler(fn: (familyId: string) => Promise<void>) {
+  onKeyChanged = fn;
+}
+
 export function setRevokedHandler(fn: () => void) {
   onRevoked = fn;
 }
@@ -191,11 +212,52 @@ export async function syncMemberships(): Promise<void> {
     for (const f of server) {
       s.cloud.memberships[f.family_id] = { memberId: f.member_id };
       s.cloud.sync[f.family_id] ??= emptySync();
+      const known = s.cloud.familyKeys[f.family_id] ?? {};
+      const arrived = Object.keys(opened[f.family_id] ?? {}).some((v) => !known[v]);
+      const sync = s.cloud.sync[f.family_id];
+      if (arrived && Object.keys(known).length && Object.keys(sync.locked).length) {
+        // A key this device did not have: records it could not open before are fetched again.
+        sync.cursor = 0;
+        sync.locked = {};
+      }
       if (opened[f.family_id]) s.cloud.familyKeys[f.family_id] = { ...s.cloud.familyKeys[f.family_id], ...opened[f.family_id] };
       if (!s.families[f.family_id]) s.families[f.family_id] = emptyFamily(f.family_id);
       if (!s.session.familyId || !s.families[s.session.familyId]) s.session = { familyId: f.family_id };
     }
   });
+}
+
+/**
+ * Report L14: someone left or was removed, so the family is due a new key. The first remaining
+ * device to see it makes one, seals it to every account key that opened the old one, and seals the
+ * family's records again with it. Another device getting there first is fine: its key arrives next sync.
+ */
+export async function changeKeysIfDue(): Promise<void> {
+  const cloud = useApp.getState().cloud;
+  if (!cloud) return;
+  // Only a device that has pulled the family: it seals the family's records again, so it must have them.
+  const ids = Object.keys(cloud.memberships).filter((id) => appReplica.currentFamilyKey(id) && (cloud.sync[id]?.cursor ?? 0) > 0);
+  const status = await api().familyKeyStatus(ids);
+  for (const f of status) {
+    const mine = appReplica.currentFamilyKey(f.id);
+    // Not due, or this device has not got the newest key yet (the next sync brings it).
+    if (!f.key_rotation_due || !mine || mine.version !== f.key_version) continue;
+    try {
+      const targets = await api().rotationTargets(f.id);
+      if (targets.length === 0) continue;
+      const key = randomKey();
+      const boxes = targets.map((t) => ({ user_id: t.user_id, user_key_version: t.user_key_version, box: seal(key, fromB64(t.public_key)) }));
+      const version = await api().rotateFamilyKey(f.id, f.key_version, boxes);
+      useApp.setState((s) => {
+        if (s.cloud) s.cloud.familyKeys[f.id] = { ...s.cloud.familyKeys[f.id], [String(version)]: toB64(key) };
+      });
+      resealAll(appReplica, f.id);
+      await onKeyChanged?.(f.id).catch((e) => console.warn('Could not renew the invites', e));
+    } catch (e) {
+      // Another device changed it first (40001), or the network: the next sync looks again.
+      if (!(e instanceof CloudError && e.code === '40001')) console.warn('Could not change the family key yet', e);
+    }
+  }
 }
 
 /** After a family's first pull: this account's own member card says it has joined. */
@@ -232,7 +294,9 @@ async function round(): Promise<void> {
     onRevoked?.();
     return;
   }
+  await saveUnlockSecret().catch((e) => console.warn('Could not save the way back in for a forgotten PIN', e));
   await syncMemberships();
+  await changeKeysIfDue().catch((e) => console.warn('Could not check the family keys', e));
   const cloud = useApp.getState().cloud;
   if (!cloud) return;
   for (const familyId of Object.keys(cloud.memberships)) {

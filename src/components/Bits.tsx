@@ -1,10 +1,10 @@
-import { StyleSheet, View, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { initials } from '@/domain/access';
 import type { IconName } from '@/domain/icons';
 import type { Tint } from '@/domain/templates';
 import type { Member } from '@/domain/types';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { radius, space, tintColors, tintForId } from '@/theme/tokens';
 
 import { Icon } from './Icon';
@@ -37,6 +37,7 @@ export function Stamp({ text, tone = 'stamp', tilt = -3 }: { text: string; tone?
 }
 
 export function Chip({ label, selected, onPress, icon, testID }: { label: string; selected?: boolean; onPress?: () => void; icon?: IconName; testID?: string }) {
+  const tap = useLargeTap();
   const { palette } = useTheme();
   return (
     <Pressy
@@ -44,8 +45,11 @@ export function Chip({ label, selected, onPress, icon, testID }: { label: string
       onPress={onPress}
       accessibilityRole={onPress ? 'button' : 'text'}
       accessibilityState={{ selected: !!selected }}
+      // On the web, "selected" on a button is not read out; "pressed" is.
+      {...(Platform.OS === 'web' && onPress ? ({ 'aria-pressed': !!selected } as object) : {})}
       style={[
         styles.chip,
+        tap,
         { backgroundColor: selected ? palette.accent : palette.surface, borderColor: selected ? palette.accent : palette.line },
       ]}
     >
@@ -83,7 +87,7 @@ export function Avatar({ member, size = 48, ring }: { member: Pick<Member, 'id' 
   );
 }
 
-/** The family's brass house nameplate: "Sharma's · Est. 1944". */
+/** The family's brass house nameplate: "Sharma’s · Est. 1972". */
 export function Nameplate({ name, est, onPress, testID }: { name: string; est?: number; onPress?: () => void; testID?: string }) {
   const { palette } = useTheme();
   const plate = (
@@ -120,7 +124,7 @@ export function Pill({ text, tone = 'almari', style }: { text: string; tone?: Ti
 const styles = StyleSheet.create({
   stampOuter: { borderWidth: 1.5, borderRadius: 6, padding: 1.5, alignSelf: 'flex-start' },
   stampInner: { borderWidth: 0.75, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.md, minHeight: 38, borderRadius: radius.pill, borderWidth: 1 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.md, minHeight: 44, borderRadius: radius.pill, borderWidth: 1 },
   memorialBadge: { position: 'absolute', right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
   plate: { borderRadius: radius.md, borderWidth: 1, padding: 4, alignSelf: 'flex-start', maxWidth: '100%' },
   plateInner: { borderRadius: radius.sm, borderWidth: 1, paddingHorizontal: space.md, paddingVertical: space.sm, flexDirection: 'row', alignItems: 'center', gap: space.md },

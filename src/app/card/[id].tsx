@@ -2,6 +2,7 @@ import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { useSaveAnyway } from '@/components/SaveAnyway';
 import { BankCard } from '@/components/BankCard';
 import { BankField } from '@/components/BankField';
 import { Stamp } from '@/components/Bits';
@@ -66,6 +67,7 @@ export default function CardScreen() {
   const [moreOpen, setMoreOpen] = useState(!!c && countFilled(c.nickname, c.creditLimit, c.statementDay, c.dueDay, c.linkedAccountId) > 0);
   const [onlyMe, setOnlyMe] = useState(c?.onlyMe ?? false);
   const [tried, setTried] = useState(false);
+  const saveAnyway = useSaveAnyway();
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
@@ -175,6 +177,10 @@ export default function CardScreen() {
       if (!ownerId) toast('Pick whose card it is', { tone: 'warn' });
       return;
     }
+    saveAnyway.confirm([['Card number', checks.number], ['Valid till', checks.expiry]], commit);
+  };
+
+  const commit = () => {
     const saved = saveCard({
       id: c?.id, type, ownerId, bank: bank.trim(), nickname: nickname.trim() || undefined, nameOnCard: shownName.trim() || undefined,
       number: digitsOnly(number), network, expiry: expiry || undefined,
@@ -282,6 +288,7 @@ export default function CardScreen() {
           ) : null}
         </MoreGroup>
       </More>
+      {saveAnyway.sheet}
     </Screen>
   );
 }

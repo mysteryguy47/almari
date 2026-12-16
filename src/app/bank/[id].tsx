@@ -2,6 +2,7 @@ import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { useSaveAnyway } from '@/components/SaveAnyway';
 import { Stamp } from '@/components/Bits';
 import { AccountCard } from '@/components/BankCard';
 import { BankField } from '@/components/BankField';
@@ -58,6 +59,7 @@ export default function BankAccountScreen() {
   const [notes, setNotes] = useState(a?.notes ?? '');
   const [onlyMe, setOnlyMe] = useState(a?.onlyMe ?? false);
   const [tried, setTried] = useState(false);
+  const saveAnyway = useSaveAnyway();
   const [ifscInfo, setIfscInfo] = useState<{ status: 'looking' | 'unknown' | 'offline' } | { status: 'found'; text: string }>();
 
   if (!ctx) return <Redirect href="/" />;
@@ -183,6 +185,10 @@ export default function BankAccountScreen() {
       if (!ownerId) toast('Pick whose account it is', { tone: 'warn' });
       return;
     }
+    saveAnyway.confirm([['IFSC', checks.ifsc], ['Registered mobile', checkPhone(registeredMobile)]], commit);
+  };
+
+  const commit = () => {
     const logins = cleanCredentials(credentials);
     const saved = saveBankAccount({
       id: a?.id, ownerId, bank: bank.trim(), type, accountNumber: accountNumber.replace(/\s/g, ''), ifsc: ifsc ? compactUpper(ifsc) : undefined,
@@ -240,13 +246,14 @@ export default function BankAccountScreen() {
           <CredentialsEditor value={credentials} onChange={setCredentials} />
         </MoreGroup>
         <MoreGroup title="Nominee">
-          <TextField label="Nominee" value={nominee} onChangeText={setNominee} helper="Worth checking for every account: the money map flags accounts without one" />
+          <TextField label="Nominee" value={nominee} onChangeText={setNominee} autoCapitalize="words" helper="Worth checking for every account: the money map flags accounts without one" />
         </MoreGroup>
         <MoreGroup title="UPI and notes">
           <TextField label="UPI IDs" value={upiIds} onChangeText={setUpiIds} autoCapitalize="none" placeholder="name@bank" />
           <TextField label="Notes" value={notes} onChangeText={setNotes} multiline max={300} />
         </MoreGroup>
       </More>
+      {saveAnyway.sheet}
     </Screen>
   );
 }

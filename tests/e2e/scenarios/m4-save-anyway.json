@@ -1,0 +1,180 @@
+{
+ "profile": "d-look",
+ "steps": [
+  [
+   "go",
+   "/doc/new?template=aadhaar&owner=papa",
+   5000
+  ],
+  [
+   "eval",
+   "(() => { const a = [...document.querySelectorAll('[role=link],[role=button],a')].find(e => /Open the saved one/.test(e.innerText)); if (a) a.click(); return a ? 'cleanup: opening the copy left by an earlier run' : 'ok: no leftover'; })()"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "eval",
+   "(() => { const b = location.pathname.startsWith('/doc/') && !location.pathname.startsWith('/doc/new') && document.querySelector('[data-testid=\"doc-delete\"]'); if (b) b.click(); return b ? 'cleanup: delete asked' : 'ok'; })()"
+  ],
+  [
+   "wait",
+   1200
+  ],
+  [
+   "eval",
+   "(() => { const b = document.querySelector('[data-testid=\"slide-delete-tap\"]'); if (b) b.click(); return b ? 'cleanup: deleted' : 'ok'; })()"
+  ],
+  [
+   "wait",
+   1500
+  ],
+  [
+   "go",
+   "/doc/new?template=aadhaar&owner=papa",
+   5000
+  ],
+  [
+   "file",
+   "pick-photos",
+   "testimg/photo-test.png"
+  ],
+  [
+   "tap",
+   "doc-more"
+  ],
+  [
+   "type",
+   "doc-number",
+   "1234 5678 9014"
+  ],
+  [
+   "tap",
+   "doc-save"
+  ],
+  [
+   "wait",
+   800
+  ],
+  [
+   "waitFor",
+   "This may be mistyped",
+   5000
+  ],
+  [
+   "expect",
+   "never start with 0 or 1"
+  ],
+  [
+   "shot",
+   "m4-01-aadhaar-ask"
+  ],
+  [
+   "tap",
+   "save-anyway-check"
+  ],
+  [
+   "wait",
+   800
+  ],
+  [
+   "expectNot",
+   "Safe in the almari"
+  ],
+  [
+   "eval",
+   "location.pathname.startsWith('/doc/new') ? 'ok: still on the form' : 'EXPECTED to stay on the form, at ' + location.pathname"
+  ],
+  [
+   "tap",
+   "doc-save"
+  ],
+  [
+   "wait",
+   800
+  ],
+  [
+   "waitFor",
+   "This may be mistyped",
+   5000
+  ],
+  [
+   "tap",
+   "save-anyway-save"
+  ],
+  [
+   "waitFor",
+   "Safe in the almari",
+   10000
+  ],
+  [
+   "go",
+   "/card/new",
+   5000
+  ],
+  [
+   "type",
+   "card-bank",
+   "HDFC Bank"
+  ],
+  [
+   "type",
+   "card-number-input",
+   "4111 1111 1111 1112"
+  ],
+  [
+   "tap",
+   "card-save"
+  ],
+  [
+   "wait",
+   800
+  ],
+  [
+   "eval",
+   "document.body.innerText.includes('This may be mistyped') ? 'ok: asked' : (document.body.innerText.includes('Pick whose card') ? 'NEEDS OWNER' : 'EXPECTED the Save anyway sheet')"
+  ],
+  [
+   "expect",
+   "One digit may be mistyped"
+  ],
+  [
+   "shot",
+   "m4-02-card-ask"
+  ],
+  [
+   "tap",
+   "save-anyway-check"
+  ],
+  [
+   "wait",
+   800
+  ],
+  [
+   "expectNot",
+   "Card saved"
+  ],
+  [
+   "type",
+   "card-number-input",
+   "4111 1111 1111 1111"
+  ],
+  [
+   "tap",
+   "card-save"
+  ],
+  [
+   "wait",
+   1200
+  ],
+  [
+   "expectNot",
+   "This may be mistyped"
+  ],
+  [
+   "eval",
+   "location.pathname !== '/card/new' ? 'ok: a correct number saves at once' : 'EXPECTED the card to save'"
+  ]
+ ]
+}

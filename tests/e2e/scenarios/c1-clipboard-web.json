@@ -1,0 +1,104 @@
+{
+ "profile": "b1-backup",
+ "clipboard": true,
+ "steps": [
+  [
+   "go",
+   "/login/new",
+   5000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-3"
+  ],
+  [
+   "tap",
+   "lock-pin-7"
+  ],
+  [
+   "tap",
+   "lock-pin-1"
+  ],
+  [
+   "tap",
+   "lock-pin-9"
+  ],
+  [
+   "wait",
+   1200
+  ],
+  [
+   "type",
+   "login-title",
+   "Test bank"
+  ],
+  [
+   "type",
+   "login-username",
+   "kiran.test"
+  ],
+  [
+   "type",
+   "login-password-input",
+   "Test-pass-4826!"
+  ],
+  [
+   "tap",
+   "login-save"
+  ],
+  [
+   "waitFor",
+   "PASSWORD",
+   8000
+  ],
+  [
+   "text",
+   "Copy Password"
+  ],
+  [
+   "wait",
+   800
+  ],
+  [
+   "expect",
+   "if you stay here"
+  ],
+  [
+   "eval",
+   "navigator.clipboard.readText().then(t => t === 'Test-pass-4826!' ? 'ok: copied' : 'EXPECTED the password, got ' + JSON.stringify(t), e => 'EVAL ERROR ' + e.message)"
+  ],
+  [
+   "wait",
+   62000
+  ],
+  [
+   "eval",
+   "navigator.clipboard.readText().then(t => t === '' ? 'ok: cleared after a minute' : 'EXPECTED a cleared clipboard, got ' + JSON.stringify(t), e => 'EVAL ERROR ' + e.message)"
+  ],
+  [
+   "text",
+   "Copy Password"
+  ],
+  [
+   "wait",
+   800
+  ],
+  [
+   "eval",
+   "window.dispatchEvent(new Event('blur')); 'left the page'"
+  ],
+  [
+   "wait",
+   62000
+  ],
+  [
+   "eval",
+   "navigator.clipboard.readText().then(t => t === 'Test-pass-4826!' ? 'ok: kept, as the person left' : 'EXPECTED it kept, got ' + JSON.stringify(t), e => 'EVAL ERROR ' + e.message)"
+  ]
+ ]
+}

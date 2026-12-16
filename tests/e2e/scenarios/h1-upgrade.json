@@ -1,0 +1,25 @@
+{
+ "profile": "h5-push", "base": "http://localhost:8090",
+ "steps": [
+  ["go", "/", 6000],
+  ["eval", "(async () => { const db = await new Promise((r) => { const q = indexedDB.open('almari'); q.onsuccess = () => r(q.result); }); const get = (k) => new Promise((r) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => r(q.result); }); const st = await get('almari-state'); const h = await get('__vault'); return st && st.v === 2 && h ? 'ok: saved data moved under the vault key' : 'EXPECTED moved data, got state v=' + (st && st.v) + ' header ' + !!h; })()"],
+  ["expect", "Enter your PIN"],
+  ["tap", "lock-pin-1"], ["tap", "lock-pin-3"], ["tap", "lock-pin-5"], ["tap", "lock-pin-8"],
+  ["waitFor", "Namaste", 15000],
+  ["wait", 1500],
+  ["reload", 6000],
+  ["waitFor", "Almari is locked. Enter your PIN.", 10000],
+  ["eval", "(() => { const t = document.body.innerText; return /Namaste|electricity|Khurana/.test(t) ? 'EXPECTED nothing of the family on the page, got: ' + t.slice(0, 200) : 'ok: only the lock is on the page (' + t.replace(/\\s+/g, ' ').slice(0, 80) + ')'; })()"],
+  ["eval", "(() => { document.execCommand('selectAll'); const s = String(window.getSelection()); return /Namaste|electricity/.test(s) ? 'EXPECTED nothing to copy, got ' + s.slice(0, 120) : 'ok: select-all copies only the lock'; })()"],
+  ["shot", "h1-01-vault-lock"],
+  ["tap", "lock-pin-1"], ["tap", "lock-pin-1"], ["tap", "lock-pin-1"], ["tap", "lock-pin-1"],
+  ["waitFor", "Wrong PIN. 4 tries left.", 8000],
+  ["tap", "lock-pin-1"], ["tap", "lock-pin-3"], ["tap", "lock-pin-5"], ["tap", "lock-pin-8"],
+  ["waitFor", "Namaste", 15000],
+  ["go", "/reminders", 5000],
+  ["waitFor", "Almari is locked. Enter your PIN.", 10000],
+  ["tap", "lock-pin-1"], ["tap", "lock-pin-3"], ["tap", "lock-pin-5"], ["tap", "lock-pin-8"],
+  ["waitFor", "Pay the electricity bill", 15000],
+  ["expectNot", "Kaun hai?"]
+ ]
+}

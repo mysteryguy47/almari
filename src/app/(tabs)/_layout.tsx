@@ -10,6 +10,7 @@ import { Pressy } from '@/components/Pressy';
 import { T } from '@/components/Text';
 import type { IconName } from '@/domain/icons';
 import { haptic } from '@/lib/device';
+import { pinOrSetupStep } from '@/sync/account';
 import { useApp } from '@/store/app-store';
 import { useCtx, useDeviceReady } from '@/store/hooks';
 import { useUi } from '@/store/ui-store';
@@ -30,7 +31,7 @@ const PILL_SPRING = { damping: 20, stiffness: 260, mass: 0.7 };
 
 /** One tab: its icon sits in a soft pill that grows in when the tab is chosen. */
 function TabButton({ name, icon, label, focused, onPress }: { name: string; icon: IconName; label: string; focused: boolean; onPress: () => void }) {
-  const { palette } = useTheme();
+  const { palette, textScale } = useTheme();
   const on = useSharedValue(focused ? 1 : 0);
   useEffect(() => {
     on.set(withSpring(focused ? 1 : 0, PILL_SPRING));
@@ -52,7 +53,7 @@ function TabButton({ name, icon, label, focused, onPress }: { name: string; icon
           <Icon name={icon} size={22} color={focused ? 'accent' : 'ink3'} strokeWidth={focused ? 2.2 : 1.8} />
         </View>
       </View>
-      <T variant="smallStrong" color={focused ? 'accent' : 'ink3'} style={styles.tabLabel}>{label}</T>
+      <T variant="smallStrong" color={focused ? 'accent' : 'ink3'} style={[styles.tabLabel, textScale !== 1 ? { fontSize: 14, lineHeight: 17 } : null]}>{label}</T>
     </Pressable>
   );
 }
@@ -88,7 +89,7 @@ function TabBar({ state, navigateToTab, insets }: BottomTabBarProps) {
         onPress={() => setAddOpen(true)}
         hapticOnPress
         scaleTo={0.9}
-        accessibilityLabel="Add"
+        accessibilityLabel="Add a paper, password, task or more"
         style={[
           styles.add,
           { backgroundColor: palette.accent, borderColor: palette.surface },
@@ -117,20 +118,17 @@ export default function TabsLayout() {
   const cloud = useApp((s) => s.cloud);
   const sessionFamily = useApp((s) => s.session.familyId);
   const pinSet = useApp((s) => !!s.device.pinHash);
-  const lockedOut = useApp((s) => !!s.device.lockedOut);
   const deviceReady = useDeviceReady();
 
   const noAccount = useApp((s) => !!s.device.noAccount);
   if (!ctx) {
     if (!cloud) return <Redirect href={noAccount ? '/start/you' : '/welcome'} />;
-    if (lockedOut) return <Redirect href="/auth/sign-in" />;
     if (!deviceReady) return <Redirect href="/setup/device" />;
     // Just joined: the family's papers are on their way down.
     if (sessionFamily && cloud.memberships[sessionFamily]) return <FamilyArriving />;
     return <Redirect href="/start/you" />;
   }
-  if (!ctx.family.isSample && lockedOut) return <Redirect href="/auth/sign-in" />;
-  if (!ctx.family.isSample && !pinSet) return <Redirect href="/start/pin" />;
+  if (!ctx.family.isSample && !pinSet) return <Redirect href={pinOrSetupStep()} />;
 
   return (
     <>

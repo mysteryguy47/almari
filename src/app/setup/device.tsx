@@ -9,13 +9,14 @@ import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Card, Screen } from '@/components/Layout';
+import { useSignOut } from '@/components/SignOut';
 import { Symbols } from '@/components/Symbols';
 import { T } from '@/components/Text';
 import { initCrypto } from '@/lib/crypto';
 import { useApp } from '@/store/app-store';
 import { useDeviceReady } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
-import { nextRoute, signOutAndForget, useDeviceSetup } from '@/sync/account';
+import { nextRoute, useDeviceSetup } from '@/sync/account';
 import { beginApproval, pollApproval, startFreshAccount } from '@/sync/actions';
 import { api } from '@/sync/runtime';
 import { checkDevice, pendingPublicKey, type DeviceState } from '@/sync/vault';
@@ -30,6 +31,7 @@ export default function DeviceSetup() {
   const [busy, setBusy] = useState(false);
   const [confirmFresh, setConfirmFresh] = useState(false);
   const [error, setError] = useState<string>();
+  const signOut = useSignOut();
 
   useEffect(() => {
     if (!cloud || state) return;
@@ -153,9 +155,10 @@ export default function DeviceSetup() {
           )}
         </Card>
       ) : null}
-      <T variant="smallStrong" color="accent" align="center" onPress={() => void signOutAndForget().then(() => router.replace('/welcome'))} accessibilityRole="link">
+      <T variant="smallStrong" color="accent" align="center" onPress={signOut.start} accessibilityRole="link" testID="device-sign-out">
         Sign out
       </T>
+      {signOut.sheet}
     </Screen>
   );
 }

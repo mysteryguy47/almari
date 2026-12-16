@@ -10,7 +10,7 @@ import { CREDENTIAL_LABELS, SECRET_LABELS } from '@/domain/money';
 import type { Credential, SecretEntry } from '@/domain/types';
 import { haptic } from '@/lib/device';
 import { newId } from '@/store/secrets';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 
 import { Chip } from './Bits';
@@ -90,6 +90,7 @@ export function blankCredential(label: string = CREDENTIAL_LABELS[0]): Credentia
 
 /** Every login of a bank account: a user ID and its passwords, and another login when there is one. */
 export function CredentialsEditor({ value, onChange, testID = 'cred' }: { value: Credential[]; onChange: (next: Credential[]) => void; testID?: string }) {
+  const tap = useLargeTap();
   const { palette } = useTheme();
   const update = (id: string, patch: Partial<Credential>) => onChange(value.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   const nextLabel = CREDENTIAL_LABELS.find((l) => !value.some((c) => c.label === l)) ?? 'Another login';
@@ -105,7 +106,7 @@ export function CredentialsEditor({ value, onChange, testID = 'cred' }: { value:
                   onPress={() => update(c.id, { label: l })}
                   accessibilityRole="radio"
                   accessibilityState={{ selected: c.label === l }}
-                  style={[styles.kind, c.label === l ? { backgroundColor: palette.accent } : { backgroundColor: palette.surfaceAlt }]}
+                  style={[styles.kind, tap, c.label === l ? { backgroundColor: palette.accent } : { backgroundColor: palette.surfaceAlt }]}
                   testID={`${testID}-${i}-kind-${l}`}
                 >
                   <T variant="smallStrong" color={c.label === l ? 'onAccent' : 'ink2'}>{l}</T>

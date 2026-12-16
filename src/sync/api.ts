@@ -40,6 +40,10 @@ export interface PushRow {
   data_box?: string;
   base_seq?: number | null;
   purge?: boolean;
+  /** When it went into Recently deleted, so the server can expire it (report M8). */
+  deleted_at?: string | null;
+  /** A deleted paper's file ids, removed from storage when it expires. */
+  file_ids?: string[];
 }
 
 export interface PushResult {
@@ -104,6 +108,11 @@ async function call<T>(work: PromiseLike<{ data: T | null; error: { message?: st
   }
   if (result.error) fail(result.error);
   return result.data as T;
+}
+
+/** The server has no such function (it predates this app version). */
+export function isMissingFunction(e: unknown): boolean {
+  return e instanceof CloudError && (e.code === 'PGRST202' || e.code === '42883');
 }
 
 export class CloudApi {
@@ -195,8 +204,36 @@ export class CloudApi {
     return (await call(this.client.rpc('pending_joins', { p_family_id: familyId }))) ?? [];
   }
 
-  completeJoin(inviteId: string, keyBox: string): Promise<void> {
+  /** keyVersion: the family key version sealed in keyBox; the server refuses an out-of-date one. */
+  async completeJoin(inviteId: string, keyBox: string, keyVersion?: number): Promise<void> {
+    if (keyVersion !== undefined) {
+      try {
+        return await call(this.client.rpc('complete_join', { p_invite_id: inviteId, p_key_box: keyBox, p_key_version: keyVersion }));
+      } catch (e) {
+        if (!isMissingFunction(e)) throw e; // a server from before key changes: the older call
+      }
+    }
     return call(this.client.rpc('complete_join', { p_invite_id: inviteId, p_key_box: keyBox }));
+  }
+
+  // ---------------------------------------------------------------- changing the family key (report L14)
+  /** Each family's key version, and whether it is due a new key because someone left. Empty on an older server. */
+  async familyKeyStatus(familyIds: string[]): Promise<{ id: string; key_version: number; key_rotation_due: boolean }[]> {
+    if (familyIds.length === 0) return [];
+    try {
+      return (await call(this.client.from('families').select('id, key_version, key_rotation_due').in('id', familyIds))) ?? [];
+    } catch (e) {
+      if (e instanceof CloudError && e.code === '42703') return []; // no such column yet
+      throw e;
+    }
+  }
+
+  async rotationTargets(familyId: string): Promise<{ user_id: string; user_key_version: number; public_key: string }[]> {
+    return (await call(this.client.rpc('rotation_targets', { p_family_id: familyId }))) ?? [];
+  }
+
+  rotateFamilyKey(familyId: string, fromVersion: number, boxes: { user_id: string; user_key_version: number; box: string }[]): Promise<number> {
+    return call(this.client.rpc('rotate_family_key', { p_family_id: familyId, p_from_version: fromVersion, p_boxes: boxes }));
   }
 
   // ---------------------------------------------------------------- the account's keys
@@ -230,6 +267,29 @@ export class CloudApi {
 
   revokeDevice(deviceId: string): Promise<void> {
     return call(this.client.rpc('revoke_device', { p_device_id: deviceId }));
+  }
+
+  /** Web reminders (report H5): this browser's push address, for one of this account's devices. */
+  savePushDevice(deviceId: string, endpoint: string, p256dh: string, auth: string): Promise<void> {
+    return call(this.client.rpc('save_push_device', { p_device_id: deviceId, p_endpoint: endpoint, p_p256dh: p256dh, p_auth: auth }));
+  }
+
+  /** Replaces this browser's coming reminder times: times only, never what they are about. */
+  setPushTimes(deviceId: string, times: string[]): Promise<void> {
+    return call(this.client.rpc('set_push_times', { p_device_id: deviceId, p_times: times }));
+  }
+
+  forgetPushDevice(deviceId: string): Promise<void> {
+    return call(this.client.rpc('forget_push_device', { p_device_id: deviceId }));
+  }
+
+  /** Report H1: the secret that lets this account, signed in again, open this browser's saved data. */
+  setDeviceUnlock(deviceId: string, secret: string): Promise<void> {
+    return call(this.client.rpc('set_device_unlock', { p_device_id: deviceId, p_secret: secret }));
+  }
+
+  getDeviceUnlock(deviceId: string): Promise<string> {
+    return call(this.client.rpc('get_device_unlock', { p_device_id: deviceId }));
   }
 
   createDeviceRequest(deviceId: string, name: string, publicKey: string): Promise<string> {
@@ -269,19 +329,7 @@ export class CloudApi {
     return call(this.client.rpc('finish_family_recovery', { p_request_id: requestId, p_keyring_box: keyringBox }));
   }
 
-  // ---------------------------------------------------------------- sign-in pause and account
-  signInStatus(email: string): Promise<{ failures: number; paused_until: string | null }> {
-    return call(this.client.rpc('sign_in_status', { p_email: email }));
-  }
-
-  noteSignInFailure(email: string): Promise<{ failures: number; paused_until: string | null }> {
-    return call(this.client.rpc('note_sign_in_failure', { p_email: email }));
-  }
-
-  clearSignInFailures(): Promise<void> {
-    return call(this.client.rpc('clear_sign_in_failures'));
-  }
-
+  // ---------------------------------------------------------------- account
   deleteMyAccount(): Promise<void> {
     return call(this.client.rpc('delete_my_account'));
   }
@@ -335,6 +383,21 @@ export class CloudApi {
   async removeFiles(familyId: string, fileIds: string[]): Promise<void> {
     if (fileIds.length === 0) return;
     await call(this.client.storage.from(FILES_BUCKET).remove(fileIds.map((id) => `${familyId}/${id}`)));
+  }
+
+  /** Files of papers the server expired, waiting for a device to remove them. Empty on an older server. */
+  async expiredFiles(familyId: string): Promise<string[]> {
+    try {
+      const rows = await call<{ file_id: string }[]>(this.client.from('expired_files').select('file_id').eq('family_id', familyId).limit(200));
+      return (rows ?? []).map((r) => r.file_id);
+    } catch (e) {
+      if (e instanceof CloudError && (e.code === '42P01' || e.code === 'PGRST205')) return [];
+      throw e;
+    }
+  }
+
+  clearExpiredFiles(familyId: string, fileIds: string[]): Promise<void> {
+    return call(this.client.rpc('clear_expired_files', { p_family_id: familyId, p_file_ids: fileIds }));
   }
 
   async listFiles(familyId: string): Promise<string[]> {

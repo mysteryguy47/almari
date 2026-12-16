@@ -6,11 +6,12 @@ import { Icon } from '@/components/Icon';
 import { Card, EmptyState, Row, Screen } from '@/components/Layout';
 import { callNumber } from '@/lib/device';
 import { useCtx } from '@/store/hooks';
-import { useTheme } from '@/theme/ThemeProvider';
+import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 
 /** Kaam ke numbers: doctor, CA, gas agency, electrician. One tap to call. */
 export default function Contacts() {
+  const tap = useLargeTap(true);
   const ctx = useCtx();
   const { palette } = useTheme();
   if (!ctx) return <Redirect href="/" />;
@@ -32,7 +33,7 @@ export default function Contacts() {
               onPress={() => router.push(`/contact/${c.id}`)}
               rightIsAction
               right={
-                <Pressable onPress={() => callNumber(c.phone)} accessibilityRole="button" accessibilityLabel={`Call ${c.name}`} hitSlop={6} style={[styles.call, { backgroundColor: palette.accentSoft }]}>
+                <Pressable onPress={() => callNumber(c.phone)} accessibilityRole="button" accessibilityLabel={`Call ${c.name}`} hitSlop={6} style={[styles.call, tap, { backgroundColor: palette.accentSoft }]}>
                   <Icon name="Phone" size={20} color="accent" />
                 </Pressable>
               }
