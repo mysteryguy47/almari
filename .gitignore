@@ -60,3 +60,6 @@ public/ocr/
 
 # Web push keys (report H5): never committed. Not named .env*: Expo would read it into the app.
 *.secret.env
+# Third-party QA reports and their evidence: kept on this Mac only, never in git or in EAS build uploads
+almari-fix-pack/
+almari-fix-pack.zip
