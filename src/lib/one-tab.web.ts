@@ -12,6 +12,12 @@
  * tab in the background then. (When the active tab is closed, "Use it here"
  * simply opens.)
  *
+ * The reloaded tab itself can find the lock still held: the page it replaces
+ * lets go a moment after the new one starts (seen once in about a hundred
+ * reloads). So a tab that had Almari open, marked in its sessionStorage
+ * (which a reload keeps and other tabs cannot see), asks again for a short
+ * while before saying "open in another tab". A new tab asks once.
+ *
  * Browsers without Web Locks (very old ones) keep the old way: every tab loads.
  */
 import { create } from 'zustand';
@@ -24,6 +30,11 @@ export const useTab = create<{ state: TabState }>()(() => ({ state: 'checking' }
 
 const LOCK = 'almari-tab';
 const RELEASE_WAIT_MS = 3000;
+/** How long a reloaded tab waits for the page it replaces to let go of the lock. */
+export const RELOAD_WAIT_MS = 2000;
+const RELOAD_RETRY_MS = 100;
+/** In this tab's sessionStorage while it is the tab with Almari open. */
+const ACTIVE_HERE = 'almari-tab-active';
 
 let loadData: (() => Promise<void>) | null = null;
 let leaving = false;
@@ -33,7 +44,25 @@ function locks(): LockManager | null {
   return typeof navigator !== 'undefined' && navigator.locks ? navigator.locks : null;
 }
 
+function markActiveHere(active: boolean): void {
+  try {
+    if (active) sessionStorage.setItem(ACTIVE_HERE, '1');
+    else sessionStorage.removeItem(ACTIVE_HERE);
+  } catch {
+    // Storage switched off: a reload then asks once, as a new tab does.
+  }
+}
+
+function wasActiveHere(): boolean {
+  try {
+    return sessionStorage.getItem(ACTIVE_HERE) === '1';
+  } catch {
+    return false;
+  }
+}
+
 async function becomeActive(): Promise<void> {
+  markActiveHere(true);
   setWritesAllowed(true);
   await loadData?.();
   useTab.setState({ state: 'active' });
@@ -43,6 +72,7 @@ async function becomeActive(): Promise<void> {
 async function stepBack(): Promise<void> {
   if (leaving) return;
   leaving = true;
+  markActiveHere(false);
   await flushSaves().catch(() => undefined);
   setWritesAllowed(false);
   channel?.postMessage({ type: 'released' });
@@ -74,6 +104,19 @@ function hold(options: { ifAvailable?: boolean; steal?: boolean }): Promise<bool
   });
 }
 
+/**
+ * This tab had Almari open and was reloaded: the page it replaces may still hold
+ * the lock for a moment, so it is asked for again until RELOAD_WAIT_MS has passed.
+ */
+async function holdAfterReload(): Promise<boolean> {
+  const until = Date.now() + RELOAD_WAIT_MS;
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, RELOAD_RETRY_MS));
+    if (await hold({ ifAvailable: true })) return true;
+  }
+  return false;
+}
+
 export async function startTab(load: () => Promise<void>): Promise<void> {
   loadData = load;
   if (!locks()) {
@@ -85,7 +128,7 @@ export async function startTab(load: () => Promise<void>): Promise<void> {
   });
   // Nothing is saved until this tab is the one that saves.
   setWritesAllowed(false);
-  if (await hold({ ifAvailable: true })) {
+  if ((await hold({ ifAvailable: true })) || (wasActiveHere() && (await holdAfterReload()))) {
     await becomeActive();
     return;
   }
