@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Chip } from '@/components/Bits';
-import { Button } from '@/components/Button';
+import { Button, ButtonRow } from '@/components/Button';
 import { Cropper } from '@/components/Cropper';
 import { useFileUrl } from '@/components/DocThumb';
 import { TextField } from '@/components/Fields';
@@ -20,6 +20,7 @@ import { shareResult } from '@/store/files';
 import { useCtx } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { space } from '@/theme/tokens';
+import { PAPER_IMAGE_CACHE } from '@/lib/paper-cache';
 
 /** Form-ready export: the exact pixels and KB a portal asks for, made on the phone. */
 export default function FormExport() {
@@ -77,7 +78,7 @@ export default function FormExport() {
     <Screen title="Crop or resize" subtitle={doc.title} testID="form-export">
       <T variant="body" color="ink2" style={styles.lead}>Exam, passport and job portals reject files for size and shape. Crop it if you need to, then pick what the form asks for.</T>
       <Card style={styles.cropCard}>
-        {source ? <Image source={{ uri: source }} style={styles.cropThumb} contentFit="contain" accessibilityLabel={cropped ? 'Cropped photo' : 'Photo'} /> : null}
+        {source ? <Image cachePolicy={PAPER_IMAGE_CACHE} source={{ uri: source }} style={styles.cropThumb} contentFit="contain" accessibilityLabel={cropped ? 'Cropped photo' : 'Photo'} /> : null}
         <View style={styles.flex}>
           <T variant="bodyStrong">{cropped ? `Cropped to ${cropped.width} × ${cropped.height} px` : 'The whole photo'}</T>
           <T variant="small" color="ink2">{cropped ? 'Sizes below are made from the cropped photo.' : 'Free, square, portrait or landscape.'}</T>
@@ -110,16 +111,16 @@ export default function FormExport() {
         </View>
       </Section>
       {presetId === 'custom' ? (
-        <View style={styles.row}>
-          <View style={styles.flex}><TextField label="Width px" value={custom.width} onChangeText={(v) => setCustom((c) => ({ ...c, width: digitsOnly(v).slice(0, 4) }))} keyboardType="number-pad" /></View>
-          <View style={styles.flex}><TextField label="Height px" value={custom.height} onChangeText={(v) => setCustom((c) => ({ ...c, height: digitsOnly(v).slice(0, 4) }))} keyboardType="number-pad" /></View>
-          <View style={styles.flex}><TextField label="Max KB" value={custom.kb} onChangeText={(v) => setCustom((c) => ({ ...c, kb: digitsOnly(v).slice(0, 5) }))} keyboardType="number-pad" testID="custom-kb" /></View>
-        </View>
+        <ButtonRow style={styles.row}>
+          <TextField label="Width px" value={custom.width} onChangeText={(v) => setCustom((c) => ({ ...c, width: digitsOnly(v).slice(0, 4) }))} keyboardType="number-pad" />
+          <TextField label="Height px" value={custom.height} onChangeText={(v) => setCustom((c) => ({ ...c, height: digitsOnly(v).slice(0, 4) }))} keyboardType="number-pad" />
+          <TextField label="Max KB" value={custom.kb} onChangeText={(v) => setCustom((c) => ({ ...c, kb: digitsOnly(v).slice(0, 5) }))} keyboardType="number-pad" testID="custom-kb" />
+        </ButtonRow>
       ) : null}
       <Button label="Make it" icon="Sparkles" onPress={make} loading={busy} disabled={!target} testID="export-make" />
       {result ? (
         <Card style={styles.result}>
-          <Image source={{ uri: result.uri }} style={{ width: Math.min(220, result.width), aspectRatio: result.width / result.height, alignSelf: 'center' }} contentFit="contain" />
+          <Image cachePolicy={PAPER_IMAGE_CACHE} source={{ uri: result.uri }} style={{ width: Math.min(220, result.width), aspectRatio: result.width / result.height, alignSelf: 'center' }} contentFit="contain" />
           <T variant="heading" align="center" testID="export-summary">{result.width} × {result.height} px · {formatBytes(result.bytes)}</T>
           <T variant="small" color={result.fits ? 'ink2' : 'sindoor'} align="center">
             {result.fits ? `Under ${target?.maxKB} KB, at ${Math.round(result.quality * 100)}% quality.` : `Could not get under ${target?.maxKB} KB even at the lowest quality. Try a smaller size.`}
@@ -136,10 +137,10 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   lead: { marginBottom: space.lg },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  row: { flexDirection: 'row', gap: space.sm },
+  row: { gap: space.sm },
   result: { gap: space.md, marginTop: space.lg, alignItems: 'stretch' },
   note: { marginTop: space.lg },
   cropCard: { flexDirection: 'row', gap: space.md, alignItems: 'center', marginBottom: space.xl },
   cropThumb: { width: 84, height: 84, borderRadius: 10 },
-  cropButtons: { flexDirection: 'row', gap: space.sm, marginTop: space.sm },
+  cropButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.sm },
 });

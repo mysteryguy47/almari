@@ -6,6 +6,7 @@ import { Button } from '@/components/Button';
 import { Chip } from '@/components/Bits';
 import { ChipChoice, DateField, TextField, ToggleRow } from '@/components/Fields';
 import { Card, goBack, Screen, Section } from '@/components/Layout';
+import { useLeaveGuard } from '@/components/LeaveGuard';
 import { MemberPicker } from '@/components/MemberPicker';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { T } from '@/components/Text';
@@ -45,6 +46,7 @@ export default function TaskScreen() {
   const [tried, setTried] = useState(false);
   // Wheels, or the date typed into day / month / year boxes (easier with a keyboard, a screen reader, or for elders).
   const [typing, setTyping] = useState(false);
+  const leave = useLeaveGuard({ title, note, assignees, hasDue, date, time, repeat, linkedDocId });
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
@@ -67,6 +69,7 @@ export default function TaskScreen() {
     if (!result.ok) return toast(result.error, { tone: 'warn' });
     const who = assignees.length ? assignees.map((a) => (a === viewerId ? 'you' : displayName(findMember(family, a)))).join(', ') : 'anyone';
     toast(task ? 'Task updated' : `Assigned to ${who}${hasDue ? `, due ${formatDate(date)}` : ''}`, { tone: 'success' });
+    leave.allow();
     goBack();
     // A due date that will remind someone: the moment to ask for notifications, once.
     if (hasDue && !family.isSample) void askOnceForReminders();
@@ -191,12 +194,14 @@ export default function TaskScreen() {
             onPress={() => {
               deleteTask(task.id);
               toast('Task deleted', { action: { label: 'Undo', onPress: () => restoreTask(task.id) } });
+              leave.allow();
               router.back();
             }}
           />
           <View />
         </Card>
       ) : null}
+      {leave.sheet}
     </Screen>
   );
 }

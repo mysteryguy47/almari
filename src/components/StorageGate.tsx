@@ -78,7 +78,7 @@ export function LoadFailedPane() {
           <T variant="small" color="sindoor">
             If it still does not open, you can start again on this device. Families kept in the cloud come back when you sign in. Anything kept only on this device is lost.
           </T>
-          <SlideToConfirm label="Slide to start again here" tone="sindoor" onConfirm={() => void startAgain()} testID="load-start-again" />
+          <SlideToConfirm label="Slide to start again here" tone="sindoor" onConfirm={() => void startAgain()} confirmWord="ERASE" testID="load-start-again" />
         </View>
       ) : null}
     </Pane>

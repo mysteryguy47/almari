@@ -200,7 +200,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1, gap: 2 },
   head: { flexDirection: 'row', alignItems: 'center', gap: space.lg, marginBottom: space.lg },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: 4 },
-  actions: { flexDirection: 'row', gap: space.md, marginBottom: space.xxl },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, marginBottom: space.xxl },
   missing: { paddingTop: space.md, gap: 4 },
   add: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1 },
   hint: { gap: 4 },

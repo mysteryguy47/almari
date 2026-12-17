@@ -3,10 +3,13 @@
  * screen shown while a just-joined family's papers arrive.
  */
 import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
-import { useApp } from '@/store/app-store';
-import { syncNow, useSyncStatus } from '@/sync/runtime';
+import { useApp, viewerIdIn } from '@/store/app-store';
+import { useMyFamilies } from '@/store/hooks';
+import { toast } from '@/store/ui-store';
+import { arrivalProblem, resyncFamily, syncNow, useSyncStatus, type ArrivalProblem } from '@/sync/runtime';
 import { useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 
@@ -77,26 +80,78 @@ export function SyncLine({ familyId }: { familyId: string }) {
   );
 }
 
+/** Why a family has not opened yet, in plain words (re-test N36). */
+function problemText(problem: ArrivalProblem, name: string): string {
+  if (problem === 'no-key') return `This device does not have the key for ${name} yet. It comes from the family: when someone in ${name} opens Almari, try again.`;
+  if (problem === 'locked') return `Some of ${name}’s papers are locked with a key this device does not have yet. Try again; if it stays, ask someone in ${name} to open Almari.`;
+  if (problem === 'no-card') return `Your place in ${name} has not come through yet. Try again to bring the family down afresh.`;
+  return 'This is taking longer than usual.';
+}
+
 /** Shown after joining, until the first pull brings the family down. */
 export function FamilyArriving() {
   const { palette } = useTheme();
   const { state, message } = useSyncStatus();
+  const familyId = useApp((s) => s.session.familyId);
   const name = useApp((s) => (s.session.familyId ? s.families[s.session.familyId]?.name : undefined));
+  const switchFamily = useApp((s) => s.switchFamily);
+  const mine = useMyFamilies();
   const signOut = useSignOut();
+  const [slowFor, setSlowFor] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  // Never a dead end (re-test N36): after a while, say why it waits, and offer a fresh try and the other families.
+  useEffect(() => {
+    const timer = setTimeout(() => setSlowFor(familyId), 15_000);
+    return () => clearTimeout(timer);
+  }, [familyId]);
+  const slow = !!familyId && slowFor === familyId;
+  const problem = slow && familyId ? arrivalProblem(familyId) : null;
+  useEffect(() => {
+    if (slow && familyId) console.warn(`Still opening family ${familyId}: ${arrivalProblem(familyId) ?? 'the first sync has not finished'}`);
+  }, [slow, familyId]);
+  const s = useApp.getState();
+  const others = mine.filter((f) => f.id !== familyId && viewerIdIn(s, f));
+  const failed = state === 'offline' || state === 'error';
+
+  const retry = async () => {
+    if (!familyId) return;
+    setBusy(true);
+    await resyncFamily(familyId).catch(() => undefined);
+    setBusy(false);
+  };
+
   return (
     <Screen back={false} testID="family-arriving">
       <View style={styles.arriving}>
         <AlmariArt size={96} />
         <T variant="title" align="center">{name ? `Opening ${name}` : 'Opening your family'}</T>
         <T variant="body" color="ink2" align="center">Bringing in the family’s papers. They travel locked and open only on this device.</T>
-        {state === 'offline' || state === 'error' ? (
-          <>
-            <T variant="smallStrong" color="sindoor" align="center">{state === 'offline' ? 'No internet. Connect to finish.' : message}</T>
-            <Button label="Try again" variant="secondary" icon="RefreshCw" onPress={() => void syncNow()} testID="arriving-retry" />
-          </>
+        {failed ? (
+          <T variant="smallStrong" color="sindoor" align="center">{state === 'offline' ? 'No internet. Connect to finish.' : message}</T>
+        ) : slow ? (
+          <T variant="small" color="ink2" align="center" testID="arriving-problem">{problemText(problem, name ?? 'the family')}</T>
         ) : (
           <ActivityIndicator color={palette.accent} />
         )}
+        {failed || slow ? (
+          <Button label="Try again" variant="secondary" icon="RefreshCw" loading={busy} onPress={() => void retry()} testID="arriving-retry" />
+        ) : null}
+        {slow
+          ? others.map((f) => (
+              <Button
+                key={f.id}
+                label={`Open ${f.name} instead`}
+                variant="secondary"
+                icon="House"
+                onPress={() => {
+                  switchFamily(f.id);
+                  toast(`Switched to ${f.name}`);
+                }}
+                testID={`arriving-open-${f.id}`}
+              />
+            ))
+          : null}
         <T
           variant="smallStrong"
           color="accent"

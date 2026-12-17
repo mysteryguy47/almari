@@ -54,7 +54,7 @@ export default function SignInSettings() {
         {error ? <T variant="smallStrong" color="sindoor">{error}</T> : null}
         <Button label={hasPassword ? 'Change password' : 'Add password'} onPress={save} loading={busy} testID="save-password" />
       </Section>
-      <T variant="small" color="ink3">Forgot it later? Use Forgot password on the sign-in screen. Five wrong tries pause password sign-in for 30 minutes. Your papers are locked with keys on your devices, so a password change never affects them.</T>
+      <T variant="small" color="ink3">Forgot it later? Use Forgot password on the sign-in screen. Many wrong tries in a short time make sign-in wait a while. Your papers are locked with keys on your devices, so a password change never affects them.</T>
     </Screen>
   );
 }

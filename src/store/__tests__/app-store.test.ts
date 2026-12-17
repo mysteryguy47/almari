@@ -353,23 +353,57 @@ describe('app PIN', () => {
     signedInFamily();
     await store().setPin('4826');
     const t = 1_000_000_000;
-    expect(await store().verifyPin('4826', t)).toEqual({ status: 'ok' });
+    const at = (now: number) => ({ clock: 'boot', now });
+    expect(await store().verifyPin('4826', at(t))).toEqual({ status: 'ok' });
     for (let left = 4; left >= 1; left--) {
-      expect(await store().verifyPin('0000', t)).toEqual({ status: 'wrong', attemptsLeft: left });
+      expect(await store().verifyPin('0000', at(t))).toEqual({ status: 'wrong', attemptsLeft: left });
     }
-    expect(await store().verifyPin('0000', t)).toEqual({ status: 'wait', until: t + 30_000 });
+    expect(await store().verifyPin('0000', at(t))).toEqual({ status: 'wait', left: 30_000 });
     // While waiting, even the right PIN is not checked.
-    expect(await store().verifyPin('4826', t + 29_000)).toEqual({ status: 'wait', until: t + 30_000 });
+    expect(await store().verifyPin('4826', at(t + 29_000))).toEqual({ status: 'wait', left: 1_000 });
     // The count is kept across the wait: the next wrong PIN waits 5 minutes, then an hour.
-    expect(await store().verifyPin('0000', t + 30_000)).toEqual({ status: 'wait', until: t + 30_000 + 300_000 });
-    expect(await store().verifyPin('0000', t + 330_000)).toEqual({ status: 'wait', until: t + 330_000 + 3_600_000 });
+    expect(await store().verifyPin('0000', at(t + 30_000))).toEqual({ status: 'wait', left: 300_000 });
+    expect(await store().verifyPin('0000', at(t + 330_000))).toEqual({ status: 'wait', left: 3_600_000 });
     expect(store().device.pinFailures).toBe(7);
     expect(Object.keys(store().families)).toHaveLength(1);
     expect(store().cloud?.userId).toBe('user-ayush');
     // The right PIN after the wait opens and starts the count again.
-    expect(await store().verifyPin('4826', t + 3_930_000)).toEqual({ status: 'ok' });
+    expect(await store().verifyPin('4826', at(t + 3_930_000))).toEqual({ status: 'ok' });
     expect(store().device.pinFailures).toBe(0);
+    expect(store().device.pinWait).toBeUndefined();
     expect(store().device.pinWaitUntil).toBeUndefined();
+  });
+
+  it('re-test N10: moving the date and time forward does not end the wait; a restart counts only the time since it', async () => {
+    signedInFamily();
+    await store().setPin('4826');
+    const at = (now: number) => ({ clock: 'boot', now });
+    for (let i = 0; i < 5; i++) await store().verifyPin('0000', at(50_000));
+    // The phone's date moved two hours ahead: the ordinary clock is not what the wait reads.
+    const wall = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000);
+    try {
+      expect(await store().verifyPin('4826', at(60_000))).toEqual({ status: 'wait', left: 20_000 });
+    } finally {
+      wall.mockRestore();
+    }
+    // The phone restarted (its boot clock starts again from 0): only the 5 s since then count.
+    expect(await store().verifyPin('4826', at(5_000))).toEqual({ status: 'wait', left: 25_000 });
+    expect(await store().verifyPin('4826', at(80_001))).toEqual({ status: 'ok' });
+  });
+
+  it('a wait saved by an older version goes on from what is left of it, then on the steady clock', async () => {
+    signedInFamily();
+    await store().setPin('4826');
+    useApp.setState((d) => {
+      d.device.pinFailures = 5;
+      d.device.pinWaitUntil = Date.now() + 20_000;
+    });
+    const first = await store().verifyPin('4826', { clock: 'boot', now: 1_000 });
+    expect(first.status).toBe('wait');
+    expect((first as { left: number }).left).toBeGreaterThan(19_000);
+    expect(store().device.pinWaitUntil).toBeUndefined();
+    expect(store().device.pinWait).toMatchObject({ at: 1_000, clock: 'boot' });
+    expect(await store().verifyPin('4826', { clock: 'boot', now: 21_001 })).toEqual({ status: 'ok' });
   });
 
   it('recovery words: only a hash is kept, typed in any case and spacing they still match', async () => {
@@ -383,12 +417,12 @@ describe('app PIN', () => {
   it('a new PIN clears the wait and any reset in progress', async () => {
     signedInFamily();
     await store().setPin('4826');
-    for (let i = 0; i < 6; i++) await store().verifyPin('0000', 1_000);
+    for (let i = 0; i < 6; i++) await store().verifyPin('0000', { clock: 'boot', now: 1_000 });
     store().startPinReset('user-ayush');
     store().markPinResetVerified();
     await store().setPin('7351');
     expect(store().device.pinFailures).toBe(0);
-    expect(store().device.pinWaitUntil).toBeUndefined();
+    expect(store().device.pinWait).toBeUndefined();
     expect(store().device.pinReset).toBeUndefined();
     expect(await store().verifyPin('7351')).toEqual({ status: 'ok' });
   });

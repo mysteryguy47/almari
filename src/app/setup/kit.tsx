@@ -5,7 +5,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
-import { Card, Screen } from '@/components/Layout';
+import { Card, goOn, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { entropyFromKitQr, initCrypto, isKitWord, kitEntropy, normaliseKitWords } from '@/lib/crypto';
 import { pickFromPhotos } from '@/lib/pick';
@@ -38,7 +38,7 @@ export default function UseKit() {
       return router.replace('/setup/device');
     }
     toast('Opened with your Recovery Kit', { tone: 'success' });
-    router.replace(nextRoute());
+    goOn(nextRoute());
   };
 
   const fromPhoto = async () => {
@@ -67,7 +67,7 @@ export default function UseKit() {
         value={text}
         onChangeText={setText}
         multiline
-        autoCapitalize="none"
+        privateText
         helper={`${words.length} of 24${unknown.length ? ` · not kit words: ${unknown.slice(0, 3).join(', ')}` : ''}`}
         testID="kit-words"
       />

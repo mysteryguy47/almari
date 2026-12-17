@@ -2,8 +2,9 @@
 // usage: node tests/e2e/run.mjs <scenario.json>
 // Output (screenshots, downloads, browser profiles, shared values) goes to tests/e2e/.out (git-ignored).
 //
-// Steps: tab, closeTab, go, reload, goUrl, wait, grant, push, offline, installable, setVar, mailLink, tap, text, type, eval, save,
-// slide, file, expect, expectNot, waitFor, expectFile, shot, mailCode (a 6 to 10 digit code from an email), key ("Tab", "ArrowDown"… pressed for real, times), ua ("iphone" or "").
+// Steps: tab, closeTab, go, reload, goUrl, wait, expectDialog, grant, push, offline, installable, setVar, mailLink, tap, text, type, eval, save,
+// slide, file, expect, expectNot, waitFor, expectFile, shot, mailCode (a 6 to 10 digit code from an email), key ("Tab", "ArrowDown"… pressed for real, times), ua ("iphone" or ""),
+// confirmWords (taps "I have written them down" and types back the two recovery words asked for).
 // "{{name}}" in a step is replaced by a
 // saved value (vars.json), so scenarios can hand invite links and kit words to each other.
 import { spawn } from 'node:child_process';
@@ -49,6 +50,8 @@ let id = 0;
 const pending = new Map();
 const errors = [];
 const choosers = [];
+// Dialogs the page opened (and the runner accepted), oldest first: "expectDialog" checks for one.
+const dialogs = [];
 // Every tab of the browser has its own connection; steps act on the current one ("tab" switches).
 const tabs = new Map();
 const tabIds = new Map();
@@ -59,6 +62,13 @@ async function connect(name, t) {
   socket.addEventListener('message', (e) => {
     const msg = JSON.parse(e.data);
     if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+    // "Leave site?" from a form with unsaved changes (re-test N27): a step that goes elsewhere means
+    // it. Any other dialog would hold the page too: accepted, and noted in the log.
+    if (msg.method === 'Page.javascriptDialogOpening') {
+      console.log(`   (dialog accepted: ${msg.params.type}${msg.params.message ? ` "${msg.params.message}"` : ''})`);
+      dialogs.push(msg.params.type);
+      socket.send(JSON.stringify({ id: ++id, method: 'Page.handleJavaScriptDialog', params: { accept: true } }));
+    }
     if (socket !== ws) return;
     if (msg.method === 'Page.fileChooserOpened') choosers.shift()?.(msg.params);
     if (msg.method === 'ServiceWorker.workerRegistrationUpdated') for (const r of msg.params.registrations) if (!r.isDeleted) swRegistrations.set(r.scopeURL, r.registrationId);
@@ -176,6 +186,11 @@ for (const rawStep of scenario.steps) {
     result = r.error ? 'EXPECTED permission change: ' + JSON.stringify(r.error) : arg === 'reset' ? 'permissions reset' : `granted ${arg}`;
   }
   else if (kind === 'wait') await sleep(arg);
+  else if (kind === 'expectDialog') {
+    // ["expectDialog", "beforeunload"]: the page asked before going (and the runner said yes).
+    const i = dialogs.indexOf(arg);
+    result = i >= 0 ? (dialogs.splice(i, 1), `ok: the browser asked first (${arg})`) : `EXPECTED a ${arg} dialog, had ${JSON.stringify(dialogs)}`;
+  }
   else if (kind === 'key') {
     // A real key press through Chrome's input, so :focus-visible and the page's key handlers see a keyboard.
     const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, PageUp: 33, PageDown: 34, Home: 36, End: 35 };
@@ -223,7 +238,26 @@ for (const rawStep of scenario.steps) {
   }
   else {
     await evaluate(HELPERS);
-    if (kind === 'tap') result = await evaluate(`__tap(${JSON.stringify(arg)})`);
+    if (kind === 'confirmWords') {
+      // "I have written them down", then the two words asked back, as a person reads them off the paper (re-test N24).
+      const words = await evaluate(`[...Array(12)].map((_, i) => __q('recovery-word-' + (i + 1))?.textContent ?? '')`);
+      if (!Array.isArray(words) || words.some((w) => !w)) result = 'MISSING the 12 words';
+      else {
+        await evaluate(`__tap('recovery-saved')`);
+        await sleep(500);
+        const asked = await evaluate(`[...document.querySelectorAll('[data-testid^="recovery-check-"]')].map((el) => el.getAttribute('data-testid')).filter((id) => /^recovery-check-\\d+$/.test(id))`);
+        if (!Array.isArray(asked) || asked.length !== 2) result = 'EXPECTED two words asked back, found ' + JSON.stringify(asked);
+        else {
+          for (const id of asked) await evaluate(`__type(${JSON.stringify(id)}, ${JSON.stringify(words[Number(id.split('-').pop()) - 1])})`);
+          // A person takes seconds to type two words. "Check" takes the place of "I have written them
+          // down", and a button ignores a second tap within 800 ms (REPEAT_TAP_MS), so a tap sooner
+          // than any person could would be taken for a double tap and dropped.
+          await sleep(1000);
+          result = await evaluate(`__tap('recovery-check')`);
+        }
+      }
+    }
+    else if (kind === 'tap') result = await evaluate(`__tap(${JSON.stringify(arg)})`);
     else if (kind === 'text') result = await evaluate(`__text(${JSON.stringify(arg)})`);
     else if (kind === 'type') result = await evaluate(`__type(${JSON.stringify(arg)}, ${JSON.stringify(arg2)})`);
     else if (kind === 'eval') result = await evaluate(arg);

@@ -13,8 +13,11 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 
-import { displayName, findMember } from '@/domain/access';
-import { afterWrongPin, attemptsLeft, canApproveRemoval, checkRemoval, MAX_ATTEMPTS, MAX_MEMBERS, normaliseIdNumber, pinWaitLeft, RECENTLY_DELETED_DAYS } from '@/domain/family-rules';
+import { displayName, findMember, tidyName } from '@/domain/access';
+import {
+  attemptsLeft, canApproveRemoval, checkRemoval, MAX_ATTEMPTS, MAX_MEMBERS, normaliseIdNumber, pinWaitLeft, pinWaitRemaining, RECENTLY_DELETED_DAYS, startPinWait, type PinWait,
+} from '@/domain/family-rules';
+import { steadyNow, type ClockReading } from '@/lib/steady-clock';
 import { buildSampleFamily, SAMPLE_FAMILY_ID, SAMPLE_VIEWER_ID } from '@/domain/sample';
 import { getTemplate } from '@/domain/templates';
 import type {
@@ -36,6 +39,7 @@ import { startTab } from '@/lib/one-tab';
 
 import { batchedStorage } from './persist-storage';
 import { hashSecret, newId, newSalt } from './secrets';
+import { pendingInviteRestored } from './ui-store';
 import { formatDate, nextRepeatDue } from '@/domain/dates';
 
 /** A label mid-sentence: "Self-attested copy" → "self-attested copy", but "PVC card" and "Attested by CA" keep their capitals. */
@@ -65,11 +69,18 @@ export interface Device {
   pinSalt?: string;
   pinFailures: number;
   biometrics: boolean;
+  /**
+   * Fingerprint unlock (re-test N12): a hash of the secret kept behind a Keystore key that only a
+   * strong fingerprint opens, and that Android destroys when a fingerprint is added.
+   */
+  biometricCheck?: string;
   /** Has seen the note about using test papers while Almari is in beta. */
   seenPrototypeNote: boolean;
   /** This device's id on the server (Settings → Devices). */
   deviceId: string;
-  /** After five wrong PINs in a row, no PIN is tried before this time (epoch ms). */
+  /** After five wrong PINs in a row, how long no PIN is tried, on a steady clock (re-test N10). */
+  pinWait?: PinWait;
+  /** Older versions: the wait's end on the ordinary clock, which moving the date forward ended. Read once. */
   pinWaitUntil?: number;
   /**
    * Families without an account: a hash of the 12 recovery words that let the
@@ -102,7 +113,17 @@ export interface Device {
    * reopening the app goes back to it rather than straight to the PIN.
    */
   setupStep?: 'members' | 'privacy';
+  /** Account notices (PIN resets, Start fresh) shown on Home up to this time (epoch ms, server clock). */
+  noticesSeenAt?: number;
+  /** Home reminders put off with "Later": each stays hidden until its time (epoch ms). */
+  remindLater?: Partial<Record<HomeReminder, number>>;
 }
+
+/** The safety reminders Home can show (SafetyCards). */
+/** Where the app's saved state lives (one entry in the device's storage). */
+export const STATE_KEY = 'almari-state';
+
+export type HomeReminder = 'words' | 'kit' | 'backup' | 'alerts';
 
 export interface Session {
   familyId?: ID;
@@ -120,14 +141,23 @@ export interface PersistedState {
 }
 
 export type Result<T = undefined> = { ok: true; value: T } | { ok: false; error: string };
+/**
+ * Milliseconds until the next PIN try on this device (re-test N10): measured on the steady clock,
+ * or for a wait saved by an older version, from its end time on the ordinary clock.
+ */
+export function pinWaitNow(device: Pick<Device, 'pinFailures' | 'pinWait' | 'pinWaitUntil'>, reading: ClockReading = steadyNow()): number {
+  if (device.pinWait) return pinWaitRemaining(device.pinFailures, device.pinWait, reading);
+  return pinWaitLeft(device.pinFailures, device.pinWaitUntil, Date.now());
+}
+
 const ok = <T,>(value: T): Result<T> => ({ ok: true, value });
 const fail = (error: string): Result<never> => ({ ok: false, error });
 
 export type PinResult =
   | { status: 'ok' }
   | { status: 'wrong'; attemptsLeft: number }
-  /** Too many wrong PINs: no try is checked until `until` (epoch ms). */
-  | { status: 'wait'; until: number };
+  /** Too many wrong PINs: no try is checked for `left` ms. */
+  | { status: 'wait'; left: number };
 
 export type Collection = 'documents' | 'logins' | 'bankAccounts' | 'cards' | 'notes' | 'vehicles';
 
@@ -215,7 +245,7 @@ export interface AppState extends PersistedState {
   setTheme(theme: ThemePref): void;
   setTextSize(size: TextSizePref): void;
   setPin(pin: string): Promise<void>;
-  verifyPin(pin: string, now?: number): Promise<PinResult>;
+  verifyPin(pin: string, reading?: ClockReading): Promise<PinResult>;
   /** The fingerprint opened the app: the wrong-PIN count starts again. */
   noteUnlocked(): void;
   /** Families without an account: keeps a hash of new recovery words (words separated by spaces). */
@@ -229,7 +259,8 @@ export interface AppState extends PersistedState {
   startPinReset(userId: string): void;
   markPinResetVerified(): void;
   cancelPinReset(): void;
-  setBiometrics(on: boolean): void;
+  /** On needs the check from enrolFingerprint (lib/fingerprint). */
+  setBiometrics(on: boolean, check?: string): void;
   markPrototypeNoteSeen(): void;
 
   // ---- sample family
@@ -403,7 +434,7 @@ export const useApp = create<AppState>()(
             const now = Date.now();
             s.families[familyId] = {
               id: familyId, name: name.trim(), createdAt: now, createdBy: memberId, personalSharing: 'family', storage: 'local', localViewerId: memberId,
-              members: [{ id: memberId, kind: 'account', fullName: you.fullName.trim(), dob: you.dob, gender: you.gender, phone: you.phone, ids: {}, status: 'active', addedBy: memberId, createdAt: now }],
+              members: [{ id: memberId, kind: 'account', fullName: tidyName(you.fullName), dob: you.dob, gender: you.gender, phone: you.phone, ids: {}, status: 'active', addedBy: memberId, createdAt: now }],
               documents: [], logins: [], bankAccounts: [], cards: [], notes: [], vehicles: [], tasks: [], contacts: [],
               activity: [{ id: newId(), at: now, by: memberId, kind: 'member', text: `started ${name.trim()}` }],
               reminderPrefs: {}, removalRequests: [], dismissedNudges: [],
@@ -434,8 +465,9 @@ export const useApp = create<AppState>()(
         forgetFamily(familyId) {
           set((s) => {
             const family = s.families[familyId];
-            if (!family) return;
-            for (const doc of family.documents) doc.files.forEach((f) => void removeFile(f).catch(() => undefined));
+            // Its membership, place in the sync and keys go even when no copy of it is on this device,
+            // so a later re-join starts from the beginning (re-test N36).
+            for (const doc of family?.documents ?? []) doc.files.forEach((f) => void removeFile(f).catch(() => undefined));
             delete s.families[familyId];
             if (s.cloud) {
               delete s.cloud.memberships[familyId];
@@ -451,7 +483,9 @@ export const useApp = create<AppState>()(
 
         switchFamily(familyId) {
           set((s) => {
-            if (s.cloud?.memberships[familyId] && s.families[familyId]) s.session = { familyId };
+            const family = s.families[familyId];
+            // One of the account's families, or one kept on this phone only (re-test N7).
+            if (family && !family.isSample && (s.cloud?.memberships[familyId] || family.storage === 'local')) s.session = { familyId };
           });
         },
 
@@ -494,7 +528,8 @@ export const useApp = create<AppState>()(
         },
 
         // ---------------------------------------------------------- members
-        saveMember(input) {
+        saveMember(raw) {
+          const input = { ...raw, fullName: tidyName(raw.fullName), relation: raw.relation ? tidyName(raw.relation) || undefined : raw.relation };
           const s0 = get();
           const family = familyOf(s0);
           const viewer = viewerIdOf(s0);
@@ -975,7 +1010,8 @@ export const useApp = create<AppState>()(
           });
         },
 
-        saveContact(input) {
+        saveContact(raw) {
+          const input = { ...raw, name: tidyName(raw.name) };
           let id = input.id ?? '';
           onFamily((family, viewer) => {
             const existing = input.id ? family.contacts.find((c) => c.id === input.id) : undefined;
@@ -1022,32 +1058,44 @@ export const useApp = create<AppState>()(
             s.device.pinHash = hash;
             s.device.pinSalt = salt;
             s.device.pinFailures = 0;
+            s.device.pinWait = undefined;
             s.device.pinWaitUntil = undefined;
             s.device.pinReset = undefined;
             s.device.setupStep = undefined;
           });
         },
 
-        async verifyPin(pin, now = Date.now()) {
+        async verifyPin(pin, reading = steadyNow()) {
           const { device } = get();
           if (device.pinHash === VAULT_PIN) {
             // The web: the PIN opens the vault key's box; wrong tries are counted beside it.
-            const result = await vault.checkPin(pin, now);
+            const result = await vault.checkPin(pin, reading);
             const after = vault.info();
             set((s) => {
               s.device.pinFailures = after.failures;
-              s.device.pinWaitUntil = after.waitUntil;
+              s.device.pinWait = after.wait;
+              s.device.pinWaitUntil = undefined;
             });
             return result;
           }
           if (!device.pinHash || !device.pinSalt) return { status: 'ok' };
           // While waiting, a PIN is not even checked, so guesses typed meanwhile count for nothing.
-          const left = pinWaitLeft(device.pinFailures, device.pinWaitUntil, now);
-          if (left > 0) return { status: 'wait', until: now + left };
+          const left = pinWaitNow(device, reading);
+          if (left > 0) {
+            // A wait saved by an older version goes on, on the steady clock, from what is left of it.
+            if (!device.pinWait) {
+              set((s) => {
+                s.device.pinWait = { left, at: reading.now, clock: reading.clock };
+                s.device.pinWaitUntil = undefined;
+              });
+            }
+            return { status: 'wait', left };
+          }
           const hash = await hashSecret(pin, device.pinSalt);
           if (hash === device.pinHash) {
             set((s) => {
               s.device.pinFailures = 0;
+              s.device.pinWait = undefined;
               s.device.pinWaitUntil = undefined;
             });
             // A web device from before the vault lock (report H1): the right PIN now locks the
@@ -1061,18 +1109,22 @@ export const useApp = create<AppState>()(
             }
             return { status: 'ok' };
           }
-          const { failures, waitUntil } = afterWrongPin(device.pinFailures, now);
+          const failures = device.pinFailures + 1;
+          const wait = startPinWait(failures, reading);
           set((s) => {
             s.device.pinFailures = failures;
-            s.device.pinWaitUntil = waitUntil || undefined;
+            s.device.pinWait = wait;
+            s.device.pinWaitUntil = undefined;
           });
-          return waitUntil ? { status: 'wait', until: waitUntil } : { status: 'wrong', attemptsLeft: attemptsLeft(failures) };
+          return wait ? { status: 'wait', left: wait.left } : { status: 'wrong', attemptsLeft: attemptsLeft(failures) };
         },
 
         noteUnlocked() {
-          if (!get().device.pinFailures && !get().device.pinWaitUntil) return;
+          const { device } = get();
+          if (!device.pinFailures && !device.pinWait && !device.pinWaitUntil) return;
           set((s) => {
             s.device.pinFailures = 0;
+            s.device.pinWait = undefined;
             s.device.pinWaitUntil = undefined;
           });
         },
@@ -1143,9 +1195,10 @@ export const useApp = create<AppState>()(
           });
         },
 
-        setBiometrics(on) {
+        setBiometrics(on, check) {
           set((s) => {
-            s.device.biometrics = on;
+            s.device.biometrics = on && !!check;
+            s.device.biometricCheck = on ? check : undefined;
           });
         },
 
@@ -1181,7 +1234,7 @@ export const useApp = create<AppState>()(
       };
     }),
     {
-      name: 'almari-state',
+      name: STATE_KEY,
       version: 2,
       // Loaded by startTab below: on the web, only once this tab is the one that saves.
       skipHydration: true,
@@ -1216,7 +1269,14 @@ export const useApp = create<AppState>()(
           useApp.setState((d) => {
             d.device.lockedOut = undefined;
             d.device.pinFailures = Math.max(d.device.pinFailures, MAX_ATTEMPTS);
+            d.device.pinWait = undefined;
             d.device.pinWaitUntil = undefined;
+          });
+        }
+        if (state?.device.biometrics && !state.device.biometricCheck) {
+          // Fingerprint unlock from before re-test N12 was not tied to a key: off until turned on again.
+          useApp.setState((d) => {
+            d.device.biometrics = false;
           });
         }
         // The 30-day clean-up (purgeDeleted) runs from the root layout once the cloud is watching,
@@ -1227,5 +1287,9 @@ export const useApp = create<AppState>()(
   ),
 );
 
-// Load the saved data. On the web this waits until no other tab has Almari open (see one-tab.web).
-void startTab(() => useApp.persist.rehydrate());
+// Load the saved data. On the web this waits until no other tab has Almari open (see one-tab.web),
+// and for an invite kept from before a reload, so where to go next already knows of it (re-test N32).
+void startTab(async () => {
+  await pendingInviteRestored;
+  await useApp.persist.rehydrate();
+});

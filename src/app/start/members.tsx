@@ -1,4 +1,5 @@
 import { Redirect, router } from 'expo-router';
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Avatar } from '@/components/Bits';
@@ -8,6 +9,7 @@ import { T } from '@/components/Text';
 import { ageFrom } from '@/domain/dates';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
+import { setupIsOver } from '@/sync/account';
 import { space } from '@/theme/tokens';
 
 /** What has happened about their invite, said as it is: a link exists only once the family is in the cloud. */
@@ -19,7 +21,9 @@ function inviteLine(m: { email?: string; inviteLink?: string }, phoneOnly: boole
 /** First-run step 3: add members. Adding them can wait. */
 export default function AddMembers() {
   const ctx = useCtx();
-  if (!ctx) return <Redirect href="/" />;
+  // Read once: setup was already over when this step opened.
+  const [over] = useState(setupIsOver);
+  if (!ctx || over) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
   const others = family.members.filter((m) => m.id !== viewerId);
 

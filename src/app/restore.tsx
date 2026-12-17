@@ -1,4 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -9,6 +10,7 @@ import { Card, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { READ_PROBLEM, readBackup, restoreFiles } from '@/lib/backup';
 import { normaliseKitWords, validRecoveryWords } from '@/lib/crypto';
+import { forgetCopies } from '@/lib/paper-cache';
 import { useApp } from '@/store/app-store';
 import { toast } from '@/store/ui-store';
 import { space } from '@/theme/tokens';
@@ -27,7 +29,15 @@ export default function Restore() {
     const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
     const asset = result.canceled ? undefined : result.assets?.[0];
     if (!asset) return;
-    const text = asset.file ? await asset.file.text() : await (await fetch(asset.uri)).text();
+    let text: string;
+    try {
+      // The web hands over the File; a phone a copy in the app's cache, read and then removed.
+      text = asset.file ? await asset.file.text() : await new File(asset.uri).text();
+    } catch {
+      return setMessage('Could not read that file. Choose the backup file again.');
+    } finally {
+      if (!asset.file) forgetCopies([asset.uri]);
+    }
     // Words not typed yet: this only checks that it is a backup file.
     const check = await readBackup(text, '');
     if (!check.ok && check.reason !== 'words') return setMessage(READ_PROBLEM[check.reason]);
@@ -69,7 +79,7 @@ export default function Restore() {
         {file ? (
           <>
             <T variant="bodyStrong" testID="restore-file">{file.name}</T>
-            <TextField label="12 recovery words" value={words} onChangeText={setWords} multiline autoCapitalize="none" testID="restore-words" />
+            <TextField label="12 recovery words" value={words} onChangeText={setWords} multiline privateText testID="restore-words" />
             <Button label="Open the backup" loading={busy} onPress={open} testID="restore-open" />
             <Button label="Choose another file" variant="ghost" onPress={pick} testID="restore-pick-again" />
           </>

@@ -38,9 +38,12 @@ export function variantsAt(scale: number): Record<Variant, TextStyle> {
 
 /** Text in the app's type scale. Follows the phone's font size, up to double, and the app's "Bada text". */
 export function T({ variant = 'body', color = 'ink', align, style, ...rest }: TProps) {
-  const { palette, textScale } = useTheme();
+  const { palette, textScale, fontScale } = useTheme();
   return (
     <Text
+      // Android no longer restarts Almari when the phone's font size changes (re-test N20), and a
+      // text keeps the size it was first laid out at: a new key draws it again at the new size.
+      key={fontScale}
       maxFontSizeMultiplier={2}
       {...rest}
       style={[variantsAt(textScale)[variant], { color: palette[color], textAlign: align }, style]}

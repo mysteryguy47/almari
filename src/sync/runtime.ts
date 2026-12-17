@@ -9,7 +9,7 @@ import { AppState as RNAppState, Platform } from 'react-native';
 import { create } from 'zustand';
 
 import { fromB64, initCrypto, keyPairFromMaster, openSealed, randomKey, seal, toB64, type KeyPair } from '@/lib/crypto';
-import { useApp } from '@/store/app-store';
+import { useApp, viewerIdIn } from '@/store/app-store';
 import { newId } from '@/store/secrets';
 import { cipherStore, setFileKeepPolicy, setFileRemote } from '@/store/files';
 import { kv } from '@/store/kv';
@@ -18,7 +18,7 @@ import { flushSaves } from '@/store/persist-storage';
 import { toast } from '@/store/ui-store';
 
 import { CloudApi, CloudError, type DeviceRequest } from './api';
-import { queueChanges, resealAll, syncFamily, type Replica, type SyncNotices } from './engine';
+import { nextRetryAt, queueChanges, readyToSend, resealAll, retryWaitMs, syncFamily, type Replica, type SyncNotices } from './engine';
 import { diffFamily, emptyFamily } from './model';
 import { emptySync } from './types';
 import { currentEntry } from './vault';
@@ -35,6 +35,46 @@ export function cloudConfigured(): boolean {
 let client: SupabaseClient | null = null;
 let cloudApi: CloudApi | null = null;
 
+/**
+ * Re-test N16: while a link from Google or an email is being finished, the app's client can hold
+ * a sign-in that is not yet known to be this device's own account. Meanwhile nothing reads or
+ * writes family data (those requests fail as if offline and go again afterwards); only the
+ * sign-in's own requests go through.
+ */
+let checkingSignIn = 0;
+
+function guardedFetch(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> {
+  if (checkingSignIn > 0) {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (!url.includes('/auth/v1/')) return Promise.reject(new TypeError('Network request failed: a sign-in is being checked'));
+  }
+  return fetch(input, init);
+}
+
+/** Runs work that may give the app's client another account's sign-in for a moment (see above). */
+export async function whileCheckingSignIn<T>(work: () => Promise<T>): Promise<T> {
+  checkingSignIn++;
+  try {
+    return await work();
+  } finally {
+    checkingSignIn--;
+    if (checkingSignIn === 0) requestSync(0);
+  }
+}
+
+let separateClients = 0;
+
+/**
+ * A client of its own that keeps nothing and never touches the app's sign-in: for checking whose
+ * account a sign-in is before this device takes it (re-test N16).
+ */
+export function separateClient(): SupabaseClient {
+  if (!SUPABASE_URL || !SUPABASE_KEY) throw new CloudError('Almari is not connected to its server.');
+  return createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: `almari-check-${++separateClients}` },
+  });
+}
+
 export function supabase(): SupabaseClient {
   if (!client) {
     if (!SUPABASE_URL || !SUPABASE_KEY) {
@@ -49,6 +89,7 @@ export function supabase(): SupabaseClient {
         // The session is kept with the rest of Almari's data, encrypted with the device key on the web.
         storage: { getItem: (k) => kv.getItem(`auth:${k}`), setItem: (k, v) => kv.setItem(`auth:${k}`, v), removeItem: (k) => kv.removeItem(`auth:${k}`) },
       },
+      global: { fetch: guardedFetch },
     });
   }
   return client;
@@ -65,6 +106,8 @@ export function api(): CloudApi {
 export type SyncState = 'idle' | 'syncing' | 'offline' | 'error' | 'signed-out';
 
 class SessionGone extends Error {}
+/** The sign-in on this device is another account's (re-test N16): nothing is synced with it. */
+class OtherAccountSignedIn extends Error {}
 
 export const useSyncStatus = create<{ state: SyncState; lastSyncedAt?: number; message?: string }>(() => ({ state: 'idle' }));
 
@@ -155,6 +198,25 @@ const notices: SyncNotices = {
 let running: Promise<void> | null = null;
 let again = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Re-test N45: after a sync that failed (not for being offline), the next one waits 2 s, then 4,
+ * 8… up to 5 minutes, however often something asks for one; Try again (syncNow) goes at once.
+ * Items the server answered oddly wait on their own (engine), and a sync is booked for when
+ * the first may go again.
+ */
+let failedRounds = 0;
+let holdUntil = 0;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+function bookRetry(at: number | undefined) {
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+  if (at === undefined) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    requestSync(0);
+  }, Math.max(0, at - Date.now()) + 50);
+}
 let onRevoked: (() => void) | null = null;
 
 /** What to do when this device was removed from the account (set by the account module). */
@@ -210,6 +272,13 @@ export async function syncMemberships(): Promise<void> {
   useApp.setState((s) => {
     if (!s.cloud) return;
     for (const f of server) {
+      // Left and joined again: a new member card, so the old copy and place in the sync are stale.
+      // Bring the family down again from the start (re-test N36).
+      const before = s.cloud.memberships[f.family_id]?.memberId;
+      if (before && before !== f.member_id) {
+        s.cloud.sync[f.family_id] = emptySync();
+        s.families[f.family_id] = emptyFamily(f.family_id, s.families[f.family_id]?.name);
+      }
       s.cloud.memberships[f.family_id] = { memberId: f.member_id };
       s.cloud.sync[f.family_id] ??= emptySync();
       const known = s.cloud.familyKeys[f.family_id] ?? {};
@@ -254,8 +323,8 @@ export async function changeKeysIfDue(): Promise<void> {
       resealAll(appReplica, f.id);
       await onKeyChanged?.(f.id).catch((e) => console.warn('Could not renew the invites', e));
     } catch (e) {
-      // Another device changed it first (40001), or the network: the next sync looks again.
-      if (!(e instanceof CloudError && e.code === '40001')) console.warn('Could not change the family key yet', e);
+      // Another device changed it first (409, PT409), or the network: the next sync looks again.
+      if (!(e instanceof CloudError && e.code === 'PT409')) console.warn('Could not change the family key yet', e);
     }
   }
 }
@@ -288,6 +357,8 @@ async function round(): Promise<void> {
     if (authError && /fetch|network/i.test(authError.message)) throw new CloudError('No internet', undefined, true);
     throw new SessionGone();
   }
+  // This device's papers and keys belong to its own account: never sync them with another's sign-in.
+  if (auth.session.user.id !== s0.cloud.userId) throw new OtherAccountSignedIn();
   await initCrypto();
   const touch = await api().touchDevice(s0.device.deviceId, deviceName());
   if (touch.revoked) {
@@ -300,7 +371,10 @@ async function round(): Promise<void> {
   const cloud = useApp.getState().cloud;
   if (!cloud) return;
   for (const familyId of Object.keys(cloud.memberships)) {
-    if (!appReplica.currentFamilyKey(familyId)) continue;
+    if (!appReplica.currentFamilyKey(familyId)) {
+      console.warn(`Sync: no key on this device yet for family ${familyId}; it waits`);
+      continue;
+    }
     const cloudOnly = !!useApp.getState().device.cloudOnly?.[familyId];
     await syncFamily(api(), appReplica, familyId, { files: cipherStore, notices, prefetch: !cloudOnly });
     claimMyMember(familyId);
@@ -308,7 +382,7 @@ async function round(): Promise<void> {
   }
   // A claim queues one more change: send it now.
   for (const familyId of Object.keys(useApp.getState().cloud?.memberships ?? {})) {
-    if (Object.keys(useApp.getState().cloud?.sync[familyId]?.outbox ?? {}).length && appReplica.currentFamilyKey(familyId)) {
+    if (readyToSend(appReplica, familyId) > 0 && appReplica.currentFamilyKey(familyId)) {
       await syncFamily(api(), appReplica, familyId, { files: cipherStore, notices });
     }
   }
@@ -323,6 +397,37 @@ export async function sweepLocalCopies(familyId: string): Promise<void> {
   for (const doc of s.families[familyId]?.documents ?? []) {
     for (const f of doc.files) if (f.key && !pending.has(f.id)) await cipherStore.forget(f.id).catch(() => undefined);
   }
+}
+
+/**
+ * Why a family this account belongs to has not opened on this device (re-test N36), or null when
+ * nothing is wrong yet. Shown on the "Opening…" screen, and logged.
+ */
+export type ArrivalProblem = 'no-key' | 'no-card' | 'locked' | null;
+
+export function arrivalProblem(familyId: string): ArrivalProblem {
+  const s = useApp.getState();
+  const sync = s.cloud?.sync[familyId];
+  if (!appReplica.currentFamilyKey(familyId)) return 'no-key';
+  if (sync && Object.keys(sync.locked).length) return 'locked';
+  const family = s.families[familyId];
+  if (family && family.members.length && !viewerIdIn(s, family)) return 'no-card';
+  return null;
+}
+
+/**
+ * Re-test N36: brings a family down again from the very start, keys first. Changes waiting to go
+ * stay and are sent afterwards.
+ */
+export async function resyncFamily(familyId: string): Promise<void> {
+  useApp.setState((s) => {
+    const sync = s.cloud?.sync[familyId];
+    if (!sync) return;
+    sync.cursor = 0;
+    sync.base = {};
+    sync.locked = {};
+  });
+  await syncNow();
 }
 
 /** Runs a sync now (or right after the one in progress). Resolves when it is done. */
@@ -343,6 +448,9 @@ export function syncNow(): Promise<void> {
         again = false;
         await round();
       } while (again);
+      failedRounds = 0;
+      holdUntil = 0;
+      bookRetry(nextRetryAt());
       useSyncStatus.setState({ state: 'idle', lastSyncedAt: Date.now(), message: undefined });
     } catch (e) {
       if (e instanceof SessionGone) {
@@ -352,9 +460,19 @@ export function syncNow(): Promise<void> {
         useSyncStatus.setState({ state: 'signed-out', message: undefined });
         return;
       }
+      if (e instanceof OtherAccountSignedIn) {
+        console.warn('Sync: the sign-in on this device is for another account; nothing was synced');
+        useSyncStatus.setState({ state: 'signed-out', message: undefined });
+        return;
+      }
       const offline = e instanceof CloudError && e.offline;
       useSyncStatus.setState({ state: offline ? 'offline' : 'error', message: (e as Error).message });
-      if (!offline) console.warn('Sync failed', e);
+      if (!offline) {
+        failedRounds++;
+        holdUntil = Date.now() + retryWaitMs(failedRounds);
+        bookRetry(holdUntil);
+        console.warn(`Sync failed; trying again in ${Math.round((holdUntil - Date.now()) / 1000)} s`, e);
+      }
     } finally {
       running = null;
     }
@@ -366,7 +484,8 @@ export function syncNow(): Promise<void> {
 export function requestSync(delayMs = 700): void {
   if (!cloudConfigured() || !deviceReady()) return;
   if (timer) clearTimeout(timer);
-  timer = setTimeout(() => void syncNow(), delayMs);
+  // After a failed sync, asking again (a change from the family, the app coming back) waits too.
+  timer = setTimeout(() => void syncNow(), Math.max(delayMs, holdUntil - Date.now()));
 }
 
 // ---------------------------------------------------------------- realtime: the family changed
@@ -407,8 +526,18 @@ export function stopRealtime() {
 
 // ---------------------------------------------------------------- requests to let a device in (shown to approvers)
 
-export const useDeviceRequests = create<{ requests: DeviceRequest[]; refresh(): Promise<void> }>((set) => ({
+export const useDeviceRequests = create<{
+  requests: DeviceRequest[];
+  /** Requests whose sheet was closed. They stay on Home until approved or declined (re-test N41). */
+  closed: string[];
+  refresh(): Promise<void>;
+  close(id: string): void;
+  review(id: string): void;
+}>((set) => ({
   requests: [],
+  closed: [],
+  close: (id) => set((s) => ({ closed: s.closed.includes(id) ? s.closed : [...s.closed, id] })),
+  review: (id) => set((s) => ({ closed: s.closed.filter((c) => c !== id) })),
   async refresh() {
     const s = useApp.getState();
     if (!s.cloud || !deviceReady()) return set({ requests: [] });

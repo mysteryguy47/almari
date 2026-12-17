@@ -1,7 +1,6 @@
 // Must come first: fills in what Android's JavaScript engine lacks (no-op on the web).
 import '@/lib/polyfills';
 
-import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -19,7 +18,7 @@ import { useApp } from '@/store/app-store';
 import { useUi } from '@/store/ui-store';
 import * as vault from '@/store/vault';
 import { startVaultSync } from '@/store/vault-sync';
-import { APP_FONTS } from '@/lib/app-fonts';
+import { useAppFonts } from '@/lib/app-fonts';
 import { startNotifications } from '@/lib/notify';
 import { guardNavigation } from '@/lib/navigation-guard';
 import { guardScreen } from '@/lib/screen-guard';
@@ -27,6 +26,7 @@ import { checkStorageSafety } from '@/lib/storage-safety';
 import { resumeSession } from '@/sync/account';
 // Registers what happens after this device changes a family's key (new invite links), before any sync runs.
 import '@/sync/actions';
+import { startPaperCache } from '@/lib/paper-cache';
 import { cloudConfigured, startCloud, useSyncStatus } from '@/sync/runtime';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
@@ -83,7 +83,7 @@ function useWaitingForCloud(gate: string): boolean {
 }
 
 export default function RootLayout() {
-  const [fontsLoaded, fontError] = useFonts(APP_FONTS);
+  const [fontsLoaded, fontError] = useAppFonts();
   const hydrated = useApp((s) => s.hydrated);
   const { gate, opened } = useVaultGate();
   // Another tab has Almari open, or the saved data could not be read: show that instead of the app.
@@ -108,6 +108,9 @@ export default function RootLayout() {
       }
     }
   }, [shown]);
+
+  // Unlocked copies of papers in the phone's cache: cleared at start and when the app locks (re-test N14).
+  useEffect(() => startPaperCache(), []);
 
   useEffect(() => {
     // Once saved data has loaded: check the sign-in is still good, then keep the family in sync.

@@ -12,7 +12,6 @@
  *   is then only for web devices from before that, until their first unlock, and for Android.
  *   Nothing is drawn behind it on the web (see LockGate).
  */
-import * as LocalAuthentication from 'expo-local-authentication';
 import { router, usePathname } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { AppState, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
@@ -20,16 +19,19 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 
-import { displayName } from '@/domain/access';
-import { pinWaitLeft, weakPinReason } from '@/domain/family-rules';
+import { weakPinReason } from '@/domain/family-rules';
+import { maskEmail } from '@/domain/validation';
 import { normaliseKitWords, validRecoveryWords } from '@/lib/crypto';
-import { activePinReset, useApp } from '@/store/app-store';
-import { useCtx } from '@/store/hooks';
+import { checkFingerprint, enrolFingerprint, fingerprintAvailable, forgetFingerprint } from '@/lib/fingerprint';
+import { useMotion } from '@/lib/motion';
+import { ensureReauth } from '@/lib/reauth';
+import { activePinReset, pinWaitNow, useApp } from '@/store/app-store';
+import { useAppLockShowing } from '@/store/hooks';
 import { flushSaves } from '@/store/persist-storage';
 import * as vault from '@/store/vault';
 import { LOCK_AFTER_BACKGROUND_MS, toast, useUi } from '@/store/ui-store';
 import { signIn, signOutAndForget } from '@/sync/account';
-import { useTheme } from '@/theme/ThemeProvider';
+import { LARGE_TAP, useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 
 import { GoogleButton } from './AuthBits';
@@ -40,22 +42,36 @@ import { Sheet } from './Sheet';
 import { SlideToConfirm } from './SlideToConfirm';
 import { T } from './Text';
 
-async function biometricAvailable(): Promise<boolean> {
-  if (Platform.OS === 'web') return false;
-  try {
-    return (await LocalAuthentication.hasHardwareAsync()) && (await LocalAuthentication.isEnrolledAsync());
-  } catch {
-    return false;
+const FINGERPRINT_CHANGED = 'Fingerprints on this phone changed, so fingerprint unlock is off. Enter your PIN. You can turn it on again in Settings → App lock.';
+
+/** A fingerprint that opens the Keystore key, or why not. A changed set of fingerprints turns it off. */
+async function tryFingerprint(prompt: string): Promise<'ok' | 'cancelled' | 'changed'> {
+  const result = await checkFingerprint(prompt, useApp.getState().device.biometricCheck);
+  if (result === 'changed') {
+    useApp.getState().setBiometrics(false);
+    await forgetFingerprint();
   }
+  return result;
 }
 
-async function tryBiometric(prompt: string): Promise<boolean> {
-  try {
-    const result = await LocalAuthentication.authenticateAsync({ promptMessage: prompt, cancelLabel: 'Use PIN', disableDeviceFallback: true });
-    return result.success;
-  } catch {
+/**
+ * Turns fingerprint unlock on or off (re-test N12, N43). On asks for the PIN first, unless it was
+ * chosen a moment ago, then for one fingerprint, which keeps the secret behind it.
+ */
+export async function setFingerprintUnlock(on: boolean, { askPin = true }: { askPin?: boolean } = {}): Promise<boolean> {
+  if (!on) {
+    useApp.getState().setBiometrics(false);
+    await forgetFingerprint();
+    return true;
+  }
+  if (askPin && !(await ensureReauth('Turn on fingerprint unlock', { fresh: true }))) return false;
+  const check = await enrolFingerprint('Turn on fingerprint unlock');
+  if (!check) {
+    toast('Fingerprint unlock is still off.', { tone: 'info' });
     return false;
   }
+  useApp.getState().setBiometrics(true, check);
+  return true;
 }
 
 /** "28 seconds", "5 minutes", "1 hour". */
@@ -87,10 +103,9 @@ function useClock(active: boolean): number {
 /** Checks a PIN, and keeps the pad waiting while wrong PINs require it. */
 function usePinCheck(onOk: () => void) {
   const verifyPin = useApp((s) => s.verifyPin);
-  const failures = useApp((s) => s.device.pinFailures);
-  const waitUntil = useApp((s) => s.device.pinWaitUntil);
-  const now = useClock(!!waitUntil);
-  const left = pinWaitLeft(failures, waitUntil, now);
+  const device = useApp(useShallow((s) => ({ pinFailures: s.device.pinFailures, pinWait: s.device.pinWait, pinWaitUntil: s.device.pinWaitUntil })));
+  useClock(!!(device.pinWait || device.pinWaitUntil));
+  const left = pinWaitNow(device);
   const [message, setMessage] = useState<string>();
   const submit = async (pin: string) => {
     const result = await verifyPin(pin);
@@ -115,17 +130,7 @@ function usePinCheck(onOk: () => void) {
 }
 
 /** Whether this device has a family worth locking: any but the sample. */
-function useHasRealFamily(): boolean {
-  return useApp((s) => Object.values(s.families).some((f) => !f.isSample));
-}
-
-/** Whether the PIN screen is covering the app right now. */
-export function useAppLockShowing(): boolean {
-  const pinSet = useApp((s) => !!s.device.pinHash);
-  const hasReal = useHasRealFamily();
-  const locked = useUi((s) => s.locked);
-  return pinSet && hasReal && locked;
-}
+export { useAppLockShowing };
 
 /** "Forgot your PIN?" is waiting for the account to sign in again (not yet done). */
 function useResetPending(): boolean {
@@ -204,6 +209,7 @@ export function AppLock() {
   const pathname = usePathname();
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
+  const motion = useMotion();
   const [pane, setPane] = useState<Pane>(resetPending ? 'sign-in' : 'pin');
   const [wordsOk, setWordsOk] = useState(false);
 
@@ -236,8 +242,8 @@ export function AppLock() {
 
   return (
     <Animated.View
-      entering={FadeIn.duration(120)}
-      exiting={FadeOut.duration(200)}
+      entering={motion ? FadeIn.duration(120) : undefined}
+      exiting={motion ? FadeOut.duration(200) : undefined}
       style={[StyleSheet.absoluteFill, styles.lock, { backgroundColor: palette.bg, paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.lg }]}
       accessibilityViewIsModal
       aria-modal
@@ -257,30 +263,23 @@ function LockHead({ title, line }: { title: string; line: string }) {
   );
 }
 
-/** The family name and the person's name for the lock screen. */
-function useLockNames(): { family: string; person?: string } {
-  const ctx = useCtx();
-  const firstReal = useApp((s) => Object.values(s.families).find((f) => !f.isSample)?.name ?? 'Almari');
-  if (ctx && !ctx.family.isSample) return { family: ctx.family.name, person: displayName(ctx.viewer) };
-  return { family: firstReal };
-}
-
 function PinPane({ onForgot }: { onForgot: () => void }) {
   const unlock = useUi((s) => s.unlock);
   const locked = useUi((s) => s.locked);
   const biometrics = useApp((s) => s.device.biometrics);
   const noteUnlocked = useApp((s) => s.noteUnlocked);
-  const names = useLockNames();
   const [bioReady, setBioReady] = useState(false);
+  const [bioMessage, setBioMessage] = useState<string>();
   const { submit, message, waiting } = usePinCheck(unlock);
 
   useEffect(() => {
-    biometricAvailable().then((ok) => setBioReady(ok && biometrics));
+    fingerprintAvailable().then((ok) => setBioReady(ok && biometrics));
   }, [biometrics]);
 
   const fingerprint = () =>
-    tryBiometric('Unlock your family vault').then((ok) => {
-      if (!ok) return;
+    tryFingerprint('Unlock your family vault').then((result) => {
+      if (result === 'changed') setBioMessage(FINGERPRINT_CHANGED);
+      if (result !== 'ok') return;
       noteUnlocked();
       unlock();
     });
@@ -293,9 +292,11 @@ function PinPane({ onForgot }: { onForgot: () => void }) {
 
   return (
     <View style={styles.pane}>
-      <LockHead title="Kaun hai?" line={`${names.family} is locked. Enter your PIN${names.person ? `, ${names.person}` : ''}.`} />
-      <PinPad testID="lock-pin" onSubmit={submit} message={message} disabled={waiting} onBiometric={bioReady ? fingerprint : undefined} />
-      <Pressable onPress={onForgot} accessibilityRole="button" hitSlop={10} testID="forgot-pin">
+      {/* Nothing about whose phone or family it is before the PIN (re-test N33). */}
+      <LockHead title="Kaun hai?" line="Almari is locked. Enter your PIN." />
+      <PinPad testID="lock-pin" onSubmit={submit} message={message ?? bioMessage} disabled={waiting} onBiometric={bioReady ? fingerprint : undefined} />
+      {/* A full 48 dp target, not a 20 dp line of text (re-test N28). */}
+      <Pressable onPress={onForgot} accessibilityRole="button" style={styles.forgot} testID="forgot-pin">
         <T variant="smallStrong" color="accent" align="center">Forgot your PIN?</T>
       </Pressable>
     </View>
@@ -312,7 +313,7 @@ function ForgotPane({ onPick }: { onPick: (pane: Pane) => void }) {
       <View style={styles.choices}>
         {cloud ? (
           <Button
-            label={`Sign in again as ${cloud.email}`}
+            label={`Sign in again as ${maskEmail(cloud.email)}`}
             icon="LogIn"
             testID="forgot-sign-in"
             onPress={() => {
@@ -369,7 +370,7 @@ function SignInAgainPane({ onBack }: { onBack: () => void }) {
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <LockHead title="Sign in again" line={`Sign in as ${cloud.email} to choose a new PIN. Another account cannot open this family.`} />
+        <LockHead title="Sign in again" line={`Sign in as ${maskEmail(cloud.email)} to choose a new PIN. Another account cannot open this family.`} />
         <View style={styles.choices}>
           {cloud.google ? <GoogleButton onSignedIn={() => undefined} /> : null}
           {cloud.hasPassword ? (
@@ -407,7 +408,7 @@ function WordsPane({ onBack, onOk }: { onBack: () => void; onOk: () => void }) {
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <LockHead title="Your recovery words" line="Type the 12 words you wrote down when you set the PIN, in order." />
         <View style={styles.choices}>
-          <TextField label="12 recovery words" value={text} onChangeText={setText} multiline autoCapitalize="none" testID="recovery-words" />
+          <TextField label="12 recovery words" value={text} onChangeText={setText} multiline privateText testID="recovery-words" />
           {message ? <T variant="smallStrong" color="sindoor" accessibilityLiveRegion="polite">{message}</T> : null}
           <Button label="Check the words" onPress={submit} loading={busy} testID="recovery-check" />
           <Button label="Back" variant="secondary" onPress={onBack} testID="words-back" />
@@ -419,13 +420,18 @@ function WordsPane({ onBack, onOk }: { onBack: () => void; onOk: () => void }) {
 
 function ErasePane({ onBack }: { onBack: () => void }) {
   const cloud = useApp((s) => s.cloud);
-  const localNames = useApp((s) => Object.values(s.families).filter((f) => f.storage === 'local' && !f.isSample).map((f) => f.name).join(', '));
+  // A count, not names: this pane is open to anyone holding the phone (re-test N33).
+  const localCount = useApp((s) => Object.values(s.families).filter((f) => f.storage === 'local' && !f.isSample).length);
+  const neverBackedUp = useApp((s) => !s.device.lastBackupAt);
   const erase = async () => {
     if (cloud) await signOutAndForget();
     else {
       useApp.getState().clearLocal();
       await flushSaves();
     }
+    // Nothing is left for the next setup on this device: an invite opened earlier, answers typed in setup.
+    useUi.getState().setPendingInvite(undefined);
+    useUi.getState().setSetupAbout(undefined);
     useUi.getState().unlock();
     router.replace('/welcome');
     toast('Almari was erased from this device', { tone: 'info' });
@@ -434,17 +440,20 @@ function ErasePane({ onBack }: { onBack: () => void }) {
     <ScrollView contentContainerStyle={styles.scroll}>
       <LockHead title="Erase Almari here?" line="This removes every paper, number and key Almari keeps on this device." />
       <View style={styles.choices}>
-        {localNames ? (
-          <T variant="bodyStrong" color="sindoor">{localNames} {localNames.includes(',') ? 'are' : 'is'} kept on this phone only. Erasing deletes {localNames.includes(',') ? 'them' : 'it'} for good: there is no other copy.</T>
+        {localCount ? (
+          <T variant="bodyStrong" color="sindoor">
+            {localCount === 1 ? 'A family is' : `${localCount} families are`} kept on this device only. Erasing deletes {localCount === 1 ? 'it' : 'them'} for good
+            {neverBackedUp ? `: no backup file was ever saved, so nothing can bring ${localCount === 1 ? 'it' : 'them'} back.` : ', except what is in your last backup file.'}
+          </T>
         ) : null}
         {cloud ? (
           <T variant="body" color="ink2">
             {cloud.kitCreatedAt
-              ? `Your families stay safe in the cloud. Sign in as ${cloud.email} and use your Recovery Kit, or ask another of your devices or a family member to let this device in.`
+              ? `Your families stay safe in the cloud. Sign in as ${maskEmail(cloud.email)} and use your Recovery Kit, or ask another of your devices or a family member to let this device in.`
               : `Your families stay in the cloud, but you have no Recovery Kit. To open them again you will need another of your devices, or someone in your family, to let this device in. With neither, they cannot be opened again.`}
           </T>
         ) : null}
-        <SlideToConfirm label="Slide to erase this device" tone="sindoor" onConfirm={erase} testID="erase-slide" />
+        <SlideToConfirm label="Slide to erase this device" tone="sindoor" onConfirm={erase} confirmWord="ERASE" testID="erase-slide" />
         <Button label="Back" variant="secondary" onPress={onBack} testID="erase-back" />
       </View>
     </ScrollView>
@@ -496,24 +505,29 @@ export function ReauthHost() {
   const noteUnlocked = useApp((s) => s.noteUnlocked);
   const { submit, message, waiting } = usePinCheck(() => finish(true));
 
+  const [bioMessage, setBioMessage] = useState<string>();
+
   useEffect(() => {
     if (!request || !biometrics) return;
-    biometricAvailable().then(async (ok) => {
-      if (ok && (await tryBiometric(request.reason))) {
-        noteUnlocked();
-        finish(true);
-      }
+    fingerprintAvailable().then(async (ok) => {
+      if (!ok) return;
+      const result = await tryFingerprint(request.reason);
+      if (result === 'changed') setBioMessage(FINGERPRINT_CHANGED);
+      if (result !== 'ok') return;
+      noteUnlocked();
+      finish(true);
     });
   }, [request, biometrics, finish, noteUnlocked]);
 
   return (
     <Sheet visible={!!request} onClose={() => finish(false)} title="Is it you?" subtitle={request?.reason} testID="reauth-sheet">
-      <PinPad testID="reauth-pin" onSubmit={submit} message={message} disabled={waiting} />
+      <PinPad testID="reauth-pin" onSubmit={submit} message={message ?? bioMessage} disabled={waiting} />
     </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
+  forgot: { minHeight: LARGE_TAP, justifyContent: 'center', alignSelf: 'center', paddingHorizontal: space.lg },
   behind: { flex: 1 },
   gone: { display: 'none' },
   lock: { zIndex: 100 },

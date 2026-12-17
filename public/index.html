@@ -109,7 +109,8 @@
       }
     </style>
 
-    <script src="/boot.js"></script>
+    <!-- defer: it only sets up offline support and updates, so it never holds up the page (re-test N1). -->
+    <script src="/boot.js" defer></script>
   </head>
 
   <body>

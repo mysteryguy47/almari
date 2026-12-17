@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { Card, Screen } from '@/components/Layout';
+import { Card, goOn, Screen } from '@/components/Layout';
 import { useSignOut } from '@/components/SignOut';
 import { Symbols } from '@/components/Symbols';
 import { T } from '@/components/Text';
@@ -17,6 +17,7 @@ import { useApp } from '@/store/app-store';
 import { useDeviceReady } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { nextRoute, useDeviceSetup } from '@/sync/account';
+import type { FreshStart } from '@/sync/api';
 import { beginApproval, pollApproval, startFreshAccount } from '@/sync/actions';
 import { api } from '@/sync/runtime';
 import { checkDevice, pendingPublicKey, type DeviceState } from '@/sync/vault';
@@ -30,6 +31,7 @@ export default function DeviceSetup() {
   const [state, setState] = useState<DeviceState | null>(useDeviceSetup.get());
   const [busy, setBusy] = useState(false);
   const [confirmFresh, setConfirmFresh] = useState(false);
+  const [fresh, setFresh] = useState<FreshStart | null>(null);
   const [error, setError] = useState<string>();
   const signOut = useSignOut();
 
@@ -41,6 +43,22 @@ export default function DeviceSetup() {
       .catch((e) => setError((e as Error).message));
   }, [cloud, deviceId, state]);
 
+  // Re-test N37: a Start fresh asked for earlier from this device, still waiting or now ready.
+  const canStartFresh = state?.status === 'needs-approval' && !state.familyCanHelp;
+  useEffect(() => {
+    if (!canStartFresh) return;
+    let alive = true;
+    api()
+      .freshStartStatus()
+      .then((row) => {
+        if (alive && row?.device_id === deviceId) setFresh(row);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [canStartFresh, deviceId]);
+
   useEffect(() => {
     if (!pending) return;
     let alive = true;
@@ -50,7 +68,7 @@ export default function DeviceSetup() {
         if (!alive || !result) return;
         if (result.status === 'ready') {
           toast(result.byFamily ? 'You are in. Your Only me items open with your Recovery Kit.' : 'You are in. Welcome back.', { tone: 'success' });
-          router.replace(nextRoute());
+          goOn(nextRoute());
         } else if (result.status === 'declined') {
           toast('The request was declined.', { tone: 'warn' });
         } else if (result.status === 'expired') {
@@ -130,15 +148,24 @@ export default function DeviceSetup() {
       {s && !s.familyCanHelp ? (
         <Card style={styles.card}>
           <T variant="heading">Start fresh</T>
-          <T variant="small" color="ink2">
-            {s.ownDevices.length || s.hasKit
-              ? 'Only if you cannot use the options above. '
-              : 'No other device, Recovery Kit or family member can let you in. '}
-            Starting fresh makes new keys. Papers saved before cannot be opened again, by anyone. That is the price of “even we cannot read it”.
-          </T>
-          {confirmFresh ? (
+          {fresh && !fresh.ready ? (
+            <T variant="small" color="ink2" testID="start-fresh-waiting">
+              You asked to start fresh. To keep your papers safe from someone who only has your password, it waits until {whenText(fresh.ready_at)}. Your other devices have been told, and any of them can stop it. Come back here then.
+            </T>
+          ) : (
+            <T variant="small" color="ink2">
+              {s.ownDevices.length || s.hasKit
+                ? 'Only if you cannot use the options above. '
+                : 'No other device, Recovery Kit or family member can let you in. '}
+              Starting fresh makes new keys. Papers saved before cannot be opened again, by anyone. That is the price of “even we cannot read it”.
+              {s.ownDevices.length
+                ? ` Because ${s.ownDevices.map((d) => d.name).join(', ')} ${s.ownDevices.length > 1 ? 'are' : 'is'} still signed in, it waits seven days and ${s.ownDevices.length > 1 ? 'they are' : 'it is'} told, so nobody with only your password can do it. After that, ${s.ownDevices.length > 1 ? 'they are' : 'it is'} signed out.`
+                : ''}
+            </T>
+          )}
+          {fresh && !fresh.ready ? null : confirmFresh || fresh?.ready ? (
             <Button
-              label="Yes, start fresh"
+              label={fresh?.ready ? 'Start fresh now' : 'Yes, start fresh'}
               variant="danger"
               loading={busy}
               testID="start-fresh-confirm"
@@ -147,7 +174,12 @@ export default function DeviceSetup() {
                 const result = await startFreshAccount();
                 setBusy(false);
                 if (!result.ok) return setError(result.error);
-                router.replace(nextRoute());
+                if (result.value.waiting) {
+                  setFresh(result.value.waiting);
+                  setConfirmFresh(false);
+                  return;
+                }
+                goOn(nextRoute());
               }}
             />
           ) : (
@@ -161,6 +193,10 @@ export default function DeviceSetup() {
       {signOut.sheet}
     </Screen>
   );
+}
+
+function whenText(iso: string): string {
+  return new Date(iso).toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
 }
 
 const styles = StyleSheet.create({

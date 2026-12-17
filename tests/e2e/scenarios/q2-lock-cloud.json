@@ -213,7 +213,11 @@
   ],
   [
    "expect",
-   "Sign in again as {{q2AEmail}}"
+   "Sign in again as "
+  ],
+  [
+   "eval",
+   "(() => { const t = document.body.innerText; if (t.includes('{{q2AEmail}}')) return 'EXPECTED the email masked before the PIN'; return /Sign in again as \\S•••@/.test(t) ? 'ok: masked' : 'EXPECTED a masked email, got ' + (t.match(/Sign in again as \\S+/) || [''])[0]; })()"
   ],
   [
    "tap",

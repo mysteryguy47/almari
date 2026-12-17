@@ -2,7 +2,7 @@
  * Signing in and out with Supabase Auth, and getting this device ready
  * afterwards. Screens call these; none of them touch Supabase directly.
  */
-import type { User } from '@supabase/supabase-js';
+import type { EmailOtpType, Session, SupabaseClient, User } from '@supabase/supabase-js';
 import * as Linking from 'expo-linking';
 import type { Href } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
@@ -16,7 +16,7 @@ import { toast, useUi } from '@/store/ui-store';
 
 import { CloudError } from './api';
 import { setGoogleSignInPending } from './oauth-flag';
-import { api, deviceReady, setRevokedHandler, stopRealtime, supabase, syncNow } from './runtime';
+import { api, deviceReady, separateClient, setRevokedHandler, stopRealtime, supabase, syncNow, whileCheckingSignIn } from './runtime';
 import type { CloudState } from './types';
 import { checkDevice, setUpNewAccount, type DeviceState } from './vault';
 
@@ -124,7 +124,16 @@ async function setUpAfterSignIn(): Promise<void> {
   // Signing in never opens the app lock. After "Forgot your PIN?", signing in again as the same
   // account lets the person choose a new PIN (the lock screen asks for it).
   const reset = activePinReset(s.device);
-  if (reset && reset.userId === user.id) useApp.getState().markPinResetVerified();
+  if (reset && reset.userId === user.id) {
+    // Re-test N15: a PIN reset by signing in is told to the account's other devices and limited to
+    // five a day. Without the server's yes (offline, too many, a removed device) there is no new PIN.
+    try {
+      await api().notePinReset(s.device.deviceId);
+    } catch (e) {
+      throw new CloudError(e instanceof CloudError && e.offline ? 'No internet. Connect, then sign in again to choose a new PIN.' : (e as Error).message);
+    }
+    useApp.getState().markPinResetVerified();
+  }
   useApp.setState((d) => {
     d.cloud = cloudFor(user, d.cloud);
     d.device.noAccount = false;
@@ -164,6 +173,24 @@ export function nextRoute(): Href {
   if (Object.keys(s.cloud.memberships).length === 0 && localFamilies === 0) return '/start/you';
   if (!s.device.pinHash) return pinOrSetupStep();
   return '/';
+}
+
+/**
+ * This person already has a family of their own on this device (not the sample), so setup's first
+ * two steps are behind them. Going back to them must not make a second family (re-test N6).
+ */
+export function hasOwnFamily(): boolean {
+  const s = useApp.getState();
+  return Object.keys(s.cloud?.memberships ?? {}).length > 0 || Object.values(s.families).some((f) => f.storage === 'local' && !f.isSample);
+}
+
+/**
+ * First-run setup is over on this device: its PIN is set and no step is waiting. Steps 3 and 4
+ * then open Home (Back, the browser's Forward button, a typed address), not the step again.
+ */
+export function setupIsOver(): boolean {
+  const { pinHash, setupStep } = useApp.getState().device;
+  return !!pinHash && !setupStep;
 }
 
 /** Before the PIN, any setup step still unanswered (reopened mid-setup). */
@@ -292,29 +319,94 @@ export function linkErrorMessage(code: string | undefined, error: string | undef
   return 'This link did not work. Ask for a new one, or sign in.';
 }
 
-export async function finishRedirect(params: { code?: string; token_hash?: string; type?: string; error?: string; error_code?: string; error_description?: string }): Promise<
-  { status: 'ok'; recovery: boolean } | { status: 'error'; message: string; confirmed?: boolean }
-> {
+export type LinkResult =
+  | { status: 'ok'; recovery: boolean }
+  /** An email link, and no account on this device yet: say whose account it is and ask (acceptLinkSignIn or declineLinkSignIn). */
+  | { status: 'ask'; email: string; recovery: boolean }
+  /** A link for an account other than this device's: nothing here was touched, and that sign-in is ended. */
+  | { status: 'other-account' }
+  | { status: 'error'; message: string; confirmed?: boolean };
+
+/** An email link's sign-in, kept on its own client until the person says the account is theirs. */
+let heldLink: { client: SupabaseClient; session: Session } | null = null;
+
+async function takeSession(session: Session): Promise<void> {
+  const { error } = await supabase().auth.setSession({ access_token: session.access_token, refresh_token: session.refresh_token });
+  if (error) throw new CloudError(friendly(error));
+}
+
+/**
+ * Finishes a link from an email or from Google. Re-test N16: the account is checked before this
+ * device's own sign-in is touched. `expectedUserId` is the account already on this device, if any.
+ */
+export async function finishRedirect(
+  params: { code?: string; token_hash?: string; type?: string; error?: string; error_code?: string; error_description?: string },
+  expectedUserId?: string,
+): Promise<LinkResult> {
   if (params.error || params.error_code || params.error_description) return { status: 'error', message: linkErrorMessage(params.error_code, params.error) };
   if (params.token_hash && params.type) {
-    const type = params.type as 'signup' | 'recovery' | 'email' | 'invite' | 'magiclink' | 'email_change';
-    const { error } = await supabase().auth.verifyOtp({ token_hash: params.token_hash, type });
-    if (error) return { status: 'error', message: 'This link has expired or was already used. Ask for a new one.' };
-    return { status: 'ok', recovery: type === 'recovery' };
-  }
-  if (params.code) {
-    const { data, error } = await supabase().auth.exchangeCodeForSession(params.code);
+    // Anyone can make such a link for their own account and send it to someone. It is opened on a
+    // client of its own, and its sign-in moves to the app only once it is known to be the right one.
+    const type = params.type as EmailOtpType;
+    const client = separateClient();
+    const { data, error } = await client.auth.verifyOtp({ token_hash: params.token_hash, type });
     if (error) {
-      // Opened on another device or browser than the one that asked: the email is confirmed all the same.
-      if (/code verifier|flow state|both auth code and code verifier/i.test(error.message)) {
-        return { status: 'error', message: 'Done. Now sign in on this device.', confirmed: true };
-      }
+      if (/fetch|network|load failed/i.test(error.message)) return { status: 'error', message: 'No internet. Connect, then open the link again.' };
       return { status: 'error', message: 'This link has expired or was already used. Ask for a new one.' };
     }
-    if (!data.session) return { status: 'error', message: 'The sign-in did not finish. Try again.' };
-    return { status: 'ok', recovery: false }; // the route that received the link knows whether it was a reset
+    if (!data.session || !data.user) return { status: 'error', message: 'Done. Now sign in on this device.', confirmed: true };
+    const recovery = type === 'recovery';
+    if (expectedUserId && data.user.id !== expectedUserId) {
+      await client.auth.signOut({ scope: 'local' }).catch(() => undefined); // ends that sign-in on the server too
+      return { status: 'other-account' };
+    }
+    if (!expectedUserId) {
+      heldLink = { client, session: data.session };
+      return { status: 'ask', email: data.user.email ?? '', recovery };
+    }
+    await takeSession(data.session);
+    return { status: 'ok', recovery };
+  }
+  if (params.code) {
+    // A Google or email-confirmation code works only with a secret this browser keeps (PKCE), in the
+    // app's own client, so it is finished there. Family data waits meanwhile, and another account's
+    // sign-in is ended at once and this device's own put back.
+    const code = params.code;
+    return whileCheckingSignIn(async (): Promise<LinkResult> => {
+      const own = expectedUserId ? (await supabase().auth.getSession()).data.session : null;
+      const { data, error } = await supabase().auth.exchangeCodeForSession(code);
+      if (error) {
+        // Opened on another device or browser than the one that asked: the email is confirmed all the same.
+        if (/code verifier|flow state|both auth code and code verifier/i.test(error.message)) {
+          return { status: 'error', message: 'Done. Now sign in on this device.', confirmed: true };
+        }
+        return { status: 'error', message: 'This link has expired or was already used. Ask for a new one.' };
+      }
+      if (!data.session || !data.user) return { status: 'error', message: 'The sign-in did not finish. Try again.' };
+      if (expectedUserId && data.user.id !== expectedUserId) {
+        await supabase().auth.signOut({ scope: 'local' }).catch(() => undefined);
+        if (own?.user.id === expectedUserId) await takeSession(own).catch(() => undefined);
+        return { status: 'other-account' };
+      }
+      return { status: 'ok', recovery: false }; // the route that received the link knows whether it was a reset
+    });
   }
   return { status: 'error', message: 'This link is incomplete. Open the whole link from the email.' };
+}
+
+/** "Yes, that is my email": the link's sign-in becomes this device's. */
+export async function acceptLinkSignIn(): Promise<void> {
+  const held = heldLink;
+  heldLink = null;
+  if (!held) throw new CloudError('This sign-in has run out. Open the link from the email again.');
+  await takeSession(held.session);
+}
+
+/** "No, this is not me": the link's sign-in is ended, and nothing on this device changed. */
+export async function declineLinkSignIn(): Promise<void> {
+  const held = heldLink;
+  heldLink = null;
+  await held?.client.auth.signOut({ scope: 'local' }).catch(() => undefined);
 }
 
 /** Sets a new password: after a reset link, or a Google user adding one in Settings. */
@@ -364,6 +456,7 @@ async function forgetThisDevice(): Promise<void> {
   }
   await supabase().auth.signOut({ scope: 'local' }).catch(() => undefined);
   useApp.getState().clearLocal();
+  useUi.getState().setSetupAbout(undefined); // and the setup answers kept through a reload (re-test N18)
   useUi.getState().lock();
   await flushSaves();
 }

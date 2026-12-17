@@ -26,6 +26,9 @@ jest.mock('../idb', () => {
 });
 // The web uses the libsodium build with Argon2id.
 jest.mock('@/lib/crypto/sodium', () => require('libsodium-wrappers-sumo'));
+// Each page's steady clock (performance.now), set by the test (re-test N10).
+let mockClock = { clock: 'page-1', now: 0 };
+jest.mock('@/lib/steady-clock', () => ({ steadyNow: () => mockClock }));
 
 if (!globalThis.crypto?.subtle) Object.defineProperty(globalThis, 'crypto', { value: webcrypto });
 
@@ -89,20 +92,46 @@ describe('the web vault', () => {
   });
 
   it('after five wrong PINs it waits, and even the right PIN is not tried meanwhile; the count survives a reload', async () => {
+    mockClock = { clock: 'page-1', now: 0 };
     let { vault } = load();
     await vault.startVault();
     await vault.setPin('2580');
     ({ vault } = load());
     await vault.startVault();
-    const now = Date.UTC(2026, 11, 15, 10);
-    for (let i = 0; i < 4; i++) expect((await vault.unlockWithPin('0000', now)).status).toBe('wrong');
-    const fifth = await vault.unlockWithPin('0000', now);
-    expect(fifth).toEqual({ status: 'wait', until: now + 30_000 });
+    for (let i = 0; i < 4; i++) expect((await vault.unlockWithPin('0000')).status).toBe('wrong');
+    const fifth = await vault.unlockWithPin('0000');
+    expect(fifth).toEqual({ status: 'wait', left: 30_000 });
 
+    // A reload: a new page, with its own clock. The wait goes on from what was left.
+    mockClock = { clock: 'page-2', now: 500 };
     ({ vault } = load());
+    expect((await vault.startVault()).wait).toMatchObject({ left: 30_000, clock: 'page-2' });
+    mockClock = { clock: 'page-2', now: 10_500 };
+    expect(await vault.unlockWithPin('2580')).toEqual({ status: 'wait', left: 20_000 });
+    mockClock = { clock: 'page-2', now: 30_501 };
+    expect(await vault.unlockWithPin('2580')).toEqual({ status: 'ok' });
+  });
+
+  it('re-test N10: moving the computer’s clock forward, or closing the page, does not end the wait', async () => {
+    mockClock = { clock: 'page-1', now: 0 };
+    let { vault } = load();
     await vault.startVault();
-    expect(await vault.unlockWithPin('2580', now + 10_000)).toEqual({ status: 'wait', until: now + 30_000 });
-    expect(await vault.unlockWithPin('2580', now + 31_000)).toEqual({ status: 'ok' });
+    await vault.setPin('2580');
+    for (let i = 0; i < 5; i++) await vault.unlockWithPin('0000');
+    const wall = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000);
+    try {
+      mockClock = { clock: 'page-1', now: 1_000 };
+      expect(await vault.unlockWithPin('2580')).toEqual({ status: 'wait', left: 29_000 });
+      // Reopened later, with the clock still ahead: only time on an open page counts.
+      mockClock = { clock: 'page-2', now: 0 };
+      ({ vault } = load());
+      await vault.startVault();
+      expect(await vault.unlockWithPin('2580')).toEqual({ status: 'wait', left: 29_000 });
+    } finally {
+      wall.mockRestore();
+    }
+    mockClock = { clock: 'page-2', now: 29_001 };
+    expect(await vault.unlockWithPin('2580')).toEqual({ status: 'ok' });
   });
 
   it('the recovery words open it for a new PIN; the old PIN stops working', async () => {
@@ -126,6 +155,34 @@ describe('the web vault', () => {
     await vault.startVault();
     expect((await vault.unlockWithPin('2580')).status).toBe('wrong');
     expect((await vault.unlockWithPin('7391')).status).toBe('ok');
+  });
+
+  it('re-test N17: after recovery, the family’s birth dates and mobiles are known before the new PIN', async () => {
+    let { vault, kv } = load();
+    const { backupFileKey, initCrypto } = require('@/lib/crypto');
+    const { weakPinReason } = require('@/domain/family-rules');
+    await vault.startVault();
+    await initCrypto();
+    const saved = {
+      state: { families: { f1: { members: [{ fullName: 'Meera', dob: '1987-03-14', phone: '+91 98765 47381' }, { fullName: 'Bruno', isPet: true }] }, f2: { members: [] } } },
+      version: 2,
+    };
+    await kv.setItem('almari-state', JSON.stringify(saved));
+    await vault.setPin('2580');
+    await vault.setWordsKey(backupFileKey(WORDS));
+
+    ({ vault, kv } = load());
+    await vault.startVault();
+    expect(await vault.recoveredPeople('almari-state')).toEqual([]); // nothing before the words
+    expect(await vault.recoverWithWords(WORDS)).toBe(true);
+    const people = await vault.recoveredPeople('almari-state');
+    expect(people).toEqual([{ dob: '1987-03-14', phone: '+91 98765 47381' }, { dob: undefined, phone: undefined }]);
+    expect(weakPinReason('1403', people)).toMatch(/birth date/);
+    expect(weakPinReason('7381', people)).toMatch(/mobile number/);
+    expect(weakPinReason('7391', people)).toBeUndefined();
+    expect(await vault.recoveredPeople('nothing-saved-here')).toEqual([]);
+    await vault.finishRecovery('7391');
+    expect(JSON.parse((await kv.getItem('almari-state'))!)).toEqual(saved);
   });
 
   it('the account’s secret, held by the server, opens it; anything else does not', async () => {

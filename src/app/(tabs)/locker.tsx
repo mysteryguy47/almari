@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Avatar, Stamp } from '@/components/Bits';
-import { Button } from '@/components/Button';
+import { Button, ButtonRow } from '@/components/Button';
 import { Segmented } from '@/components/Fields';
 import { Card, EmptyState, Row, Screen, Section } from '@/components/Layout';
 import { BankMark } from '@/components/Marks';
@@ -116,10 +116,10 @@ export default function Locker() {
                 </Section>
               );
             })}
-            <View style={styles.row}>
-              <View style={styles.flex}><Button label="Bank account" variant="secondary" icon="Plus" onPress={() => router.push('/bank/new')} /></View>
-              <View style={styles.flex}><Button label="Card" variant="secondary" icon="Plus" onPress={() => router.push('/card/new')} /></View>
-            </View>
+            <ButtonRow>
+              <Button label="Bank account" variant="secondary" icon="Plus" onPress={() => router.push('/bank/new')} />
+              <Button label="Card" variant="secondary" icon="Plus" onPress={() => router.push('/card/new')} />
+            </ButtonRow>
           </>
         ) : (
           <EmptyState
@@ -167,6 +167,6 @@ export default function Locker() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   gap: { height: space.lg },
-  row: { flexDirection: 'row', gap: space.md },
+  row: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: space.md },
   footerNote: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.xxl },
 });

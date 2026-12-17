@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { activeAccountMembers, displayName } from '@/domain/access';
 import { MAX_FAMILIES_PER_PERSON } from '@/domain/family-rules';
 import { useApp } from '@/store/app-store';
-import { useAccount, useCtx } from '@/store/hooks';
+import { useCtx, useMyFamilies } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { space } from '@/theme/tokens';
 
@@ -18,8 +18,7 @@ import { T } from './Text';
 /** Switch between the families you belong to (up to three), or start another. */
 export function FamilySwitcher({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const ctx = useCtx();
-  const account = useAccount();
-  const families = useApp((s) => s.families);
+  const myFamilies = useMyFamilies();
   const switchFamily = useApp((s) => s.switchFamily);
   const exitSample = useApp((s) => s.exitSample);
   if (!ctx) return null;
@@ -40,7 +39,7 @@ export function FamilySwitcher({ visible, onClose }: { visible: boolean; onClose
     );
   }
 
-  const mine = (account?.familyIds ?? []).map((id) => families[id]).filter(Boolean);
+  const mine = myFamilies;
   return (
     <Sheet visible={visible} onClose={onClose} title="Your families" subtitle={`You can belong to up to ${MAX_FAMILIES_PER_PERSON}.`} testID="family-switcher">
       <Card padded={false}>
@@ -49,7 +48,7 @@ export function FamilySwitcher({ visible, onClose }: { visible: boolean; onClose
             key={f.id}
             testID={`family-${f.id}`}
             title={f.name}
-            subtitle={`${f.members.length} members`}
+            subtitle={`${f.members.length} ${f.members.length === 1 ? 'member' : 'members'}${f.storage === 'local' ? ' · on this phone only' : ''}`}
             icon="House"
             tint="inland"
             divider={i > 0}

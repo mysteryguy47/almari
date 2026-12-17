@@ -6,7 +6,9 @@ import { getCategory, getTemplate } from '@/domain/templates';
 import type { FileRef } from '@/domain/types';
 import { extensionOf } from '@/domain/validation';
 import { fileUrl } from '@/store/files';
-import { useCtx } from '@/store/hooks';
+import { PAPER_IMAGE_CACHE } from '@/lib/paper-cache';
+import { usePaperCopies } from '@/lib/paper-copies';
+import { useAppLockShowing, useCtx } from '@/store/hooks';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space, tintColors } from '@/theme/tokens';
 
@@ -17,21 +19,27 @@ import { T } from './Text';
 
 const ASPECT = { card: 1.586, a4: 0.707, photo: 0.78 } as const;
 
-/** Loads a stored file's local URL (file:// on Android, blob: on the web). */
+/**
+ * Loads a stored file's local URL (file:// on Android, blob: on the web). On a phone the unlocked
+ * copy is cleared when the app locks (re-test N14): while the PIN screen shows, nothing is loaded,
+ * and afterwards a fresh copy of this round is made.
+ */
 export function useFileUrl(file: FileRef | undefined): string | null {
-  const [loaded, setLoaded] = useState<{ id: string; url: string | null }>();
+  const hidden = useAppLockShowing();
+  const round = usePaperCopies((s) => s.round);
+  const [loaded, setLoaded] = useState<{ id: string; url: string | null; round: number }>();
   useEffect(() => {
     let alive = true;
-    if (!file || file.kind === 'sample') return;
+    if (!file || file.kind === 'sample' || hidden) return;
     fileUrl(file)
-      .then((url) => alive && setLoaded({ id: file.id, url }))
-      .catch(() => alive && setLoaded({ id: file.id, url: null }));
+      .then((url) => alive && setLoaded({ id: file.id, url, round }))
+      .catch(() => alive && setLoaded({ id: file.id, url: null, round }));
     return () => {
       alive = false;
     };
-  }, [file]);
-  // Only the URL of the file being shown, never a stale one from a previous file.
-  return file && loaded?.id === file.id ? loaded.url : null;
+  }, [file, hidden, round]);
+  // Only the URL of the file being shown, made in this round, never a stale or cleared one.
+  return file && !hidden && loaded?.id === file.id && loaded.round === round ? loaded.url : null;
 }
 
 /**
@@ -52,6 +60,7 @@ export function DocThumb({ templateId, file, width, title, accountId }: { templa
     return (
       <Image
         source={{ uri: url }}
+        cachePolicy={PAPER_IMAGE_CACHE}
         style={{ width, height, borderRadius: radius.sm, backgroundColor: palette.surfaceAlt }}
         contentFit="cover"
         accessibilityLabel={title ?? template.name}

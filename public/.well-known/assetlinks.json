@@ -1,0 +1,15 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "in.blackmonkey.almari",
+      "sha256_cert_fingerprints": [
+        "07:27:8B:11:5F:BD:6A:D9:43:B4:2C:FE:97:F7:F0:D3:E8:40:F2:3A:6C:D6:1F:15:E6:C2:A8:1A:7F:1B:DC:4B",
+        "73:32:0B:70:57:68:66:BC:B1:2A:C6:0C:4A:72:84:E1:F9:30:9F:DA:87:1F:D9:82:B4:C1:44:D4:21:18:35:EF",
+        "38:19:ED:14:2D:26:D8:60:DA:1B:2B:D1:E6:36:7C:5B:5F:35:CC:07:3F:A4:B7:93:30:6C:D6:68:DC:0E:BA:D9",
+        "3A:21:45:C9:73:EA:02:12:CF:02:F0:7E:69:18:98:21:B7:39:7D:A9:1A:54:E1:27:82:A5:56:70:06:16:63:93"
+      ]
+    }
+  }
+]

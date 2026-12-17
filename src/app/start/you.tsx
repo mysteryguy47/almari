@@ -1,19 +1,19 @@
-import { Redirect, router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { Redirect, router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
 
 import { useSaveAnyway } from '@/components/SaveAnyway';
 import { Button } from '@/components/Button';
 import { ChipChoice, DateField, TextField } from '@/components/Fields';
-import { Card, Screen, Section } from '@/components/Layout';
+import { Card, goOn, Screen, Section } from '@/components/Layout';
 import { T } from '@/components/Text';
 import type { Gender } from '@/domain/types';
 import { checkPersonName, checkPhone } from '@/domain/validation';
 import { GENDERS } from '@/lib/options';
 import { useApp } from '@/store/app-store';
 import { useAccount } from '@/store/hooks';
-import { nextRoute } from '@/sync/account';
-import { useUi } from '@/store/ui-store';
+import { hasOwnFamily, nextRoute } from '@/sync/account';
+import { loadSetupDraft, saveSetupDraft, useUi } from '@/store/ui-store';
 import { askToJoin, invitesForMe } from '@/sync/actions';
 import type { InviteRow } from '@/sync/api';
 import { requestSync } from '@/sync/runtime';
@@ -34,6 +34,35 @@ export default function AboutYou() {
   const joined = useApp((s) => Object.keys(s.cloud?.memberships ?? {}).length > 0);
   const noAccount = useApp((s) => !!s.device.noAccount);
 
+  // What was typed survives a reload (phones reload background tabs often, re-test N18): sealed in
+  // this tab's session storage, never in the page address. Brought back unless typing began first.
+  const typed = useRef(false);
+  const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [restored, setRestored] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void loadSetupDraft().then((draft) => {
+      if (!live || !draft || typed.current) return;
+      setFullName(draft.about.fullName);
+      setDob(draft.about.dob);
+      setGender(draft.about.gender);
+      setPhone(draft.about.phone ?? '+91 ');
+      setRestored((n) => n + 1); // the date field reads its value again
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!typed.current) return;
+    saveTimer.current = setTimeout(() => void saveSetupDraft({ about: { fullName, dob, gender, phone }, confirmed: false }), 400);
+    return () => clearTimeout(saveTimer.current);
+  }, [fullName, dob, gender, phone]);
+  const typing = <V,>(set: (value: V) => void) => (value: V) => {
+    typed.current = true;
+    set(value);
+  };
+
   useEffect(() => {
     if (account) invitesForMe().then(setInvites).catch(() => undefined);
   }, [account]);
@@ -45,9 +74,23 @@ export default function AboutYou() {
     return () => clearInterval(timer);
   }, [asked]);
 
+  // Leaves this step once, however many reasons there are to leave.
+  const left = useRef(false);
+  const leave = useCallback(() => {
+    if (left.current) return;
+    left.current = true;
+    goOn(nextRoute());
+  }, []);
+  // Back from a later step, once the family is made: go on from where setup is (re-test N6).
+  useFocusEffect(
+    useCallback(() => {
+      left.current = false;
+      if (hasOwnFamily()) leave();
+    }, [leave]),
+  );
   useEffect(() => {
-    if (joined) router.replace(nextRoute());
-  }, [joined]);
+    if (joined) leave();
+  }, [joined, leave]);
 
   if (!account && !noAccount) return <Redirect href="/welcome" />;
 
@@ -59,6 +102,7 @@ export default function AboutYou() {
   };
 
   const commit = () => {
+    clearTimeout(saveTimer.current); // the answers below are the ones kept now
     useUi.getState().setSetupAbout({
       fullName: fullName.trim(),
       dob,
@@ -93,12 +137,12 @@ export default function AboutYou() {
         </Card>
       ) : null}
       <T variant="body" color="ink2" style={{ marginBottom: 16 }}>{invites.length ? 'Or start your own family. ' : ''}Write your name as it is on your Aadhaar. Everything else can wait.</T>
-      <TextField label="Full name" value={fullName} onChangeText={setFullName} autoCapitalize="words" required autoComplete="name" check={nameCheck} showCheck={tried} testID="you-name" />
-      <DateField label="Date of birth" value={dob} onChange={setDob} allowYearOnly past onProblem={setDobProblem} helper="Only the year is fine, as on some older Aadhaar cards" testID="you-dob" />
+      <TextField label="Full name" value={fullName} onChangeText={typing(setFullName)} autoCapitalize="words" required autoComplete="name" check={nameCheck} showCheck={tried} testID="you-name" />
+      <DateField key={restored} label="Date of birth" value={dob} onChange={typing(setDob)} allowYearOnly past onProblem={setDobProblem} helper="Only the year is fine, as on some older Aadhaar cards" testID="you-dob" />
       <Section title="Gender">
-        <ChipChoice options={GENDERS} value={gender} onChange={setGender} testID="you-gender" />
+        <ChipChoice options={GENDERS} value={gender} onChange={typing(setGender)} testID="you-gender" />
       </Section>
-      <TextField label="Mobile number" value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" check={checkPhone(phone.trim() === '+91' ? '' : phone)} testID="you-phone" />
+      <TextField label="Mobile number" value={phone} onChangeText={typing(setPhone)} keyboardType="phone-pad" autoComplete="tel" check={checkPhone(phone.trim() === '+91' ? '' : phone)} testID="you-phone" />
       {saveAnyway.sheet}
     </Screen>
   );

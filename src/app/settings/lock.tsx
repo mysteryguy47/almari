@@ -1,4 +1,3 @@
-import * as LocalAuthentication from 'expo-local-authentication';
 import { Redirect } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, StyleSheet } from 'react-native';
@@ -8,8 +7,10 @@ import { ToggleRow } from '@/components/Fields';
 import { Card, Screen, Section } from '@/components/Layout';
 import { PinPad } from '@/components/PinPad';
 import { RecoveryWords } from '@/components/RecoveryWords';
+import { setFingerprintUnlock } from '@/components/Security';
 import { T } from '@/components/Text';
 import { weakPinReason } from '@/domain/family-rules';
+import { fingerprintAvailable } from '@/lib/fingerprint';
 import { ensureReauth } from '@/lib/reauth';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
@@ -20,7 +21,6 @@ export default function LockSettings() {
   const ctx = useCtx();
   const setPin = useApp((s) => s.setPin);
   const biometrics = useApp((s) => s.device.biometrics);
-  const setBiometrics = useApp((s) => s.setBiometrics);
   const [changing, setChanging] = useState(false);
   const [first, setFirst] = useState<string>();
   const [message, setMessage] = useState<string>();
@@ -31,7 +31,7 @@ export default function LockSettings() {
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    Promise.all([LocalAuthentication.hasHardwareAsync(), LocalAuthentication.isEnrolledAsync()]).then(([a, b]) => setBioAvailable(a && b)).catch(() => undefined);
+    fingerprintAvailable().then(setBioAvailable).catch(() => undefined);
   }, []);
   if (!ctx) return <Redirect href="/" />;
 
@@ -66,7 +66,13 @@ export default function LockSettings() {
       </Card>
       {bioAvailable ? (
         <Card style={styles.card}>
-          <ToggleRow title="Unlock with fingerprint" value={biometrics} onValueChange={setBiometrics} />
+          <ToggleRow
+            title="Unlock with fingerprint"
+            subtitle="Asks for your PIN to turn on. Adding a fingerprint to this phone turns it off."
+            value={biometrics}
+            onValueChange={(on) => void setFingerprintUnlock(on)}
+            testID="fingerprint-toggle"
+          />
         </Card>
       ) : Platform.OS === 'web' ? (
         <T variant="small" color="ink3" style={styles.card}>On the iPhone web app the PIN is the lock. Face ID support is being checked for the full app.</T>

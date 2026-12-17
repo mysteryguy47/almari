@@ -15,6 +15,29 @@ export function inviteMessage(name: string, familyName: string, link: string): s
   return `${name}, join ${familyName} on Almari, our family's locked almari for papers. Open this link and sign in with this email: ${link}`;
 }
 
+/**
+ * Straight into WhatsApp, never through a web address: the link in the message carries the key
+ * to the family, and wa.me would get the whole message in its query string (re-test N32). On a
+ * phone, the WhatsApp app takes it directly (whatsapp://), or the share sheet without WhatsApp.
+ * On the web, the browser's share sheet; where there is none, the message is copied to paste.
+ */
+async function sendOnWhatsApp(message: string) {
+  if (Platform.OS !== 'web') {
+    try {
+      await Linking.openURL(`whatsapp://send?text=${encodeURIComponent(message)}`);
+    } catch {
+      await Share.share({ message }).catch(() => undefined);
+    }
+    return;
+  }
+  if (typeof navigator !== 'undefined' && navigator.share) {
+    await navigator.share({ text: message }).catch(() => undefined);
+    return;
+  }
+  await copyText(message, { sensitive: true });
+  toast('Message copied. Paste it into a WhatsApp chat.', { tone: 'success' });
+}
+
 export function InviteActions({ link, message }: { link: string; message: string }) {
   const webShare = Platform.OS === 'web' && typeof navigator !== 'undefined' && !!navigator.share;
   const canShare = Platform.OS !== 'web' || webShare;
@@ -22,7 +45,7 @@ export function InviteActions({ link, message }: { link: string; message: string
     webShare ? navigator.share({ text: message }).catch(() => undefined) : Share.share({ message }).catch(() => undefined);
   return (
     <View style={styles.actions}>
-      <Button label="Send on WhatsApp" icon="MessageCircle" onPress={() => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(message)}`)} testID="invite-whatsapp" />
+      <Button label="Send on WhatsApp" icon="MessageCircle" onPress={() => void sendOnWhatsApp(message)} testID="invite-whatsapp" />
       {canShare ? (
         <Button
           label="Share another way"

@@ -8,6 +8,7 @@ import { SecretsEditor } from '@/components/Credentials';
 import { Segmented, TextField } from '@/components/Fields';
 import { DeleteItem, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
 import { Card, Screen } from '@/components/Layout';
+import { useLeaveGuard } from '@/components/LeaveGuard';
 import { countFilled, More } from '@/components/More';
 import { ValueRow } from '@/components/Secret';
 import { T } from '@/components/Text';
@@ -42,6 +43,7 @@ export default function Login() {
   const [ownerId, setOwnerId] = useState<string | undefined>(existing ? existing.ownerId : ctx?.viewerId);
   const [onlyMe, setOnlyMe] = useState(existing?.onlyMe ?? false);
   const [tried, setTried] = useState(false);
+  const leave = useLeaveGuard({ kind, title, username, password, extraSecrets, website, notes, ownerId, onlyMe }, editing);
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
@@ -94,7 +96,10 @@ export default function Login() {
     });
     toast('Saved in the locker', { tone: 'success' });
     if (existing) setEditing(false);
-    else router.replace(`/login/${saved}`);
+    else {
+      leave.allow();
+      router.replace(`/login/${saved}`);
+    }
   };
 
   return (
@@ -125,6 +130,7 @@ export default function Login() {
         {kind === 'login' ? <TextField label="Website or app" value={website} onChangeText={setWebsite} autoCapitalize="none" keyboardType="url" /> : null}
         <TextField label="Notes" value={notes} onChangeText={setNotes} multiline max={300} />
       </More>
+      {leave.sheet}
     </Screen>
   );
 }

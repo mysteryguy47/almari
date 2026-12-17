@@ -67,6 +67,23 @@ export interface DeviceRequest {
   keyring_box: string | null;
 }
 
+export interface AccountNotice {
+  id: number;
+  kind: 'pin-reset' | 'fresh-start';
+  device_id: string | null;
+  device_name: string | null;
+  at: string;
+}
+
+export interface FreshStart {
+  device_id: string;
+  device_name: string;
+  asked_at: string;
+  ready_at: string;
+  /** By the server's clock. */
+  ready: boolean;
+}
+
 export interface DeviceRow {
   id: string;
   user_id: string;
@@ -332,6 +349,29 @@ export class CloudApi {
   // ---------------------------------------------------------------- account
   deleteMyAccount(): Promise<void> {
     return call(this.client.rpc('delete_my_account'));
+  }
+
+  /** Re-test N15: an Android PIN reset by signing in again, told to the account's other devices. */
+  notePinReset(deviceId: string): Promise<void> {
+    return call(this.client.rpc('note_pin_reset', { p_device_id: deviceId }));
+  }
+
+  /** PIN resets and Start fresh requests on this account, newest first (the last 30 days). */
+  async accountNotices(since?: number): Promise<AccountNotice[]> {
+    return (await call<AccountNotice[]>(this.client.rpc('my_account_notices', { p_since: since ? new Date(since).toISOString() : null }))) ?? [];
+  }
+
+  /** Re-test N37: Start fresh waits seven days while the account's other devices can stop it. */
+  askFreshStart(deviceId: string, deviceName: string): Promise<FreshStart> {
+    return call(this.client.rpc('ask_fresh_start', { p_device_id: deviceId, p_device_name: deviceName }));
+  }
+
+  freshStartStatus(): Promise<FreshStart | null> {
+    return call(this.client.rpc('fresh_start_status'));
+  }
+
+  stopFreshStart(): Promise<boolean> {
+    return call(this.client.rpc('stop_fresh_start'));
   }
 
   // ---------------------------------------------------------------- files (always encrypted bytes)

@@ -12,7 +12,7 @@ import { CONTACT_EMAIL } from '@/lib/contact';
 import { space } from '@/theme/tokens';
 
 const CONTACT = CONTACT_EMAIL ? `write to ${CONTACT_EMAIL}` : 'write to the contact email on Almari’s Google Play page';
-const UPDATED = '18 November 2026';
+const UPDATED = '17 December 2026';
 
 const PARTS: { title: string; points: string[] }[] = [
   {
@@ -39,14 +39,15 @@ const PARTS: { title: string; points: string[] }[] = [
       'Your family’s items and files, as encrypted boxes we cannot open, with what is needed to deliver them: which family and member they belong to, who may read them, their size and when they changed.',
       'Your devices: a name for each (such as “Chrome on Mac”), its public key, and when it was let in, so your family can approve or remove it.',
       'Invites: the email address you invited, until they join or you cancel.',
-      'Failed password attempts for an email, to pause guessing after five tries.',
+      'Web reminders, only if you turn them on in the browser: its push address (from the browser’s maker, such as Google for Chrome) and the times reminders are due. Never what they are about.',
+      'When a PIN is reset by signing in again, or a fresh start is asked for, the device’s name and the time, so your other devices can tell you. Kept 30 days.',
       'Our hosting providers keep short-lived technical logs (such as IP addresses) to run and protect the service.',
     ],
   },
   {
     title: 'Who else is involved',
     points: [
-      'Supabase runs our database, sign-in, file storage and email, in Mumbai, India. Vercel serves the web app.',
+      'Supabase runs our database, sign-in and file storage, in Mumbai, India. Vercel serves the web app. Sign-in emails (links and codes) are sent through ZeptoMail by Zoho.',
       'Google, only if you choose “Continue with Google”.',
       'Razorpay’s public IFSC lookup: when you type an IFSC code while online, that code (and nothing else) is sent to fetch the bank’s branch name.',
       'Reading numbers from a photo happens on your device. The web app downloads the reading model from a public code library (jsDelivr); your photo is not sent.',
@@ -58,7 +59,8 @@ const PARTS: { title: string; points: string[] }[] = [
     points: [
       'What Almari saves on your phone or browser is encrypted with a key that the device keeps (the Android Keystore, or the browser’s protected key store).',
       'Camera, photos and files are used only when you add a paper. Fingerprint or face unlock is checked by your phone; Almari never sees it.',
-      'Reminders are scheduled on the phone itself, with no push server. They name the paper or task, never its number.',
+      'On Android, reminders are scheduled on the phone itself, with no push server. They name the paper or task, never its number.',
+      'On the web, a reminder only says that something in Almari needs you; what it is shows once Almari is open.',
     ],
   },
   {

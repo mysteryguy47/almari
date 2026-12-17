@@ -16,6 +16,7 @@ import { useCtx, useDeviceReady } from '@/store/hooks';
 import { useUi } from '@/store/ui-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { MAX_WIDTH, space, TAB_BAR_HEIGHT } from '@/theme/tokens';
+import { useMotion } from '@/lib/motion';
 
 /** The props the Tabs navigator hands a custom tab bar. */
 type BottomTabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
@@ -33,9 +34,10 @@ const PILL_SPRING = { damping: 20, stiffness: 260, mass: 0.7 };
 function TabButton({ name, icon, label, focused, onPress }: { name: string; icon: IconName; label: string; focused: boolean; onPress: () => void }) {
   const { palette, textScale } = useTheme();
   const on = useSharedValue(focused ? 1 : 0);
+  const motion = useMotion();
   useEffect(() => {
-    on.set(withSpring(focused ? 1 : 0, PILL_SPRING));
-  }, [focused, on]);
+    on.set(motion ? withSpring(focused ? 1 : 0, PILL_SPRING) : focused ? 1 : 0);
+  }, [focused, on, motion]);
   const pill = useAnimatedStyle(() => ({ opacity: on.get(), transform: [{ scaleX: 0.6 + on.get() * 0.4 }] }));
   return (
     <Pressable

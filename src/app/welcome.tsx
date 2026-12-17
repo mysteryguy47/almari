@@ -1,10 +1,10 @@
 import { Redirect, router } from 'expo-router';
-import { Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { AlmariArt } from '@/components/Art';
 import { IconTile, Stamp } from '@/components/Bits';
 import { Button } from '@/components/Button';
-import { Screen } from '@/components/Layout';
+import { goHome, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
@@ -59,9 +59,7 @@ export default function Welcome() {
             router.push('/start/you');
           }}
         />
-        {Platform.OS === 'web' ? (
-          <Button label="Restore from a backup file" variant="ghost" icon="Folder" testID="restore-backup" onPress={() => router.push('/restore')} />
-        ) : null}
+        <Button label="Restore from a backup file" variant="ghost" icon="Folder" testID="restore-backup" onPress={() => router.push('/restore')} />
         <Button
           label="Explore a sample family"
           variant="ghost"
@@ -70,7 +68,7 @@ export default function Welcome() {
           onPress={() => {
             startSample();
             useUi.getState().unlock();
-            router.replace('/');
+            goHome();
           }}
         />
       </View>

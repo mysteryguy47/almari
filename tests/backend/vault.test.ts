@@ -5,7 +5,7 @@ import {
   approveRequest, checkApproval, checkDevice, makeKit, requestApproval, setUpNewAccount, startFresh, symbolsFor, openWithKit,
 } from '@/sync/vault';
 
-import { cleanUp, newFamilyId, newUser } from './harness';
+import { addToFamily, cleanUp, createFamily, newFamilyId, newUser } from './harness';
 
 afterAll(cleanUp);
 
@@ -99,8 +99,40 @@ describe('setting up and letting devices in', () => {
     const alone = await newUser('alone5', { vault: false });
     const api = new CloudApi(alone.client);
     await setUpNewAccount(api, alone.id);
-    const fresh = await startFresh(api, alone.id);
+    const fresh = await startFresh(api, alone.id, { id: device(), name: 'New phone' });
+    if (fresh.status !== 'done') throw new Error('expected done, got ' + JSON.stringify(fresh));
     expect(fresh.currentVersion).toBe(2);
     expect(await checkDevice(api, alone.id, device(), fresh.keyring)).toMatchObject({ status: 'ready', currentVersion: 2 });
+  });
+
+  it('re-test N37: waits seven days while another device is signed in, and removes nothing meanwhile', async () => {
+    const asha = await newUser('fresh-wait', { vault: false });
+    const api = new CloudApi(asha.client);
+    await setUpNewAccount(api, asha.id);
+    await api.touchDevice(device(), 'Old phone');
+    const { familyId } = await createFamily(asha);
+    await api.uploadFile(familyId, 'f-1', new Uint8Array([1, 2, 3]));
+    const fresh = await startFresh(api, asha.id, { id: device(), name: 'New phone' });
+    expect(fresh.status).toBe('waiting');
+    if (fresh.status !== 'waiting') return;
+    expect(fresh.request.ready).toBe(false);
+    expect(Date.parse(fresh.request.ready_at) - Date.now()).toBeGreaterThan(6.9 * 86_400_000);
+    // Nothing was touched: the file, the family and the keys are all still there.
+    expect(await api.listFiles(familyId)).toEqual(['f-1']);
+    expect((await api.myFamilies(asha.id)).map((f) => f.family_id)).toEqual([familyId]);
+    expect((await api.vault(asha.id))?.current_version).toBe(1);
+  });
+
+  it('checks every family before removing any file (a shared family found later stops it with nothing gone)', async () => {
+    const asha = await newUser('fresh-order', { vault: false });
+    const bina = await newUser('fresh-order-b');
+    const api = new CloudApi(asha.client);
+    await setUpNewAccount(api, asha.id);
+    const solo = await createFamily(asha, 'm-solo');
+    await api.uploadFile(solo.familyId, 'f-solo', new Uint8Array([4, 5, 6]));
+    const shared = await createFamily(asha, 'm-shared');
+    await addToFamily(asha, shared.familyId, shared.familyKey, bina, 'm-bina');
+    await expect(startFresh(api, asha.id, { id: device(), name: 'New phone' })).rejects.toThrow(/can let you back in/);
+    expect(await api.listFiles(solo.familyId)).toEqual(['f-solo']);
   });
 });

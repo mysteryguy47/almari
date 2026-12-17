@@ -38,11 +38,16 @@ export interface TextFieldProps {
   testID?: string;
   right?: ReactNode;
   onSubmitEditing?: () => void;
+  /**
+   * Recovery words and the Recovery Kit (re-test N5): no suggestions, no keyboard learning, no
+   * autofill and no spell check, so the words never reach the keyboard's dictionary or a browser's.
+   */
+  privateText?: boolean;
 }
 
 export function TextField({
   label, value, onChangeText, placeholder, max, check, showCheck = true, helper, secure, keyboardType, autoCapitalize,
-  autoComplete, multiline, required, testID, right, onSubmitEditing,
+  autoComplete, multiline, required, testID, right, onSubmitEditing, privateText,
 }: TextFieldProps) {
   const { palette, textScale } = useTheme();
   const [focused, setFocused] = useState(false);
@@ -71,10 +76,13 @@ export function TextField({
           placeholder={placeholder}
           placeholderTextColor={palette.ink3}
           secureTextEntry={secure && hidden}
-          keyboardType={keyboardType}
-          autoCapitalize={autoCapitalize ?? (secure ? 'none' : 'sentences')}
-          autoComplete={autoComplete}
-          autoCorrect={!secure && keyboardType === undefined}
+          // Android's visible-password keyboard shows no suggestions and learns nothing.
+          keyboardType={privateText && Platform.OS === 'android' ? 'visible-password' : keyboardType}
+          autoCapitalize={privateText ? 'none' : autoCapitalize ?? (secure ? 'none' : 'sentences')}
+          autoComplete={privateText ? 'off' : autoComplete}
+          autoCorrect={!privateText && !secure && keyboardType === undefined}
+          spellCheck={privateText ? false : undefined}
+          importantForAutofill={privateText ? 'no' : undefined}
           multiline={multiline}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}

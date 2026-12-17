@@ -170,12 +170,47 @@ export function afterWrongPin(failures: number, now: number): { failures: number
 }
 
 /**
- * Milliseconds until the next PIN try. A clock set back can make the saved
- * time look far ahead; the wait never runs longer than its own length.
+ * Milliseconds until the next PIN try, from an end time on the ordinary clock. Only for a wait
+ * saved by an older version; new waits are PinWait. A clock set back can make the saved time
+ * look far ahead; the wait never runs longer than its own length.
  */
 export function pinWaitLeft(failures: number, waitUntil: number | undefined, now: number): number {
   if (!waitUntil) return 0;
   return Math.max(0, Math.min(waitUntil - now, pinWaitMs(failures)));
+}
+
+/**
+ * A PIN wait kept as the time still left at a reading of a steady clock (re-test N10): moving the
+ * date and time forward used to end it at once. Only time that clock saw pass counts.
+ */
+export interface PinWait {
+  left: number;
+  at: number;
+  clock: string;
+}
+
+/** The wait that starts after this many wrong PINs, or none. */
+export function startPinWait(failures: number, reading: { clock: string; now: number }): PinWait | undefined {
+  const ms = pinWaitMs(failures);
+  return ms ? { left: ms, at: reading.now, clock: reading.clock } : undefined;
+}
+
+/**
+ * Milliseconds still to wait. Read on another clock (another web page), no time has passed yet.
+ * A phone's boot clock that went back has restarted: at least the time since then has passed.
+ * Never longer than the wait's own length.
+ */
+export function pinWaitRemaining(failures: number, wait: PinWait | undefined, reading: { clock: string; now: number }): number {
+  if (!wait) return 0;
+  let passed = 0;
+  if (wait.clock === reading.clock) passed = reading.now >= wait.at ? reading.now - wait.at : reading.clock === 'boot' ? reading.now : 0;
+  return Math.max(0, Math.min(wait.left - passed, pinWaitMs(failures)));
+}
+
+/** The same wait, read again on this clock: what is left now, counted from now. */
+export function carryPinWait(failures: number, wait: PinWait | undefined, reading: { clock: string; now: number }): PinWait | undefined {
+  const left = pinWaitRemaining(failures, wait, reading);
+  return left > 0 ? { left, at: reading.now, clock: reading.clock } : undefined;
 }
 
 // ---------------------------------------------------------------- profile numbers

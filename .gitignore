@@ -41,6 +41,8 @@ example
 # generated native folders
 /ios
 /android
+# Build output of the local native modules (modules/almari-clock)
+modules/*/android/build/
 
 # Browser test output
 tests/e2e/.out/

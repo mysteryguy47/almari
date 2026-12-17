@@ -71,7 +71,7 @@ export default function PackScreen() {
   return (
     <Screen title={pack.name} subtitle={pack.line} footer={
         ready ? (
-          <Button label={`Share the PDF (${ready.count} papers)`} icon="Share2" onPress={share} testID="pack-share" />
+          <Button label={`Share the PDF (${ready.count} ${ready.count === 1 ? 'paper' : 'papers'})`} icon="Share2" onPress={share} testID="pack-share" />
         ) : (
           <Button label={`Make one PDF (${docs.length})`} icon="FileText" onPress={make} loading={busy} disabled={docs.length === 0} testID="pack-make" />
         )

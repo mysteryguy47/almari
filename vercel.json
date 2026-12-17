@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "buildCommand": "expo export -p web",
+  "buildCommand": "npm run export:web",
   "outputDirectory": "dist",
   "devCommand": "expo",
   "cleanUrls": true,

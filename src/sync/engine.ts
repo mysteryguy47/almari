@@ -79,6 +79,48 @@ export function resetRefusedKinds(): void {
   refusedKinds.clear();
 }
 
+/**
+ * Items the server answered in a way this version does not understand (report L15) wait before
+ * going again: 2 s, then 4, 8… up to 5 minutes (re-test N45: they went again at once, 8 times in
+ * 20 s). Kept in memory, by family and item: after a restart they are tried once more at once.
+ */
+const RETRY_FIRST_MS = 2_000;
+export const RETRY_MAX_MS = 5 * 60_000;
+const retries = new Map<string, { tries: number; until: number }>();
+
+/** How long to wait after this many failures in a row: 2 s, 4 s, 8 s… never more than 5 minutes. */
+export function retryWaitMs(tries: number): number {
+  return Math.min(RETRY_FIRST_MS * 2 ** Math.max(0, tries - 1), RETRY_MAX_MS);
+}
+
+const retryKey = (familyId: string, id: string) => `${familyId}:${id}`;
+
+function waiting(familyId: string, id: string, now: number): boolean {
+  return (retries.get(retryKey(familyId, id))?.until ?? 0) > now;
+}
+
+/**
+ * When the soonest item still waiting after an unexpected answer may go again. Only waits in the
+ * future: an item whose wait is over goes with the next sync anyway, and booking one for it could
+ * loop when it cannot go yet (its family's key has not arrived).
+ */
+export function nextRetryAt(now = Date.now()): number | undefined {
+  let soonest: number | undefined;
+  for (const { until } of retries.values()) if (until > now && (soonest === undefined || until < soonest)) soonest = until;
+  return soonest;
+}
+
+/** Changes in the outbox that can go now: not waiting after an unexpected answer, nor of a kind the server refused. */
+export function readyToSend(replica: Replica, familyId: string, now = Date.now()): number {
+  const outbox = replica.sync(familyId)?.outbox ?? {};
+  return Object.keys(outbox).filter((id) => !refusedKinds.has(outbox[id].kind) && !waiting(familyId, id, now)).length;
+}
+
+/** For tests: forget the waits. */
+export function resetRetries(): void {
+  retries.clear();
+}
+
 function isKindRefusal(e: unknown): boolean {
   const text = `${(e as { message?: string })?.message ?? ''} ${(e as { details?: string })?.details ?? ''} ${(e as { code?: string })?.code ?? ''}`;
   return /records_kind_check/.test(text) || (/23514/.test(text) && /kind/.test(text));
@@ -284,11 +326,18 @@ export async function uploadFiles(api: CloudApi, replica: Replica, familyId: str
 export async function push(api: CloudApi, replica: Replica, familyId: string, notices: SyncNotices = {}, files?: CipherStore): Promise<void> {
   // Items the server answered in a way this version does not understand: kept, and sent again next sync.
   const held = new Set<string>();
+  const start = replica.sync(familyId);
+  // Waits for items no longer waiting to go (sent by another path, deleted, the family left) are dropped.
+  for (const key of [...retries.keys()]) {
+    if (key.startsWith(`${familyId}:`) && !start?.outbox[key.slice(familyId.length + 1)]) retries.delete(key);
+  }
   for (let round = 0; round < 50; round++) {
     const sync = replica.sync(familyId);
     if (!sync) return;
-    // Kinds the server refused wait; they must not take the batch's places from the rest.
-    const ids = Object.keys(sync.outbox).filter((id) => !refusedKinds.has(sync.outbox[id].kind) && !held.has(id)).slice(0, 100);
+    // Kinds the server refused wait; they must not take the batch's places from the rest. So do
+    // items waiting after an unexpected answer.
+    const now = Date.now();
+    const ids = Object.keys(sync.outbox).filter((id) => !refusedKinds.has(sync.outbox[id].kind) && !held.has(id) && !waiting(familyId, id, now)).slice(0, 100);
     if (ids.length === 0) return;
     const sent = new Map<string, { at: number; entry: OutboxEntry; ik?: string; visibleTo: string | null }>();
     const rows: PushRow[] = [];
@@ -324,6 +373,9 @@ export async function push(api: CloudApi, replica: Replica, familyId: string, no
       const item = sent.get(res.id);
       if (!item) continue;
       const before = replica.sync(familyId)?.base[res.id];
+      // An answer this version understands ends any wait; the others are in the last branch below.
+      const understood = (res.status === 'ok' && typeof res.seq === 'number') || (res.status === 'conflict' && !!res.current) || res.status === 'forbidden' || res.status === 'gone';
+      if (understood) retries.delete(retryKey(familyId, res.id));
       if (res.status === 'ok' && typeof res.seq === 'number' && item.visibleTo && item.visibleTo !== replica.userId) {
         // Sealed for someone else (the family made personal papers private): it leaves this device now.
         replica.applyRemote(familyId, (d) => applyRecord(d, item.entry.kind, res.id, null));
@@ -361,7 +413,10 @@ export async function push(api: CloudApi, replica: Replica, familyId: string, no
       } else {
         // Anything else (a newer server's answer, or one missing its parts) must never cost the item:
         // it stays here and in the outbox, and goes again with the next sync (report L15).
-        console.warn(`Sync: kept ${item.entry.kind} ${res.id} after an unexpected answer from the server: ${JSON.stringify(res.status)}`);
+        const tries = (retries.get(retryKey(familyId, res.id))?.tries ?? 0) + 1;
+        const wait = retryWaitMs(tries);
+        retries.set(retryKey(familyId, res.id), { tries, until: Date.now() + wait });
+        console.warn(`Sync: kept ${item.entry.kind} ${res.id} after an unexpected answer from the server: ${JSON.stringify(res.status)}; trying again in ${Math.round(wait / 1000)} s`);
         held.add(res.id);
       }
     }
@@ -513,7 +568,7 @@ export async function syncFamily(
   await push(api, replica, familyId, notices, opts.files);
   await pull(api, replica, familyId, notices, opts.files);
   purgeExpired(replica, familyId);
-  if (reconcile(replica, familyId) > 0 || Object.keys(replica.sync(familyId)?.outbox ?? {}).length) {
+  if (reconcile(replica, familyId) > 0 || readyToSend(replica, familyId) > 0) {
     await push(api, replica, familyId, notices, opts.files);
     await pull(api, replica, familyId, notices, opts.files);
   }

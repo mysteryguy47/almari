@@ -11,6 +11,7 @@ import { ChipChoice, Segmented, TextField, ToggleRow } from '@/components/Fields
 import { DeleteItem, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { Card, Screen } from '@/components/Layout';
+import { useLeaveGuard } from '@/components/LeaveGuard';
 import { NetworkLogo } from '@/components/NetworkLogo';
 import { ValueRow } from '@/components/Secret';
 import { Sheet } from '@/components/Sheet';
@@ -68,6 +69,10 @@ export default function CardScreen() {
   const [onlyMe, setOnlyMe] = useState(c?.onlyMe ?? false);
   const [tried, setTried] = useState(false);
   const saveAnyway = useSaveAnyway();
+  const leave = useLeaveGuard(
+    { type, ownerId, bank, nickname, nameOnCard, number, network, expiry, linkedAccountId, creditLimit, statementDay, dueDay, cvv, pin, onlyMe },
+    editing,
+  );
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
@@ -193,7 +198,10 @@ export default function CardScreen() {
     });
     toast('Card saved', { tone: 'success' });
     if (c) setEditing(false);
-    else router.replace(`/card/${saved}`);
+    else {
+      leave.allow();
+      router.replace(`/card/${saved}`);
+    }
   };
 
   return (
@@ -289,6 +297,7 @@ export default function CardScreen() {
         </MoreGroup>
       </More>
       {saveAnyway.sheet}
+      {leave.sheet}
     </Screen>
   );
 }

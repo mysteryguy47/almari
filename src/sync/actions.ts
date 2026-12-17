@@ -3,7 +3,7 @@
  * leaving and removing, devices, and the Recovery Kit. Each talks to the
  * server, then changes the store; ordinary edits sync on their own.
  */
-import { displayName, findMember } from '@/domain/access';
+import { displayName, findMember, tidyName } from '@/domain/access';
 import { canJoinAnotherFamily, checkRemoval } from '@/domain/family-rules';
 import type { Family, ID, Member } from '@/domain/types';
 import { normaliseEmail } from '@/domain/validation';
@@ -14,7 +14,7 @@ import { useApp, type Result } from '@/store/app-store';
 import { newId } from '@/store/secrets';
 import { toast, useUi } from '@/store/ui-store';
 
-import { CloudError, type DeviceRequest, type DeviceRow, type InviteRow } from './api';
+import { CloudError, type DeviceRequest, type DeviceRow, type FreshStart, type InviteRow } from './api';
 import { appOrigin, signOutAndForget } from './account';
 import { inviteContext } from './contexts';
 import { queueChanges } from './engine';
@@ -66,7 +66,7 @@ export async function createFamily(name: string, you: Pick<Member, 'fullName' | 
     const family: Family = {
       ...emptyFamily(familyId, name.trim(), memberId),
       members: [{
-        id: memberId, kind: 'account', accountId: cloud.userId, email: cloud.email, fullName: you.fullName.trim(),
+        id: memberId, kind: 'account', accountId: cloud.userId, email: cloud.email, fullName: tidyName(you.fullName),
         dob: you.dob, gender: you.gender, phone: you.phone, ids: {}, status: 'active', addedBy: memberId, createdAt: now,
       }],
       activity: [{ id: newId(), at: now, by: memberId, kind: 'member', text: `started ${name.trim()}` }],
@@ -165,7 +165,8 @@ export async function cancelInvite(memberId: ID): Promise<Result> {
   }
 }
 
-export async function readInvite(inviteId: string, secret: string): Promise<Result<{ invite: InviteRow; box: InviteBox }>> {
+/** Opens an invite. `joined`: this account already joined with it (re-test N38: say "You're in", not "used"). */
+export async function readInvite(inviteId: string, secret: string): Promise<Result<{ invite: InviteRow; box: InviteBox; joined: boolean }>> {
   try {
     await initCrypto();
     const invite = await api().invite(inviteId);
@@ -173,14 +174,15 @@ export async function readInvite(inviteId: string, secret: string): Promise<Resu
       return fail(`This invite is for another email. Sign in with the email it was sent to${useApp.getState().cloud ? ` (you are signed in as ${useApp.getState().cloud?.email})` : ''}.`);
     }
     if (invite.revoked_at) return fail('This invite was cancelled. Ask for a new one.');
-    if (invite.accepted_at) return fail('This invite has already been used.');
+    const joined = !!invite.accepted_at && !!useApp.getState().cloud?.memberships[invite.family_id];
+    if (invite.accepted_at && !joined) return fail('This invite has already been used.');
     let box: InviteBox;
     try {
       box = decryptJson<InviteBox>(invite.box, inviteKey(fromB64(secret)), inviteContext(invite.family_id, invite.member_id));
     } catch {
       return fail('This link is incomplete. Open the whole link from the message.');
     }
-    return ok({ invite, box });
+    return ok({ invite, box, joined });
   } catch (e) {
     return fail(e);
   }
@@ -189,6 +191,10 @@ export async function readInvite(inviteId: string, secret: string): Promise<Resu
 export async function acceptInvite(inviteId: string, secret: string): Promise<Result<ID>> {
   const read = await readInvite(inviteId, secret);
   if (!read.ok) return read;
+  if (read.value.joined) {
+    useUi.getState().setPendingInvite(undefined);
+    return ok(read.value.invite.family_id);
+  }
   try {
     const { invite, box } = read.value;
     const familyKey = fromB64(box.familyKey);
@@ -392,11 +398,13 @@ export async function pollApproval(): Promise<ApprovalCheck | null> {
   return result;
 }
 
-export async function startFreshAccount(): Promise<Result> {
+/** Starts fresh, or (re-test N37) says until when it waits while the account's other devices can stop it. */
+export async function startFreshAccount(): Promise<Result<{ waiting?: FreshStart }>> {
   try {
     await initCrypto();
     const cloud = cloudOrThrow();
-    const result = await startFresh(api(), cloud.userId);
+    const result = await startFresh(api(), cloud.userId, { id: useApp.getState().device.deviceId, name: deviceName() });
+    if (result.status === 'waiting') return ok({ waiting: result.request });
     for (const id of Object.keys(cloud.memberships)) useApp.getState().forgetFamily(id);
     useApp.setState((d) => {
       if (!d.cloud) return;
@@ -405,7 +413,16 @@ export async function startFreshAccount(): Promise<Result> {
       d.cloud.pendingApproval = undefined;
       d.cloud.kitCreatedAt = undefined;
     });
-    return ok(undefined);
+    return ok({});
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Another device asked to start fresh: stopping it keeps this account's keys and families (re-test N37). */
+export async function stopFreshStart(): Promise<Result<boolean>> {
+  try {
+    return ok(await api().stopFreshStart());
   } catch (e) {
     return fail(e);
   }

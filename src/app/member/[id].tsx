@@ -7,6 +7,7 @@ import { Button } from '@/components/Button';
 import { ChipChoice, DateField, Segmented, TextField, ToggleRow } from '@/components/Fields';
 import { InviteActions, InviteSheet, inviteMessage } from '@/components/InviteShare';
 import { Card, goBack, Screen, Section } from '@/components/Layout';
+import { useLeaveGuard } from '@/components/LeaveGuard';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { Sheet } from '@/components/Sheet';
 import { SlideToConfirm } from '@/components/SlideToConfirm';
@@ -53,6 +54,7 @@ export default function MemberScreen() {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [invite, setInvite] = useState<{ link: string; name: string; email: string }>();
+  const leave = useLeaveGuard({ kind, fullName, relation, gender, dob, phone, email, bloodGroup, isPet, ids, emergency });
 
   if (!ctx) return <Redirect href="/" />;
   if (id !== 'new' && !m) return <Redirect href="/" />;
@@ -71,8 +73,11 @@ export default function MemberScreen() {
     if (checks.name.level === 'error' || checks.email.level === 'error') return;
     // The date sits under More, which may be closed: say what is wrong with it here too.
     if (dobProblem) return toast(`Date of birth: ${dobProblem}`, { tone: 'warn' });
+    // Numbers saved before and left as they were are not asked about again: a stored typo (or the
+    // sample family's made-up numbers) never blocks saving other changes.
+    const changed = (k: IdKind) => (ids[k] ?? '').trim() !== (m?.ids?.[k] ?? '').trim();
     saveAnyway.confirm(
-      [...ID_KINDS.map((k) => [ID_LABELS[k], ID_CHECKS[k](ids[k] ?? '')] as [string, Check]), ['Mobile', checkPhone(phone)], ['Email', checks.email]],
+      [...ID_KINDS.filter(changed).map((k) => [ID_LABELS[k], ID_CHECKS[k](ids[k] ?? '')] as [string, Check]), ['Mobile', checkPhone(phone)], ['Email', checks.email]],
       () => void commit(),
     );
   };
@@ -84,6 +89,7 @@ export default function MemberScreen() {
       ids, emergency,
     });
     if (!result.ok) return setError(result.error);
+    leave.allow(); // saved: every way out from here is fine
     // Someone who will open the app gets an invite link (a new one if their email changed).
     // A family on this phone only has no server to make an invite on: that waits for cloud backup.
     const needsInvite = !family.isSample && family.storage !== 'local' && kind === 'account' && !isPet && !m?.accountId && (!m?.inviteLink || m.email !== email.trim().toLowerCase());
@@ -262,6 +268,7 @@ export default function MemberScreen() {
               const r = family.isSample ? useApp.getState().requestRemoval(m.id) : await requestRemoval(m.id);
               if (!r.ok) return toast(r.error, { tone: 'warn' });
               toast(r.value === 'removed' ? `${m.fullName} removed` : 'Asked. Another member must approve.', { tone: 'success' });
+              leave.allow();
               goBack();
             }}
           />
@@ -281,6 +288,7 @@ export default function MemberScreen() {
         />
       ) : null}
       {saveAnyway.sheet}
+      {leave.sheet}
     </Screen>
   );
 }

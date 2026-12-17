@@ -42,7 +42,7 @@ const CHOICES: { value: StorageChoice; icon: IconName; title: string; line: stri
     icon: 'Smartphone',
     title: 'This phone only',
     line: 'Never reaches our server. Almari is an organiser on this phone.',
-    points: ['Works with no account and no internet', 'Not shared with anyone else’s phone', 'If this phone is lost or reset, the papers are gone'],
+    points: ['Works with no account and no internet', 'Not shared with anyone else’s phone', 'If this phone is lost or reset, the papers are gone, unless you saved a backup file'],
   },
 ];
 

@@ -1,15 +1,17 @@
-import type { Gender } from '@/domain/types';
 /**
  * Short-lived UI state that is never saved: whether the app is locked, the
  * grace window after a fingerprint or PIN check, toasts, and the Add sheet.
  */
-import { Platform } from 'react-native';
 import { create } from 'zustand';
+
+import type { Gender } from '@/domain/types';
+import { loadSealed, saveSealed } from '@/lib/sealed-storage';
 
 /**
  * An invite link opened before signing in. Kept in this browser for a day, so
  * it survives the sign-up email (which opens a new tab) and the Google
- * redirect. It is useless without signing in as the invited email.
+ * redirect. It is useless without signing in as the invited email, and is kept
+ * sealed with the device key, never readable in the browser's storage (re-test N32).
  */
 export interface PendingInvite {
   id: string;
@@ -19,29 +21,55 @@ export interface PendingInvite {
 const INVITE_KEY = 'almari:pending-invite';
 const INVITE_TTL_MS = 86_400_000;
 
-function loadPendingInvite(): PendingInvite | undefined {
-  if (Platform.OS !== 'web' || typeof localStorage === 'undefined') return undefined;
+function savePendingInvite(invite: PendingInvite | undefined) {
+  void saveSealed('local', INVITE_KEY, invite ? JSON.stringify({ id: invite.id, secret: invite.secret, at: Date.now() }) : undefined);
+}
+
+async function restorePendingInvite(): Promise<void> {
+  const text = await loadSealed('local', INVITE_KEY);
+  if (!text) return;
   try {
-    const raw = localStorage.getItem(INVITE_KEY);
-    if (!raw) return undefined;
-    const saved = JSON.parse(raw) as PendingInvite & { at: number };
-    if (Date.now() - saved.at > INVITE_TTL_MS) {
-      localStorage.removeItem(INVITE_KEY);
-      return undefined;
+    const saved = JSON.parse(text) as Partial<PendingInvite> & { at?: number };
+    if (typeof saved.id !== 'string' || typeof saved.secret !== 'string' || typeof saved.at !== 'number' || Date.now() - saved.at > INVITE_TTL_MS) {
+      return savePendingInvite(undefined);
     }
-    return { id: saved.id, secret: saved.secret };
+    // An invite opened in this page meanwhile wins.
+    if (!useUi.getState().pendingInvite) useUi.setState({ pendingInvite: { id: saved.id, secret: saved.secret } });
   } catch {
-    return undefined;
+    savePendingInvite(undefined);
   }
 }
 
-function savePendingInvite(invite: PendingInvite | undefined) {
-  if (Platform.OS !== 'web' || typeof localStorage === 'undefined') return;
+/**
+ * First-run answers, kept through a reload (phones reload background tabs often, re-test N18):
+ * sealed in this tab's session storage, never in the page address. `confirmed` once "Continue"
+ * was tapped on step 1; before that they are only what was typed.
+ */
+const SETUP_KEY = 'almari:setup';
+
+export interface SetupDraft {
+  about: SetupAbout;
+  confirmed: boolean;
+}
+
+export function saveSetupDraft(draft: SetupDraft | undefined): Promise<void> {
+  return saveSealed('session', SETUP_KEY, draft ? JSON.stringify(draft) : undefined);
+}
+
+export async function loadSetupDraft(): Promise<SetupDraft | undefined> {
+  const text = await loadSealed('session', SETUP_KEY);
+  if (!text) return undefined;
   try {
-    if (invite) localStorage.setItem(INVITE_KEY, JSON.stringify({ ...invite, at: Date.now() }));
-    else localStorage.removeItem(INVITE_KEY);
+    const saved = JSON.parse(text) as { about?: Partial<SetupAbout>; confirmed?: unknown };
+    const a = saved.about;
+    if (!a || typeof a.fullName !== 'string') return undefined;
+    const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+    return {
+      about: { fullName: a.fullName, dob: str(a.dob), gender: str(a.gender) as Gender | undefined, phone: str(a.phone) },
+      confirmed: saved.confirmed === true,
+    };
   } catch {
-    // private mode: the invite simply has to be opened again
+    return undefined;
   }
 }
 
@@ -103,13 +131,16 @@ export const useUi = create<UiState>()((set) => ({
   locked: true,
   reauthUntil: 0,
   addOpen: false,
-  pendingInvite: loadPendingInvite(),
+  pendingInvite: undefined,
   setPendingInvite: (invite) => {
     savePendingInvite(invite);
     set({ pendingInvite: invite });
   },
   setAuthEmail: (email) => set({ authEmail: email }),
-  setSetupAbout: (about) => set({ setupAbout: about }),
+  setSetupAbout: (about) => {
+    void saveSetupDraft(about ? { about, confirmed: true } : undefined);
+    set({ setupAbout: about });
+  },
   lock: () => set({ locked: true, reauthUntil: 0 }),
   unlock: () => set({ locked: false, backgroundAt: undefined, reauthUntil: Date.now() + REAUTH_GRACE_MS }),
   markBackground: (at) => set({ backgroundAt: at }),
@@ -130,3 +161,6 @@ export const useUi = create<UiState>()((set) => ({
 }));
 
 export const toast = (text: string, opts?: Partial<Omit<Toast, 'id' | 'text'>>) => useUi.getState().showToast(text, opts);
+
+/** The invite kept from before a reload or from another tab, once read back (it is sealed, so this takes a moment). */
+export const pendingInviteRestored: Promise<void> = restorePendingInvite().catch(() => undefined);

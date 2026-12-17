@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { ensureReauth } from '@/lib/reauth';
 import { useApp } from '@/store/app-store';
 import { useDeviceReady } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
@@ -19,31 +20,40 @@ import { T } from './Text';
 
 export function DeviceRequestsHost() {
   const requests = useDeviceRequests((s) => s.requests);
-  const refresh = useDeviceRequests((s) => s.refresh);
+  const closed = useDeviceRequests((s) => s.closed);
+  const { refresh, close, review } = useDeviceRequests.getState();
   const ready = useDeviceReady();
   const userId = useApp((s) => s.cloud?.userId);
-  const [dismissed, setDismissed] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (ready) void refresh();
   }, [ready, refresh]);
 
-  const request = ready ? requests.find((r) => !dismissed.includes(r.id)) : undefined;
+  const request = ready ? requests.find((r) => !closed.includes(r.id)) : undefined;
   if (!request) return null;
   const own = request.user_id === userId;
   const who = personName(request.user_id);
 
   const approve = async () => {
+    // Letting a device in gives it the family's keys: the PIN (or fingerprint) first, even just after
+    // unlocking (re-test N41). The request's sheet steps aside for it, and comes back if it is cancelled.
+    close(request.id);
+    if (!(await ensureReauth(`Letting ${request.device_name} in gives it the family’s papers.`, { fresh: true }))) {
+      review(request.id);
+      return;
+    }
     setBusy(true);
     const result = await approveDevice(request);
     setBusy(false);
-    if (!result.ok) toast(result.error, { tone: 'warn' });
-    setDismissed((d) => [...d, request.id]);
+    if (!result.ok) {
+      toast(result.error, { tone: 'warn' });
+      review(request.id);
+    }
     void refresh();
   };
   const decline = async () => {
-    setDismissed((d) => [...d, request.id]);
+    close(request.id);
     await declineDevice(request);
     void refresh();
   };
@@ -51,7 +61,7 @@ export function DeviceRequestsHost() {
   return (
     <Sheet
       visible
-      onClose={() => setDismissed((d) => [...d, request.id])}
+      onClose={() => close(request.id)}
       title={own ? 'Let your new device in?' : `Let ${who}’s new device in?`}
       subtitle={`${request.device_name} is asking to open Almari.`}
       testID="device-request"

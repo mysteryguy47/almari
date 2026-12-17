@@ -56,5 +56,5 @@ const styles = StyleSheet.create({
   list: { gap: space.md },
   card: { gap: space.md },
   head: { flexDirection: 'row', gap: space.md },
-  actions: { flexDirection: 'row', gap: space.sm, alignItems: 'center' },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, alignItems: 'center' },
 });

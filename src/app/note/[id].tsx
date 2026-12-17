@@ -7,6 +7,7 @@ import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
 import { DeleteItem, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
 import { Card, Screen } from '@/components/Layout';
+import { useLeaveGuard } from '@/components/LeaveGuard';
 import { T } from '@/components/Text';
 import { canSee } from '@/domain/access';
 import { checkRequiredText } from '@/domain/validation';
@@ -28,6 +29,7 @@ export default function NoteScreen() {
   const [ownerId, setOwnerId] = useState<string | undefined>(n ? n.ownerId : undefined);
   const [onlyMe, setOnlyMe] = useState(n?.onlyMe ?? false);
   const [tried, setTried] = useState(false);
+  const leave = useLeaveGuard({ title, body, ownerId, onlyMe }, editing);
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
@@ -61,7 +63,10 @@ export default function NoteScreen() {
     const saved = saveNote({ id: n?.id, title: title.trim(), body, ownerId, onlyMe: ownerId === viewerId ? onlyMe : false });
     toast('Note saved', { tone: 'success' });
     if (n) setEditing(false);
-    else router.replace(`/note/${saved}`);
+    else {
+      leave.allow();
+      router.replace(`/note/${saved}`);
+    }
   };
 
   return (
@@ -70,6 +75,7 @@ export default function NoteScreen() {
       <TextField label="Note" value={body} onChangeText={setBody} multiline max={2000} placeholder="Locker 214 at SBI. Key in Mummy’s almari, red pouch." testID="note-body" />
       <OwnerPicker family={family} value={ownerId} onChange={setOwnerId} allowFamily title="Whose is it?" />
       <OnlyMeToggle visible={ownerId === viewerId} value={onlyMe} onChange={setOnlyMe} />
+      {leave.sheet}
     </Screen>
   );
 }

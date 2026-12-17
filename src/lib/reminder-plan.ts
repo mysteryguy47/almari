@@ -22,7 +22,13 @@ export function localTime(at: string): Date | null {
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])) : null;
 }
 
-export function reminderPlans(state: PersistedState, now = new Date()): ReminderPlan[] {
+/**
+ * The coming reminders, soonest first. A phone schedules its own and skips any within the next
+ * minute (too late to schedule). The web sends every coming time (`ahead` 0): the server keeps
+ * one that falls due before its sender runs, so nothing between now and then is dropped
+ * (re-test N35).
+ */
+export function reminderPlans(state: PersistedState, now = new Date(), ahead = 60_000): ReminderPlan[] {
   const out: ReminderPlan[] = [];
   for (const family of Object.values(state.families)) {
     if (family.isSample) continue; // the made-up family never reminds anyone
@@ -31,7 +37,7 @@ export function reminderPlans(state: PersistedState, now = new Date()): Reminder
     for (const p of plannedNotifications(family, viewerId, now)) {
       const date = localTime(p.at);
       const route = routeForReminder(p.key);
-      if (!date || !route || date.getTime() <= now.getTime() + 60_000) continue;
+      if (!date || !route || date.getTime() <= now.getTime() + ahead) continue;
       out.push({ date, title: p.title, body: p.body, route, familyId: family.id });
     }
   }

@@ -8,7 +8,7 @@ import { captureRef } from 'react-native-view-shot';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { Chip } from '@/components/Bits';
-import { Button } from '@/components/Button';
+import { Button, ButtonRow } from '@/components/Button';
 import { useFileUrl } from '@/components/DocThumb';
 import { Card, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
@@ -26,6 +26,7 @@ import { useCtx } from '@/store/hooks';
 import { newId } from '@/store/secrets';
 import { toast } from '@/store/ui-store';
 import { MAX_WIDTH, space } from '@/theme/tokens';
+import { PAPER_IMAGE_CACHE } from '@/lib/paper-cache';
 
 /**
  * Masked Aadhaar: a black bar over the first 8 digits, flattened into the
@@ -183,16 +184,14 @@ export default function MaskAadhaar() {
       subtitle={doc.title}
       footer={
         ready ? (
-          <View style={styles.footer}>
-            <View style={styles.flex}><Button label="Share" icon="Share2" onPress={share} testID="mask-share" /></View>
-            <View style={styles.flex}>
-              {kept === ready.key ? (
-                <Button label="Open the paper" icon="Layers" variant="secondary" onPress={() => router.back()} testID="mask-open" />
-              ) : (
-                <Button label="Keep as a version" icon="Layers" variant="secondary" onPress={keep} loading={keeping} testID="mask-keep" />
-              )}
-            </View>
-          </View>
+          <ButtonRow>
+            <Button label="Share" icon="Share2" onPress={share} testID="mask-share" />
+            {kept === ready.key ? (
+              <Button label="Open the paper" icon="Layers" variant="secondary" onPress={() => router.back()} testID="mask-open" />
+            ) : (
+              <Button label="Keep as a version" icon="Layers" variant="secondary" onPress={keep} loading={keeping} testID="mask-keep" />
+            )}
+          </ButtonRow>
         ) : (
           <Button label="Make masked copy" icon="EyeOff" onPress={make} loading={busy} disabled={!rect} testID="mask-make" />
         )
@@ -208,7 +207,7 @@ export default function MaskAadhaar() {
       </T>
       {url && size && rect ? (
         <View ref={shotRef} collapsable={false} style={{ width: displayW, height: size.height * scale }}>
-          <Image source={{ uri: url }} style={StyleSheet.absoluteFill} contentFit="fill" accessibilityLabel={doc.title} />
+          <Image cachePolicy={PAPER_IMAGE_CACHE} source={{ uri: url }} style={StyleSheet.absoluteFill} contentFit="fill" accessibilityLabel={doc.title} />
           <GestureDetector gesture={pan}>
             <Animated.View
               testID="mask-bar"
@@ -237,8 +236,6 @@ export default function MaskAadhaar() {
 
 const styles = StyleSheet.create({
   lead: { marginBottom: space.lg },
-  flex: { flex: 1 },
-  footer: { flexDirection: 'row', gap: space.md },
   bar: { position: 'absolute', backgroundColor: '#000000' },
   sizeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginVertical: space.lg },
   pair: { flexDirection: 'row', gap: space.sm },

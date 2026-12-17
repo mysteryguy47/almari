@@ -10,7 +10,7 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { AlmariArt } from '@/components/Art';
 import { Nameplate } from '@/components/Bits';
 import { Button } from '@/components/Button';
-import { Card, Screen } from '@/components/Layout';
+import { Card, goOn, Screen } from '@/components/Layout';
 import { useSignOut } from '@/components/SignOut';
 import { T } from '@/components/Text';
 import { useApp } from '@/store/app-store';
@@ -32,25 +32,49 @@ export default function Join() {
   const ready = useDeviceReady();
   const pending = useUi((s) => s.pendingInvite);
   const setPending = useUi((s) => s.setPendingInvite);
-  const [info, setInfo] = useState<{ familyName: string; invitedBy: string; email: string }>();
+  const [info, setInfo] = useState<{ familyName: string; invitedBy: string; email: string; familyId: string; joined: boolean }>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // Once joined, the invite is done with: it is not kept again from the address (re-test N38).
+  const [joinedId, setJoinedId] = useState<string>();
+  const switchFamily = useApp((s) => s.switchFamily);
   const signOut = useSignOut(() => router.replace('/auth/sign-in'));
 
-  const secret = secretFromUrl() ?? (pending?.id === id ? pending.secret : undefined);
+  const secret = joinedId ? undefined : secretFromUrl() ?? (pending?.id === id ? pending.secret : undefined);
 
   // Keep the invite through sign-up and the Google redirect.
   useEffect(() => {
-    if (id && secret && pending?.id !== id) setPending({ id, secret });
-  }, [id, secret, pending, setPending]);
+    if (id && secret && !joinedId && pending?.id !== id) setPending({ id, secret });
+  }, [id, secret, joinedId, pending, setPending]);
 
   useEffect(() => {
-    if (!cloud || !ready || !id || !secret) return;
+    if (!cloud || !ready || !id || !secret || joinedId) return;
     readInvite(id, secret).then((r) => {
-      if (r.ok) setInfo({ familyName: r.value.box.familyName, invitedBy: r.value.box.invitedBy, email: r.value.invite.email });
-      else setError(r.error);
+      if (r.ok) {
+        setInfo({ familyName: r.value.box.familyName, invitedBy: r.value.box.invitedBy, email: r.value.invite.email, familyId: r.value.invite.family_id, joined: r.value.joined });
+        if (r.value.joined) setPending(undefined);
+      } else setError(r.error);
     });
-  }, [cloud, ready, id, secret]);
+  }, [cloud, ready, id, secret, joinedId, setPending]);
+
+  const openFamily = (familyId: string) => {
+    switchFamily(familyId);
+    goOn(nextRoute());
+  };
+
+  if (joinedId || info?.joined) {
+    const familyId = joinedId ?? info?.familyId ?? '';
+    return (
+      <Screen back={false} testID="join">
+        <View style={styles.hero}>
+          <AlmariArt size={96} />
+          <T variant="title" align="center">You’re in{info ? ` ${info.familyName}` : ''}</T>
+          <T variant="body" color="ink2" align="center">The family’s papers are coming to this device now. Your own papers stay yours.</T>
+        </View>
+        <Button label={info ? `Open ${info.familyName}` : 'Open the family'} onPress={() => openFamily(familyId)} testID="join-open" />
+      </Screen>
+    );
+  }
 
   if (!secret) {
     return (
@@ -85,8 +109,12 @@ export default function Join() {
     const result = await acceptInvite(id, secret);
     setBusy(false);
     if (!result.ok) return setError(result.error);
+    // Done with the link: its secret leaves the address bar and the saved invite.
+    setJoinedId(result.value);
+    setPending(undefined);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') window.history.replaceState(window.history.state, '', window.location.pathname);
     toast(`You joined ${info?.familyName ?? 'the family'}`, { tone: 'success' });
-    router.replace(nextRoute());
+    openFamily(result.value);
   };
 
   return (
@@ -121,7 +149,7 @@ export default function Join() {
         style={styles.later}
         onPress={() => {
           setPending(undefined);
-          router.replace(nextRoute());
+          goOn(nextRoute());
         }}
       >
         Not now

@@ -6,7 +6,14 @@
  *   connection. Offline, or when the network has not answered within
  *   NETWORK_WAIT_MS (a weak signal in a hospital basement), the saved copy of
  *   the app opens instead, and the network answer, when it comes, is saved
- *   for next time.
+ *   for next time: only once every script and style it names is saved too,
+ *   so the saved copy can always open offline (re-test N31). Only the app's
+ *   own page is saved as the app, never another file opened in the address
+ *   bar, like /robots.txt.
+ * - /boot.js (not a hashed name): the saved copy at once, and a fresh copy
+ *   saved in the background for next time. It is small and changes rarely,
+ *   and waiting for the network here kept the whole page blank on a stalled
+ *   connection (re-test N1).
  * - Built files (hashed names under /_expo/static), fonts, icons and images:
  *   cache first. Their names change with every release, so a cached copy is
  *   never stale.
@@ -14,19 +21,47 @@
  *
  * Bump VERSION to drop every old cache on the next visit.
  */
-const VERSION = 'almari-v1';
+const VERSION = 'almari-v2';
 const NETWORK_WAIT_MS = 3000;
-const SHELL = ['/', '/boot.js', '/manifest.json', '/icons/pwa-192.png', '/icons/pwa-512.png', '/icons/apple-touch-icon.png'];
+const SHELL_FILES = ['/boot.js', '/manifest.json', '/icons/pwa-192.png', '/icons/pwa-512.png', '/icons/apple-touch-icon.png'];
+const ENTRY = '/_expo/static/js/web/entry-';
+
+/** The app's own scripts and styles that a page names. */
+function assetsOf(html) {
+  return [...new Set([...html.matchAll(/(?:src|href)="(\/_expo\/[^"]+)"/g)].map((m) => m[1]))];
+}
+
+/** Is this answer the app's page (and not, say, robots.txt or an error page)? */
+function isAppPage(response, html) {
+  return response.ok && (response.headers.get('content-type') || '').includes('text/html') && html.includes(ENTRY);
+}
+
+/**
+ * Saves a page as the app, but only after everything it names is saved: a page whose scripts
+ * are missing would open blank offline. Returns false (and keeps the old copy) if any is missing.
+ */
+async function saveShell(cache, response) {
+  const html = await response.clone().text();
+  if (!isAppPage(response, html)) return false;
+  for (const url of assetsOf(html)) {
+    if (await cache.match(url)) continue;
+    const asset = await fetch(url, { cache: 'no-cache' }).catch(() => null);
+    if (!asset || !asset.ok) return false;
+    await cache.put(url, asset);
+  }
+  await cache.put('/', response);
+  await dropOldBuilds(cache, html);
+  return true;
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(VERSION);
-      await cache.addAll(SHELL);
-      // Also save the app's own scripts and styles named in the page, so the very first install works offline.
-      const html = await (await fetch('/', { cache: 'no-store' })).text();
-      const assets = [...html.matchAll(/(?:src|href)="(\/_expo\/[^"]+)"/g)].map((m) => m[1]);
-      await Promise.all(assets.map((url) => cache.add(url).catch(() => undefined)));
+      await cache.addAll(SHELL_FILES);
+      // The page and everything it names, so the very first install works offline.
+      const page = await fetch('/', { cache: 'no-store' });
+      if (!(await saveShell(cache, page))) throw new Error('The app could not be saved for offline use yet');
       await self.skipWaiting();
     })(),
   );
@@ -52,15 +87,14 @@ self.addEventListener('activate', (event) => {
  */
 const BUILT = /\/_expo\/static\/[^"'\s)]+/g;
 
-async function dropOldBuilds(cache, response) {
-  const html = await response.text();
+async function dropOldBuilds(cache, html) {
   const named = new Set(html.match(BUILT) ?? []);
   if (!named.size) return;
   const built = (await cache.keys()).filter((request) => new URL(request.url).pathname.startsWith('/_expo/static/'));
   const unnamed = built.filter((request) => !named.has(new URL(request.url).pathname));
   if (!unnamed.length) return; // Same release as before: nothing to read.
   for (const path of [...named].filter((p) => p.endsWith('.js'))) {
-    // Not saved yet (the page is still loading it): tidy up on a later visit rather than download it twice.
+    // Not saved yet: tidy up on a later visit rather than download it twice.
     const script = await cache.match(path);
     if (!script?.ok) return;
     for (const ref of (await script.text()).match(BUILT) ?? []) named.add(ref);
@@ -84,18 +118,17 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  // A file typed in the address bar (robots.txt, security.txt, assetlinks.json): straight to the network.
+  if (request.mode === 'navigate' && (url.pathname.startsWith('/.well-known/') || /\.[a-z0-9]+$/i.test(url.pathname))) return;
+
   if (request.mode === 'navigate') {
     // Single-page app: every page is the same shell.
     let saving = Promise.resolve();
     const fromNetwork = fetch(request).then((response) => {
+      // Only the app's own page becomes the saved app, never an error page, and only with its scripts.
       if (response.ok) {
-        // Only a good answer becomes the saved app: never an error page.
-        const copy = response.clone();
-        const forTidy = response.clone();
-        saving = caches.open(VERSION).then(async (cache) => {
-          await cache.put('/', copy);
-          await dropOldBuilds(cache, forTidy);
-        });
+        const copy = response.clone(); // now, before the page reads the answer
+        saving = caches.open(VERSION).then((cache) => saveShell(cache, copy)).catch(() => undefined);
       }
       return response;
     });
@@ -119,19 +152,20 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.pathname === '/boot.js') {
-    // Not a hashed name: the network's copy when there is one, the saved copy offline.
+    // The saved copy at once; a fresh one saved for next time. The network only when nothing is saved.
+    const fresh = fetch(request, { cache: 'no-cache' }).then(async (response) => {
+      if (response.ok) {
+        const copy = response.clone();
+        await (await caches.open(VERSION)).put('/boot.js', copy);
+      }
+      return response;
+    });
+    event.waitUntil(fresh.catch(() => undefined));
     event.respondWith(
       (async () => {
-        try {
-          const response = await fetch(request);
-          if (response.ok) {
-            const copy = response.clone();
-            event.waitUntil(caches.open(VERSION).then((cache) => cache.put('/boot.js', copy)));
-          }
-          return response;
-        } catch {
-          return (await caches.match('/boot.js')) || Response.error();
-        }
+        const saved = await caches.match('/boot.js');
+        if (saved) return saved;
+        return fresh.catch(() => Response.error());
       })(),
     );
     return;

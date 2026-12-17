@@ -14,6 +14,7 @@ import { fonts, radius, space } from '@/theme/tokens';
 
 import { Icon } from './Icon';
 import { T } from './Text';
+import { PAPER_IMAGE_CACHE } from '@/lib/paper-cache';
 
 export type Aspect = 'free' | 'square' | 'portrait' | 'landscape' | 'card';
 
@@ -303,7 +304,7 @@ export function Cropper({ visible, uri, name, cardShaped, onDone, onClose, testI
         <View style={styles.stage} onLayout={onArea}>
           {source && shown ? (
             <View style={{ width: shown.width, height: shown.height }}>
-              <Image source={{ uri: source.uri }} style={StyleSheet.absoluteFill} contentFit="fill" accessibilityLabel="Photo being cropped" />
+              <Image cachePolicy={PAPER_IMAGE_CACHE} source={{ uri: source.uri }} style={StyleSheet.absoluteFill} contentFit="fill" accessibilityLabel="Photo being cropped" />
               <Animated.View pointerEvents="none" style={[styles.shade, shadeTop]} />
               <Animated.View pointerEvents="none" style={[styles.shade, shadeBottom]} />
               <Animated.View pointerEvents="none" style={[styles.shade, shadeLeft]} />

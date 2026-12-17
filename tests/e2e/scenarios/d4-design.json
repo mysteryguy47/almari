@@ -147,8 +147,7 @@
    "[...Array(12)].map((_, i) => __q('recovery-word-' + (i + 1)).textContent).join(' ')"
   ],
   [
-   "tap",
-   "recovery-saved"
+   "confirmWords"
   ],
   [
    "waitFor",

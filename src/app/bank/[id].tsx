@@ -12,6 +12,7 @@ import { DocThumb } from '@/components/DocThumb';
 import { ChipChoice, TextField } from '@/components/Fields';
 import { DeleteItem, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
 import { Card, Row, Screen, Section } from '@/components/Layout';
+import { useLeaveGuard } from '@/components/LeaveGuard';
 import { BankMark, DocMark } from '@/components/Marks';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { ValueRow } from '@/components/Secret';
@@ -61,6 +62,10 @@ export default function BankAccountScreen() {
   const [tried, setTried] = useState(false);
   const saveAnyway = useSaveAnyway();
   const [ifscInfo, setIfscInfo] = useState<{ status: 'looking' | 'unknown' | 'offline' } | { status: 'found'; text: string }>();
+  const leave = useLeaveGuard(
+    { ownerId, bank, type, accountNumber, ifsc, branch, holder, customerId, credentials, registeredMobile, nominee, upiIds, notes, onlyMe },
+    editing,
+  );
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
@@ -199,7 +204,10 @@ export default function BankAccountScreen() {
     });
     toast('Account saved', { tone: 'success' });
     if (a) setEditing(false);
-    else router.replace(`/bank/${saved}`);
+    else {
+      leave.allow();
+      router.replace(`/bank/${saved}`);
+    }
   };
 
   return (
@@ -254,6 +262,7 @@ export default function BankAccountScreen() {
         </MoreGroup>
       </More>
       {saveAnyway.sheet}
+      {leave.sheet}
     </Screen>
   );
 }

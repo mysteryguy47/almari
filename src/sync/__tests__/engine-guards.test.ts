@@ -11,7 +11,7 @@ import type { DocItem, Family, FileRef } from '@/domain/types';
 import { initCrypto, randomKey } from '@/lib/crypto';
 
 import type { CloudApi, PushRow } from '../api';
-import { kindsRefusedByServer, push, queueChanges, resealAll, resetRefusedKinds, type Replica } from '../engine';
+import { kindsRefusedByServer, nextRetryAt, push, queueChanges, readyToSend, resealAll, resetRefusedKinds, resetRetries, retryWaitMs, type Replica } from '../engine';
 import { diffFamily, emptyFamily } from '../model';
 import { emptySync, type FamilySync } from '../types';
 
@@ -70,6 +70,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   resetRefusedKinds();
+  resetRetries();
   device = new Device(randomKey());
 });
 
@@ -147,13 +148,18 @@ describe('pages that moved to another paper', () => {
 });
 
 describe('an answer this version does not understand (report L15)', () => {
-  it('keeps the item and its outbox entry, warns, and sends it again next sync', async () => {
+  it('keeps the item and its outbox entry, warns, and sends it again after a growing wait (re-test N45)', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let now = 1_000_000;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
     let answer: string = 'throttled';
     let calls = 0;
+    const sentD2 = () => pushedIds.filter((id) => id === 'd2').length;
+    const pushedIds: string[] = [];
     const api = {
       push: async (_familyId: string, rows: PushRow[]) => {
         calls++;
+        pushedIds.push(...rows.map((r) => r.id));
         return rows.map((r) => (r.id === 'd2' ? { id: r.id, status: answer } : { id: r.id, status: 'ok', seq: calls * 10 }));
       },
       removeFiles: async () => undefined,
@@ -167,17 +173,40 @@ describe('an answer this version does not understand (report L15)', () => {
     expect(device.family(FAMILY).documents.map((d) => d.id).sort()).toEqual(['d1', 'd2']);
     expect(Object.keys(device.sync(FAMILY).outbox)).toEqual(['d2']);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('"throttled"'));
+    expect(nextRetryAt()).toBe(now + 2_000);
+    expect(readyToSend(device, FAMILY)).toBe(0);
 
-    // An "ok" missing its sequence number is not trusted either.
-    answer = 'ok';
+    // Asked again at once (another sync, the app coming back): it waits, and nothing is sent.
     await push(api, device, FAMILY);
-    expect(Object.keys(device.sync(FAMILY).outbox)).toEqual(['d2']);
+    now += 1_900;
+    await push(api, device, FAMILY);
+    expect(sentD2()).toBe(1);
 
+    // After 2 s it goes again. An "ok" missing its sequence number is not trusted either: now 4 s.
+    now += 100;
+    answer = 'ok';
+    expect(readyToSend(device, FAMILY)).toBe(1);
+    await push(api, device, FAMILY);
+    expect(sentD2()).toBe(2);
+    expect(Object.keys(device.sync(FAMILY).outbox)).toEqual(['d2']);
+    expect(nextRetryAt()).toBe(now + 4_000);
+    now += 3_999;
+    await push(api, device, FAMILY);
+    expect(sentD2()).toBe(2);
+
+    now += 1;
     answer = 'gone';
     await push(api, device, FAMILY);
+    expect(sentD2()).toBe(3);
     expect(device.family(FAMILY).documents.map((d) => d.id)).toEqual(['d1']);
     expect(device.sync(FAMILY).outbox).toEqual({});
+    expect(nextRetryAt()).toBeUndefined();
+    clock.mockRestore();
     warn.mockRestore();
+  });
+
+  it('waits 2, 4, 8… seconds, never more than 5 minutes', () => {
+    expect([1, 2, 3, 4, 5, 8, 9, 30].map(retryWaitMs)).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 256_000, 300_000, 300_000]);
   });
 });
 

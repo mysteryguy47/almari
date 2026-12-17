@@ -2,18 +2,17 @@ import { Redirect, router } from 'expo-router';
 
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
-import { Card, Row, Screen } from '@/components/Layout';
+import { Card, goHome, Row, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { MAX_FAMILIES_PER_PERSON } from '@/domain/family-rules';
 import { useApp } from '@/store/app-store';
-import { useAccount, useCtx } from '@/store/hooks';
+import { useCtx, useMyFamilies } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 
 /** One person, up to three families: a parent's, an in-law's, a sibling's. */
 export default function Families() {
   const ctx = useCtx();
-  const account = useAccount();
-  const families = useApp((s) => s.families);
+  const myFamilies = useMyFamilies();
   const switchFamily = useApp((s) => s.switchFamily);
   if (!ctx) return <Redirect href="/" />;
   if (ctx.family.isSample) {
@@ -23,10 +22,7 @@ export default function Families() {
       </Screen>
     );
   }
-  // Without an account, the families are the ones kept on this phone.
-  const mine = account
-    ? account.familyIds.map((id) => families[id]).filter(Boolean)
-    : Object.values(families).filter((f) => f.storage === 'local' && !f.isSample);
+  const mine = myFamilies;
   return (
     <Screen title="Your families" subtitle={`${mine.length} of ${MAX_FAMILIES_PER_PERSON}`} testID="families">
       <Card padded={false}>
@@ -43,7 +39,7 @@ export default function Families() {
             onPress={() => {
               switchFamily(f.id);
               toast(`Switched to ${f.name}`);
-              router.replace('/');
+              goHome();
             }}
           />
         ))}

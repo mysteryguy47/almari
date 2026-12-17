@@ -6,6 +6,7 @@ import { Chip } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
 import { goBack, Screen, Section } from '@/components/Layout';
+import { useLeaveGuard } from '@/components/LeaveGuard';
 import { NotFound } from '@/components/ItemBits';
 import { countFilled, More } from '@/components/More';
 import { Sheet } from '@/components/Sheet';
@@ -31,6 +32,7 @@ export default function ContactScreen() {
   const [notes, setNotes] = useState(c?.notes ?? '');
   const [tried, setTried] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const leave = useLeaveGuard({ name, role, phone, notes });
   if (!ctx) return <Redirect href="/" />;
   if (id !== 'new' && !c) {
     return (
@@ -46,6 +48,7 @@ export default function ContactScreen() {
     if (checks.name.level === 'error' || checks.phone.level === 'error') return;
     saveContact({ id: c?.id, name: name.trim(), role: role.trim() || 'Other', phone: phone.trim(), notes: notes.trim() || undefined });
     toast('Number saved', { tone: 'success' });
+    leave.allow();
     goBack();
   };
 
@@ -74,12 +77,14 @@ export default function ContactScreen() {
                 setConfirmDelete(false);
                 deleteContact(c.id);
                 toast(`Deleted ${c.name}`);
+                leave.allow();
                 goBack();
               }}
             />
           </Sheet>
         </>
       ) : null}
+      {leave.sheet}
     </Screen>
   );
 }

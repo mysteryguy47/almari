@@ -93,19 +93,26 @@ export function WheelColumn<V extends string | number>({
     if (i !== index) onChange(items[i].value);
   };
 
-  // The web: a real slider. Arrow keys move one, Page Up/Down five, Home/End to the ends.
+  // A slider, as ARIA has it (re-test N25): Up and Right raise the value, Down and Left lower it,
+  // Page Up/Down by five, Home/End to the lowest and highest. Some wheels list the newest year first,
+  // so "up" follows the values, not the rows.
+  const first = items[0]?.value;
+  const last = items[items.length - 1]?.value;
+  const numeric = typeof first === 'number' && typeof last === 'number';
+  const up = numeric && (last as number) < (first as number) ? -1 : 1;
   const keys: Record<string, (() => void) | undefined> = {
-    ArrowUp: () => step(-1), ArrowLeft: () => step(-1), ArrowDown: () => step(1), ArrowRight: () => step(1),
-    PageUp: () => step(-5), PageDown: () => step(5), Home: () => step(-items.length), End: () => step(items.length),
+    ArrowUp: () => step(up), ArrowRight: () => step(up), ArrowDown: () => step(-up), ArrowLeft: () => step(-up),
+    PageUp: () => step(5 * up), PageDown: () => step(-5 * up), Home: () => step(-up * items.length), End: () => step(up * items.length),
   };
+  const now = items[index]?.value;
   const web = Platform.OS === 'web'
     ? ({
         role: 'slider',
         tabIndex: 0,
         'aria-label': label,
-        'aria-valuemin': 0,
-        'aria-valuemax': items.length - 1,
-        'aria-valuenow': index,
+        'aria-valuemin': numeric ? Math.min(first as number, last as number) : 0,
+        'aria-valuemax': numeric ? Math.max(first as number, last as number) : items.length - 1,
+        'aria-valuenow': numeric && typeof now === 'number' ? now : index,
         'aria-valuetext': items[index]?.label,
         'aria-orientation': 'vertical',
         onKeyDown: (e: { key: string; preventDefault: () => void }) => {
@@ -126,7 +133,7 @@ export function WheelColumn<V extends string | number>({
       accessibilityLabel={label}
       accessibilityValue={{ text: items[index]?.label }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={(e) => step(e.nativeEvent.actionName === 'increment' ? 1 : -1)}
+      onAccessibilityAction={(e) => step(e.nativeEvent.actionName === 'increment' ? up : -up)}
       testID={testID}
       {...web}
     >

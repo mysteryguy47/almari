@@ -3,6 +3,7 @@ import { Pressable, type PressableProps, type StyleProp, type ViewStyle } from '
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { haptic } from '@/lib/device';
+import { useMotion } from '@/lib/motion';
 
 const SPRING = { damping: 18, stiffness: 320, mass: 0.6 };
 
@@ -19,6 +20,8 @@ export interface PressyProps extends Omit<PressableProps, 'style' | 'children'> 
 /** A pressable that sinks a little under the finger and springs back. */
 export function Pressy({ children, style, outerStyle, scaleTo = 0.97, hapticOnPress = false, onPressIn, onPressOut, onPress, disabled, ...rest }: PressyProps) {
   const scale = useSharedValue(1);
+  // With reduced motion the button does not sink: nothing moves (re-test N3).
+  const motion = useMotion();
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
   return (
     <Pressable
@@ -28,11 +31,11 @@ export function Pressy({ children, style, outerStyle, scaleTo = 0.97, hapticOnPr
       accessibilityRole={rest.accessibilityRole ?? 'button'}
       accessibilityState={{ disabled: !!disabled, ...rest.accessibilityState }}
       onPressIn={(e) => {
-        scale.set(withSpring(scaleTo, SPRING));
+        if (motion) scale.set(withSpring(scaleTo, SPRING));
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        scale.set(withSpring(1, SPRING));
+        if (motion) scale.set(withSpring(1, SPRING));
         onPressOut?.(e);
       }}
       onPress={(e) => {

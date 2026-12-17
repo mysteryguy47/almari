@@ -5,6 +5,7 @@ import { ActivityIndicator, StyleSheet } from 'react-native';
 import { Card, Screen } from '@/components/Layout';
 import { SlideToConfirm } from '@/components/SlideToConfirm';
 import { T } from '@/components/Text';
+import { ensureReauth } from '@/lib/reauth';
 import { useAccount } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { deleteAccount } from '@/sync/actions';
@@ -36,7 +37,10 @@ export default function DeleteAccount() {
           label="Slide to delete everything"
           tone="sindoor"
           testID="slide-delete-account"
+          confirmWord="DELETE"
           onConfirm={async () => {
+            // The PIN (or fingerprint) again, even just after unlocking (re-test N47).
+            if (!(await ensureReauth('Deleting your account cannot be undone.', { fresh: true }))) return;
             setBusy(true);
             const result = await deleteAccount();
             setBusy(false);

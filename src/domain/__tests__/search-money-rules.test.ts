@@ -1,7 +1,7 @@
 import {
   afterWrongPin, canApproveRemoval, canJoinAnotherFamily, checkRemoval,
   eAadhaarPasswordGuess, eldestBirthYear, establishedYear, familyNameSuggestions, normaliseIdNumber,
-  pinWaitLeft, readiness, weakPinReason,
+  carryPinWait, pinWaitLeft, pinWaitRemaining, readiness, startPinWait, weakPinReason,
 } from '../family-rules';
 import {
   bankFromIfsc, detectNetwork, formatRupees, groupCardNumber, maskAadhaar, ordinal, shareAccountText,
@@ -189,6 +189,23 @@ describe('family rules', () => {
     expect(pinWaitLeft(5, 1_030_000, 1_031_000)).toBe(0);
     expect(pinWaitLeft(5, 1_030_000, 0)).toBe(30_000); // clock moved back a long way
     expect(pinWaitLeft(4, undefined, 0)).toBe(0);
+  });
+
+  it('re-test N10: a wait on a steady clock counts only the time that clock saw pass', () => {
+    const wait = startPinWait(5, { clock: 'boot', now: 1_000 });
+    expect(wait).toEqual({ left: 30_000, at: 1_000, clock: 'boot' });
+    expect(startPinWait(4, { clock: 'boot', now: 1_000 })).toBeUndefined();
+    expect(pinWaitRemaining(5, wait, { clock: 'boot', now: 11_000 })).toBe(20_000);
+    expect(pinWaitRemaining(5, wait, { clock: 'boot', now: 31_000 })).toBe(0);
+    // The boot clock went back: the phone restarted, and at least the time since then passed.
+    expect(pinWaitRemaining(5, wait, { clock: 'boot', now: 400 })).toBe(29_600);
+    // Another page's clock: nothing has passed yet. The ordinary clock set back: nothing either.
+    expect(pinWaitRemaining(5, wait, { clock: 'page:2', now: 999_999 })).toBe(30_000);
+    expect(pinWaitRemaining(5, { left: 30_000, at: 5_000, clock: 'wall' }, { clock: 'wall', now: 1_000 })).toBe(30_000);
+    // Never longer than the wait's own length; carried to a new clock from what is left.
+    expect(pinWaitRemaining(5, { left: 9_999_999, at: 0, clock: 'boot' }, { clock: 'boot', now: 0 })).toBe(30_000);
+    expect(carryPinWait(5, wait, { clock: 'page:2', now: 7 })).toEqual({ left: 30_000, at: 7, clock: 'page:2' });
+    expect(carryPinWait(5, wait, { clock: 'boot', now: 40_000 })).toBeUndefined();
   });
 
   it('guesses the e-Aadhaar password from the profile', () => {

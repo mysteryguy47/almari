@@ -1,6 +1,6 @@
 import * as SystemUI from 'expo-system-ui';
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
-import { Platform, useColorScheme } from 'react-native';
+import { Platform, useColorScheme, useWindowDimensions } from 'react-native';
 
 import { useApp } from '@/store/app-store';
 
@@ -13,9 +13,11 @@ interface ThemeValue {
   large: boolean;
   /** Multiply font sizes by this. */
   textScale: number;
+  /** The phone's own font size (1 is normal). */
+  fontScale: number;
 }
 
-const ThemeContext = createContext<ThemeValue>({ palette: light, scheme: 'light', large: false, textScale: 1 });
+const ThemeContext = createContext<ThemeValue>({ palette: light, scheme: 'light', large: false, textScale: 1, fontScale: 1 });
 
 /** The smallest tap target in "Bada text". */
 export const LARGE_TAP = 48;
@@ -33,7 +35,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const large = useApp((s) => s.device.textSize === 'large');
   const base = scheme === 'dark' ? dark : light;
   const palette = useMemo(() => (large ? strongerInk(base, scheme) : base), [base, large, scheme]);
-  const value = useMemo(() => ({ palette, scheme, large, textScale: large ? 1.125 : 1 }), [palette, scheme, large]);
+  const { fontScale } = useWindowDimensions();
+  const value = useMemo(() => ({ palette, scheme, large, textScale: large ? 1.125 : 1, fontScale }), [palette, scheme, large, fontScale]);
 
   useEffect(() => {
     // The window behind the app, so screen transitions never flash white.
@@ -50,6 +53,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
 export function useTheme(): ThemeValue {
   return useContext(ThemeContext);
+}
+
+/**
+ * Text set large enough, by the phone's font size and "Bada text" together, that buttons side by
+ * side would break their words ("Camer/a" at 200%, re-test N19): such rows stack instead.
+ */
+export function useRoomyText(): boolean {
+  const { fontScale } = useWindowDimensions();
+  const { textScale } = useTheme();
+  return fontScale * textScale >= 1.3;
 }
 
 /**

@@ -59,7 +59,7 @@
   ],
   [
    "waitFor",
-   "This may be mistyped",
+   "This cannot be right",
    5000
   ],
   [
@@ -67,8 +67,12 @@
    "never start with 0 or 1"
   ],
   [
+   "eval",
+   "document.querySelector('[data-testid=\"save-anyway-save\"]') ? 'EXPECTED no Save anyway for a number that can never be right' : 'ok: refused, no Save anyway'"
+  ],
+  [
    "shot",
-   "m4-01-aadhaar-ask"
+   "m4-01-aadhaar-refused"
   ],
   [
    "tap",
@@ -87,6 +91,11 @@
    "location.pathname.startsWith('/doc/new') ? 'ok: still on the form' : 'EXPECTED to stay on the form, at ' + location.pathname"
   ],
   [
+   "type",
+   "doc-number",
+   "2345 6789 0125"
+  ],
+  [
    "tap",
    "doc-save"
   ],
@@ -98,6 +107,14 @@
    "waitFor",
    "This may be mistyped",
    5000
+  ],
+  [
+   "expect",
+   "built-in check"
+  ],
+  [
+   "shot",
+   "m4-01b-aadhaar-doubt"
   ],
   [
    "tap",

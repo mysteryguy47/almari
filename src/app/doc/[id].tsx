@@ -5,7 +5,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View 
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { Stamp } from '@/components/Bits';
-import { Button } from '@/components/Button';
+import { Button, ButtonRow } from '@/components/Button';
 import { DocThumb, useFileUrl } from '@/components/DocThumb';
 import { TextField, ToggleRow } from '@/components/Fields';
 import { Icon } from '@/components/Icon';
@@ -37,11 +37,13 @@ import { useCtx } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { MAX_WIDTH, radius, space } from '@/theme/tokens';
+import { useMotion } from '@/lib/motion';
+import { PAPER_IMAGE_CACHE } from '@/lib/paper-cache';
 
 function Preview({ file, templateId, width }: { file: FileRef | undefined; templateId: string; width: number }) {
   const url = useFileUrl(file);
   if (file?.kind === 'image' && url) {
-    return <Image source={{ uri: url }} style={{ width, height: width * 1.1, borderRadius: radius.md }} contentFit="contain" accessibilityLabel={file.name} transition={160} />;
+    return <Image cachePolicy={PAPER_IMAGE_CACHE} source={{ uri: url }} style={{ width, height: width * 1.1, borderRadius: radius.md }} contentFit="contain" accessibilityLabel={file.name} transition={160} />;
   }
   return (
     <View style={styles.previewCenter}>
@@ -63,6 +65,7 @@ export default function DocumentView() {
   const { id, version: initialVersion } = useLocalSearchParams<{ id: string; version?: string }>();
   const ctx = useCtx();
   const { width } = useWindowDimensions();
+  const motion = useMotion();
   const { palette } = useTheme();
   const toggleMute = useApp((s) => s.toggleMute);
   const deleteItem = useApp((s) => s.deleteItem);
@@ -240,7 +243,7 @@ export default function DocumentView() {
         ) : null}
       </ScrollView>
 
-      <Animated.View key={current.id} entering={FadeIn.duration(180)}>
+      <Animated.View key={current.id} entering={motion ? FadeIn.duration(180) : undefined}>
         <Card style={styles.previewCard}>
           <Preview file={file} templateId={doc.templateId} width={previewWidth - space.lg * 2} />
           {pages.length > 1 ? (
@@ -263,18 +266,18 @@ export default function DocumentView() {
         <Stamp text={getCategory(template.category).name} tone="inland" tilt={-1} />
       </View>
 
-      <View style={styles.actions}>
-        <View style={styles.flex}><Button label="Share" icon="Share2" onPress={share} testID="doc-share" /></View>
-        <View style={styles.flex}><Button label="Edit" icon="PenLine" variant="secondary" onPress={() => router.push({ pathname: '/doc/new', params: current.id === MAIN_VERSION ? { id: doc.id } : { id: doc.id, version: current.id } })} testID="doc-edit" /></View>
-      </View>
+      <ButtonRow style={styles.actions}>
+        <Button label="Share" icon="Share2" onPress={share} testID="doc-share" />
+        <Button label="Edit" icon="PenLine" variant="secondary" onPress={() => router.push({ pathname: '/doc/new', params: current.id === MAIN_VERSION ? { id: doc.id } : { id: doc.id, version: current.id } })} testID="doc-edit" />
+      </ButtonRow>
 
       {file?.kind === 'image' ? (
-        <View style={styles.actions}>
+        <ButtonRow style={styles.actions}>
           {isAadhaar ? (
-            <View style={styles.flex}><Button label="Masked copy" icon="EyeOff" variant="secondary" size="md" onPress={() => router.push({ pathname: '/doc/mask', params: { id: doc.id, file: String(doc.files.indexOf(file)) } })} testID="doc-mask" /></View>
+            <Button label="Masked copy" icon="EyeOff" variant="secondary" size="md" onPress={() => router.push({ pathname: '/doc/mask', params: { id: doc.id, file: String(doc.files.indexOf(file)) } })} testID="doc-mask" />
           ) : null}
-          <View style={styles.flex}><Button label="Crop or resize" icon="Crop" variant="secondary" size="md" onPress={() => router.push({ pathname: '/doc/export', params: { id: doc.id, file: String(doc.files.indexOf(file)) } })} testID="doc-export" /></View>
-        </View>
+          <Button label="Crop or resize" icon="Crop" variant="secondary" size="md" onPress={() => router.push({ pathname: '/doc/export', params: { id: doc.id, file: String(doc.files.indexOf(file)) } })} testID="doc-export" />
+        </ButtonRow>
       ) : null}
 
       {doc.number ? (
@@ -468,7 +471,7 @@ const styles = StyleSheet.create({
   pages: { gap: space.sm },
   page: { paddingHorizontal: space.md, paddingVertical: 6, borderRadius: radius.pill },
   stamps: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, marginBottom: space.lg, alignItems: 'center' },
-  actions: { flexDirection: 'row', gap: space.md, marginBottom: space.lg },
+  actions: { marginBottom: space.lg },
   block: { marginBottom: space.lg, gap: space.sm },
   detail: { paddingVertical: space.sm, gap: 2 },
   plateLeft: { minWidth: 40, alignItems: 'flex-start' },

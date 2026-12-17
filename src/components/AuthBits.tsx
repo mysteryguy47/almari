@@ -1,5 +1,4 @@
 /** Pieces the sign-in screens share. */
-import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet } from 'react-native';
 
@@ -8,7 +7,7 @@ import { cloudConfigured } from '@/sync/runtime';
 import { space } from '@/theme/tokens';
 
 import { Button } from './Button';
-import { Card } from './Layout';
+import { Card, goOn } from './Layout';
 import { T } from './Text';
 
 /** `onSignedIn` replaces the usual "go where the app should open next" (the lock screen uses it). */
@@ -31,7 +30,7 @@ export function GoogleButton({ onSignedIn }: { onSignedIn?: () => void } = {}) {
           setBusy(false);
           if (result.status === 'signed-in') {
             if (onSignedIn) onSignedIn();
-            else router.replace(nextRoute());
+            else goOn(nextRoute());
           } else if (result.status === 'error') setError(result.message);
         }}
       />

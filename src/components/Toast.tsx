@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUi } from '@/store/ui-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { MAX_WIDTH, radius, space } from '@/theme/tokens';
+import { useMotion } from '@/lib/motion';
 
 import { Icon } from './Icon';
 import { T } from './Text';
@@ -16,6 +17,7 @@ export function ToastHost() {
   const hide = useUi((s) => s.hideToast);
   const { palette, scheme } = useTheme();
   const insets = useSafeAreaInsets();
+  const motion = useMotion();
 
   useEffect(() => {
     if (!toastState) return;
@@ -30,8 +32,8 @@ export function ToastHost() {
     <View pointerEvents="box-none" style={[styles.host, { bottom: insets.bottom + 96 }]}>
       <Animated.View
         key={toastState.id}
-        entering={FadeInDown.springify().damping(18)}
-        exiting={FadeOutDown.duration(160)}
+        entering={motion ? FadeInDown.springify().damping(18) : undefined}
+        exiting={motion ? FadeOutDown.duration(160) : undefined}
         accessibilityLiveRegion="polite"
         accessibilityRole="alert"
         style={[styles.toast, { backgroundColor: bg }]}

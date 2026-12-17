@@ -5,7 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import { Avatar, Chip, Nameplate } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
-import { Card, Row, Screen, Section } from '@/components/Layout';
+import { Card, goHome, Row, Screen, Section } from '@/components/Layout';
 import { SharingChoice } from '@/components/SharingChoice';
 import { Sheet } from '@/components/Sheet';
 import { SlideToConfirm } from '@/components/SlideToConfirm';
@@ -127,7 +127,7 @@ export default function FamilySettings() {
             const result = await cloudActions.leaveFamily();
             if (!result.ok) return toast(result.error, { tone: 'warn' });
             toast('You left the family');
-            router.replace('/');
+            goHome();
           }}
         />
       </Sheet>

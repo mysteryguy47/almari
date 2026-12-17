@@ -1,7 +1,7 @@
 import {
   checkAadhaar, checkCardExpiry, checkCardNumber, checkDocDescription, checkDocTitle, checkEmail, checkFile,
   checkIfsc, checkNewPassword, checkPan, checkPassport, checkPhone, checkTaskTitle, charLength, fileKindOf,
-  formatAadhaar, LIMITS, luhnValid, verhoeffCheckDigit, verhoeffValid,
+  formatAadhaar, LIMITS, luhnValid, maskEmail, verhoeffCheckDigit, verhoeffValid,
 } from '../validation';
 
 describe('Verhoeff (Aadhaar check digit)', () => {
@@ -35,6 +35,10 @@ describe('Aadhaar check (warns, never blocks)', () => {
   it('warns on length, a leading 0 or 1, and a failed check digit', () => {
     expect(checkAadhaar('12345').level).toBe('warn');
     expect(checkAadhaar('123456789012').message).toMatch(/never start with 0 or 1/);
+    // Re-test N21: a number that can never be right blocks saving; a masked one ("XXXX XXXX 0123") is only a doubt.
+    expect(checkAadhaar('123456789012').level).toBe('error');
+    expect(checkAadhaar('0234 5678 9012').level).toBe('error');
+    expect(checkAadhaar('XXXX XXXX 0123').level).toBe('warn');
     expect(checkAadhaar(valid.slice(0, 11) + ((Number(valid[11]) + 1) % 10)).message).toMatch(/check/);
   });
   it('is fine when empty (the number is optional)', () => {
@@ -131,5 +135,16 @@ describe('document rules', () => {
     expect(fileKindOf('scan', 'application/pdf')).toBe('pdf');
     expect(fileKindOf('photo.PNG')).toBe('image');
     expect(fileKindOf('data.bin', 'application/octet-stream')).toBeNull();
+  });
+});
+
+describe('re-test N42: the account email is masked before the PIN', () => {
+  it('keeps the first letter and the domain', () => {
+    expect(maskEmail('meera.iyer@gmail.com')).toBe('m•••@gmail.com');
+    expect(maskEmail('a@x.in')).toBe('a•••@x.in');
+    expect(maskEmail('सरला@example.com')).toBe('स•••@example.com');
+    expect(maskEmail('weird@name@host.com')).toBe('w•••@host.com');
+    expect(maskEmail('no-at-sign')).toBe('•••');
+    expect(maskEmail('@host.com')).toBe('•••');
   });
 });

@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -6,6 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { IconName } from '@/domain/icons';
 import type { Tint } from '@/domain/templates';
+import { askBeforeLeaving } from '@/lib/leave-ask';
+import { useMotion } from '@/lib/motion';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { MAX_WIDTH, radius, space } from '@/theme/tokens';
 
@@ -16,7 +18,25 @@ import { T } from './Text';
 
 export function goBack() {
   if (router.canGoBack()) router.back();
-  else router.replace('/');
+  // Nothing to go back to (opened from a link, or after a reload on the web): Home, but a form
+  // with unsaved changes asks first (re-test N27).
+  else if (!askBeforeLeaving(() => router.replace('/'))) router.replace('/');
+}
+
+/**
+ * Home with nothing under it, for the end of a flow (setup, signing in, joining, switching or
+ * leaving a family). Back must not reopen the flow's steps: after setup it showed "Step 4 of 4"
+ * again. On Android, Back on Home then leaves the app.
+ */
+export function goHome() {
+  if (router.canDismiss()) router.dismissAll();
+  router.replace('/');
+}
+
+/** On to a flow's next step (`nextRoute()`); arriving at Home clears the flow, as goHome does. */
+export function goOn(href: Href) {
+  if (href === '/') goHome();
+  else router.replace(href);
 }
 
 export interface ScreenProps {
@@ -50,8 +70,9 @@ export function Screen({ title, large, heading, subtitle, mark, back = true, rig
   const insets = useSafeAreaInsets();
   // Once the page scrolls, the header gets a hairline edge so it reads as sitting above the content.
   const [scrolled, setScrolled] = useState(false);
+  const motion = useMotion();
   const body = (
-    <Animated.View entering={FadeIn.duration(240)} style={styles.column}>
+    <Animated.View entering={motion ? FadeIn.duration(240) : undefined} style={styles.column}>
       {large && subtitle ? <T variant="body" color="ink2" style={styles.lead}>{subtitle}</T> : null}
       {children}
     </Animated.View>

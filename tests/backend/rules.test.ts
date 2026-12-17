@@ -310,6 +310,15 @@ describe('devices and approving a new one', () => {
     });
     const ownTry = await riya.client.rpc('approve_device_request_family', { p_request_id: requestId, p_boxes: [] });
     expect(ownTry.error?.message).toMatch(/own other device/);
+    // A key sealed for a version that is not the family's current one: 409 at once, never a
+    // serialization failure, which PostgREST would retry without end.
+    const started = Date.now();
+    const stale = await papa.client.rpc('approve_device_request_family', {
+      p_request_id: requestId,
+      p_boxes: [{ family_id: familyId, key_version: 7, box: seal(familyKey, next.publicKey) }],
+    });
+    expect(stale.error).toMatchObject({ code: 'PT409', message: expect.stringMatching(/key just changed/) });
+    expect(Date.now() - started).toBeLessThan(5000);
 
     const approve = await papa.client.rpc('approve_device_request_family', {
       p_request_id: requestId,

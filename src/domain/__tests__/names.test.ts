@@ -1,4 +1,4 @@
-import { initials } from '../access';
+import { initials, tidyName } from '../access';
 import { familyNameSuggestions, surnameOf } from '../family-rules';
 import { graphemes } from '../graphemes';
 
@@ -55,5 +55,26 @@ describe('names with emoji and Indian scripts (report L3, L4)', () => {
     expect(familyNameSuggestions('ক্ষিতীশ রায়')).toEqual(['রায় পরিবার', 'রায় Family']);
     expect(familyNameSuggestions('أحمد خان')).toEqual(['خان Family']);
     expect(familyNameSuggestions('🐕')).toEqual([]);
+  });
+});
+
+describe('re-test N23: names typed in small letters get their capitals', () => {
+  it('capitalises each word of an all-small name, and nothing else', () => {
+    expect(tidyName('meera')).toBe('Meera');
+    expect(tidyName('  meera   iyer ')).toBe('Meera Iyer');
+    expect(tidyName('anne-marie')).toBe('Anne-Marie');
+    expect(tidyName("o'brien")).toBe("O'Brien");
+    expect(tidyName('a.p.j. abdul kalam')).toBe('A.P.J. Abdul Kalam');
+    expect(tidyName("papa's friend")).toBe("Papa's Friend");
+    expect(tidyName('meera अय्यर')).toBe('Meera अय्यर');
+  });
+
+  it('keeps any name where a capital was typed, and names in Indian scripts', () => {
+    expect(tidyName('McDonald')).toBe('McDonald');
+    expect(tidyName("d'Souza")).toBe("d'Souza");
+    expect(tidyName('meera IYER')).toBe('meera IYER');
+    expect(tidyName('सरला अय्यर')).toBe('सरला अय्यर');
+    expect(tidyName('Bruno 🐕')).toBe('Bruno 🐕');
+    expect(tidyName('')).toBe('');
   });
 });

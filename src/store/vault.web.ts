@@ -20,7 +20,8 @@
  * Honest limit: a 4-digit PIN has 10,000 values. Someone who copies the browser's files can
  * try them all; Argon2id makes each try cost about a tenth of a second on a fast computer.
  */
-import { afterWrongPin, attemptsLeft, pinWaitLeft } from '@/domain/family-rules';
+import { attemptsLeft, carryPinWait, pinWaitLeft, pinWaitRemaining, startPinWait, type PinWait } from '@/domain/family-rules';
+import { steadyNow, type ClockReading } from '@/lib/steady-clock';
 import { backupFileKey, fromB64, initCrypto, toB64, utf8 } from '@/lib/crypto';
 import sodium from '@/lib/crypto/sodium';
 
@@ -53,6 +54,9 @@ interface Header {
   words?: string;
   account?: AccountUnlock;
   failures: number;
+  /** After five wrong PINs, how long no PIN is tried, on this page's steady clock (re-test N10). */
+  wait?: PinWait;
+  /** Older versions: the wait's end on the ordinary clock. Read once. */
   waitUntil?: number;
   theme?: ThemePref;
   textSize?: TextSizePref;
@@ -64,12 +68,12 @@ export interface VaultInfo {
   account?: { email: string };
   hasWords: boolean;
   failures: number;
-  waitUntil?: number;
+  wait?: PinWait;
   theme?: ThemePref;
   textSize?: TextSizePref;
 }
 
-export type PinResult = { status: 'ok' } | { status: 'wrong'; attemptsLeft: number } | { status: 'wait'; until: number };
+export type PinResult = { status: 'ok' } | { status: 'wrong'; attemptsLeft: number } | { status: 'wait'; left: number };
 
 interface SodiumPwhash {
   crypto_pwhash(len: number, password: Uint8Array, salt: Uint8Array, ops: number, mem: number, alg: number): Uint8Array;
@@ -120,6 +124,21 @@ async function readHeader(): Promise<Header | null> {
   return JSON.parse(text) as Header;
 }
 
+/**
+ * A wait saved by another page (a reload, another tab) or by an older version, carried on to this
+ * page's clock: what was left then is left now, and counts down from here (re-test N10). The time
+ * Almari was closed does not count, so moving the computer's clock forward cannot end it.
+ */
+async function carryWait(h: Header, reading: ClockReading): Promise<Header> {
+  const legacy = !h.wait && h.waitUntil ? pinWaitLeft(h.failures, h.waitUntil, Date.now()) : 0;
+  const wait = legacy ? { left: legacy, at: reading.now, clock: reading.clock } : carryPinWait(h.failures, h.wait, reading);
+  if (!h.wait && !h.waitUntil) return h;
+  if (h.wait && wait && h.wait.clock === wait.clock) return h;
+  const next: Header = { ...h, wait, waitUntil: undefined };
+  await writeHeader(next);
+  return next;
+}
+
 let header: Header | null = null;
 
 async function writeHeader(next: Header): Promise<void> {
@@ -167,6 +186,8 @@ export function startVault(): Promise<VaultInfo> {
       const key = sodium.randombytes_buf(KEY_BYTES);
       await moveOldData(key);
       await writeHeader({ v: 1, open: toB64(key), failures: 0 });
+    } else {
+      header = await carryWait(header, steadyNow());
     }
     if (header!.open) await takeKey(fromB64(header!.open));
     return info();
@@ -184,7 +205,7 @@ export function info(): VaultInfo {
     account: h?.account ? { email: h.account.email } : undefined,
     hasWords: !!h?.words,
     failures: h?.failures ?? 0,
-    waitUntil: h?.waitUntil,
+    wait: h?.wait,
     theme: h?.theme,
     textSize: h?.textSize,
   };
@@ -234,8 +255,8 @@ export async function openValue(sealed: VaultSealed, label: string): Promise<str
 // ---------------------------------------------------------------- unlocking
 
 /** Tries a PIN. Wrong PINs count, and after five the PIN pad waits (the same steps as before). */
-export async function unlockWithPin(pin: string, now = Date.now()): Promise<PinResult> {
-  const result = await checkPin(pin, now);
+export async function unlockWithPin(pin: string, reading = steadyNow()): Promise<PinResult> {
+  const result = await checkPin(pin, reading);
   return result;
 }
 
@@ -243,21 +264,38 @@ export async function unlockWithPin(pin: string, now = Date.now()): Promise<PinR
  * Checks a PIN against the sealed key: used to open the vault, and to re-check the person
  * before showing a secret while it is open.
  */
-export async function checkPin(pin: string, now = Date.now()): Promise<PinResult> {
+export async function checkPin(pin: string, reading = steadyNow()): Promise<PinResult> {
   await initCrypto();
-  const h = header ?? (await readHeader());
-  if (!h?.pin) return { status: 'ok' };
-  const left = pinWaitLeft(h.failures, h.waitUntil, now);
-  if (left > 0) return { status: 'wait', until: now + left };
-  const key = unseal(h.pin.box, pinKey(pin, fromB64(h.pin.salt), h.pin.ops, h.pin.mem), 'pin');
+  const read = header ?? (await readHeader());
+  if (!read?.pin) return { status: 'ok' };
+  const h = await carryWait(read, reading);
+  const left = pinWaitRemaining(h.failures, h.wait, reading);
+  if (left > 0) {
+    await keepWait(reading);
+    return { status: 'wait', left };
+  }
+  const key = unseal(h.pin!.box, pinKey(pin, fromB64(h.pin!.salt), h.pin!.ops, h.pin!.mem), 'pin');
   if (key) {
-    if (h.failures || h.waitUntil) await writeHeader({ ...h, failures: 0, waitUntil: undefined });
+    if (h.failures || h.wait || h.waitUntil) await writeHeader({ ...h, failures: 0, wait: undefined, waitUntil: undefined });
     if (!vaultKey) await takeKey(key);
     return { status: 'ok' };
   }
-  const { failures, waitUntil } = afterWrongPin(h.failures, now);
-  await writeHeader({ ...h, failures, waitUntil: waitUntil || undefined });
-  return waitUntil ? { status: 'wait', until: waitUntil } : { status: 'wrong', attemptsLeft: attemptsLeft(failures) };
+  const failures = h.failures + 1;
+  const wait = startPinWait(failures, reading);
+  await writeHeader({ ...h, failures, wait, waitUntil: undefined });
+  return wait ? { status: 'wait', left: wait.left } : { status: 'wrong', attemptsLeft: attemptsLeft(failures) };
+}
+
+/**
+ * Saves how much of a wait is left, so the time this page counted is kept if it is closed
+ * (the lock screen calls it every few seconds while the PIN pad waits).
+ */
+export async function keepWait(reading = steadyNow()): Promise<void> {
+  const h = header;
+  if (!h?.wait) return;
+  const wait = carryPinWait(h.failures, h.wait, reading);
+  if (wait?.left === h.wait.left && wait.clock === h.wait.clock) return;
+  await writeHeader({ ...h, wait });
 }
 
 /** A key found by the recovery words or the account, held until a new PIN is chosen. */
@@ -291,6 +329,30 @@ export function accountUnlock(): AccountUnlock | undefined {
   return header?.account;
 }
 
+/**
+ * Birth dates and mobile numbers in the families saved here, read with the key just recovered,
+ * so a new PIN can be checked against them before the vault opens, as on Android (re-test N17).
+ * `stateKey` names the saved app state. Nothing when it cannot be read: the general rules still apply.
+ */
+export async function recoveredPeople(stateKey: string): Promise<{ dob?: string; phone?: string }[]> {
+  if (!recovered) return [];
+  try {
+    const stored = await idbGet<unknown>('kv', stateKey);
+    if (!isVaultSealed(stored)) return [];
+    const aes = await crypto.subtle.importKey('raw', recovered as BufferSource, 'AES-GCM', false, ['decrypt']);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: stored.iv as BufferSource, additionalData: utf8(stateKey) as BufferSource }, aes, stored.data);
+    const saved = JSON.parse(new TextDecoder().decode(plain)) as { state?: { families?: Record<string, { members?: { dob?: unknown; phone?: unknown }[] }> } };
+    return Object.values(saved.state?.families ?? {}).flatMap((f) =>
+      (Array.isArray(f.members) ? f.members : []).map((m) => ({
+        dob: typeof m.dob === 'string' ? m.dob : undefined,
+        phone: typeof m.phone === 'string' ? m.phone : undefined,
+      })),
+    );
+  } catch {
+    return [];
+  }
+}
+
 /** After the words or the account: the new PIN locks the vault, and it opens. */
 export async function finishRecovery(newPin: string): Promise<void> {
   if (!recovered) throw new Error('Nothing was recovered');
@@ -321,7 +383,7 @@ export async function setPin(pin: string): Promise<void> {
 /** No PIN on this device (only the sample family is left): the key is kept open again. */
 export async function removePin(): Promise<void> {
   const key = requireOpen();
-  const next: Header = { ...header!, open: toB64(key), failures: 0, waitUntil: undefined };
+  const next: Header = { ...header!, open: toB64(key), failures: 0, wait: undefined, waitUntil: undefined };
   delete next.pin;
   await writeHeader(next);
 }

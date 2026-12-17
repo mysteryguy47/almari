@@ -50,18 +50,6 @@
   ],
   [
    "key",
-   "ArrowDown"
-  ],
-  [
-   "wait",
-   600
-  ],
-  [
-   "eval",
-   "(() => { const v = Number(document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext')); const b = Number('{{before}}'); return v === b + 1 || (v === 1 && b >= 28) ? 'ok: ArrowDown moved the day to ' + v : 'EXPECTED the next day after ' + b + ', got ' + v; })()"
-  ],
-  [
-   "key",
    "ArrowUp"
   ],
   [
@@ -70,7 +58,19 @@
   ],
   [
    "eval",
-   "document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext') === '{{before}}' ? 'ok: ArrowUp moved it back' : 'EXPECTED {{before}}, got ' + document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext')"
+   "(() => { const v = Number(document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext')); const b = Number('{{before}}'); return v === b + 1 || (v === 1 && b >= 28) ? 'ok: ArrowUp moved the day to (re-test N25: up is more) ' + v : 'EXPECTED the next day after ' + b + ', got ' + v; })()"
+  ],
+  [
+   "key",
+   "ArrowDown"
+  ],
+  [
+   "wait",
+   600
+  ],
+  [
+   "eval",
+   "document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext') === '{{before}}' ? 'ok: ArrowDown moved it back' : 'EXPECTED {{before}}, got ' + document.querySelector('[data-testid=\"task-date-day\"]').getAttribute('aria-valuetext')"
   ],
   [
    "key",

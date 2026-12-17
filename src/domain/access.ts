@@ -51,6 +51,20 @@ export function displayName(member: Member | undefined): string {
   return member.relation?.trim() || firstName(member.fullName);
 }
 
+/**
+ * A name typed all in small letters gets its capitals ("meera iyer" becomes "Meera Iyer",
+ * re-test N23). A name with any capital typed is kept as it is: the person chose it ("McDonald",
+ * "d'Souza"), and can always change it. Names in Indian scripts have no capitals: kept as they are.
+ */
+export function tidyName(name: string): string {
+  const trimmed = name.trim().replace(/\s+/g, ' ');
+  if (!/\p{Ll}/u.test(trimmed) || /\p{Lu}/u.test(trimmed)) return trimmed;
+  return trimmed
+    .replace(/(^|[\s\-.(])(\p{Ll})/gu, (_, before: string, letter: string) => before + letter.toLocaleUpperCase('en-IN'))
+    // After an apostrophe only inside a name ("o'brien"), never a possessive ("papa's").
+    .replace(/(\p{L}['’])(\p{Ll})(?=\p{L})/gu, (_, before: string, letter: string) => before + letter.toLocaleUpperCase('en-IN'));
+}
+
 export function firstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] ?? fullName;
 }

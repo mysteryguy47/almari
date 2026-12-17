@@ -3,12 +3,13 @@ import { useState } from 'react';
 import { StyleSheet } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { Screen } from '@/components/Layout';
+import { goHome, Screen } from '@/components/Layout';
 import { SharingChoice } from '@/components/SharingChoice';
 import { T } from '@/components/Text';
 import type { PersonalSharing } from '@/domain/types';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
+import { setupIsOver } from '@/sync/account';
 import { space } from '@/theme/tokens';
 
 /** First-run step 4: who sees personal papers. Common papers are always shared. */
@@ -16,7 +17,9 @@ export default function Privacy() {
   const ctx = useCtx();
   const setPersonalSharing = useApp((s) => s.setPersonalSharing);
   const [value, setValue] = useState<PersonalSharing>(ctx?.family.personalSharing ?? 'family');
-  if (!ctx) return <Redirect href="/" />;
+  // Read once: setup was already over when this step opened.
+  const [over] = useState(setupIsOver);
+  if (!ctx || over) return <Redirect href="/" />;
 
   return (
     <Screen
@@ -29,7 +32,9 @@ export default function Privacy() {
           onPress={() => {
             setPersonalSharing(value);
             useApp.getState().setSetupStep(undefined);
-            router.push('/start/pin');
+            // A device with a PIN already (its only family left, then a new one made) skips the PIN step.
+            if (useApp.getState().device.pinHash) goHome();
+            else router.push('/start/pin');
           }}
         />
       }

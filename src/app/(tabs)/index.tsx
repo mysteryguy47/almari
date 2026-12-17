@@ -10,6 +10,7 @@ import { itemMark } from '@/components/ItemMark';
 import { Card, Row, Screen, Section, Tile } from '@/components/Layout';
 import { CategoryMark } from '@/components/Marks';
 import { Pressy } from '@/components/Pressy';
+import { SafetyCards } from '@/components/SafetyCards';
 import { StorageWarning } from '@/components/StorageWarning';
 import { T } from '@/components/Text';
 import { displayName, familyRow, findMember, firstName, visibleTo } from '@/domain/access';
@@ -101,6 +102,7 @@ export default function Home() {
       </Pressy>
 
       <StorageWarning />
+      <SafetyCards />
 
       {data.attention.length > 0 ? (
         <Section

@@ -1,0 +1,518 @@
+{
+ "profile": "r1-retest",
+ "fresh": true,
+ "steps": [
+  [
+   "go",
+   "/welcome",
+   6000
+  ],
+  [
+   "tap",
+   "no-account"
+  ],
+  [
+   "waitFor",
+   "About you",
+   10000
+  ],
+  [
+   "type",
+   "you-name",
+   "meera test rao"
+  ],
+  [
+   "type",
+   "you-phone",
+   "+91 94153 27806"
+  ],
+  [
+   "wait",
+   1200
+  ],
+  [
+   "reload",
+   5000
+  ],
+  [
+   "waitFor",
+   "About you",
+   10000
+  ],
+  [
+   "eval",
+   "(() => { const el = __q('you-name'); return (el && /INPUT|TEXTAREA/.test(el.tagName) ? el : el?.querySelector('input,textarea'))?.value; })() === 'meera test rao' ? 'ok: the name came back after a reload' : 'EXPECTED the typed name after a reload, got ' + JSON.stringify((() => { const el = __q('you-name'); return (el && /INPUT|TEXTAREA/.test(el.tagName) ? el : el?.querySelector('input,textarea'))?.value; })())"
+  ],
+  [
+   "eval",
+   "/94153 ?27806/.test((() => { const el = __q('you-phone'); return (el && /INPUT|TEXTAREA/.test(el.tagName) ? el : el?.querySelector('input,textarea'))?.value; })() ?? '') ? 'ok: the mobile came back too' : 'EXPECTED the typed mobile after a reload, got ' + JSON.stringify((() => { const el = __q('you-phone'); return (el && /INPUT|TEXTAREA/.test(el.tagName) ? el : el?.querySelector('input,textarea'))?.value; })())"
+  ],
+  [
+   "eval",
+   "location.href.includes('meera') || location.href.includes('94153') ? 'UNEXPECTED answers in the address: ' + location.href : 'ok: nothing typed is in the address'"
+  ],
+  [
+   "tap",
+   "you-continue"
+  ],
+  [
+   "waitFor",
+   "Name your family",
+   10000
+  ],
+  [
+   "reload",
+   5000
+  ],
+  [
+   "waitFor",
+   "Name your family",
+   10000
+  ],
+  [
+   "eval",
+   "location.pathname === '/start/family' ? 'ok: still at step 2 after a reload' : 'EXPECTED /start/family, at ' + location.pathname"
+  ],
+  [
+   "eval",
+   "/rao/i.test((() => { const el = __q('family-name'); return (el && /INPUT|TEXTAREA/.test(el.tagName) ? el : el?.querySelector('input,textarea'))?.value; })() ?? '') ? 'ok: the suggestion still comes from step 1: ' + (() => { const el = __q('family-name'); return (el && /INPUT|TEXTAREA/.test(el.tagName) ? el : el?.querySelector('input,textarea'))?.value; })() : 'EXPECTED a Rao family name after a reload, got ' + JSON.stringify((() => { const el = __q('family-name'); return (el && /INPUT|TEXTAREA/.test(el.tagName) ? el : el?.querySelector('input,textarea'))?.value; })())"
+  ],
+  [
+   "tap",
+   "create-family"
+  ],
+  [
+   "waitFor",
+   "Who is in the family?",
+   20000
+  ],
+  [
+   "eval",
+   "(history.back(), 'pressed the browser back button')"
+  ],
+  [
+   "wait",
+   3500
+  ],
+  [
+   "eval",
+   "location.pathname === '/start/members' ? 'ok: Back stayed in step 3' : 'EXPECTED /start/members after Back, at ' + location.pathname"
+  ],
+  [
+   "expectNot",
+   "Name your family"
+  ],
+  [
+   "waitFor",
+   "Who is in the family?",
+   8000
+  ],
+  [
+   "tap",
+   "members-continue"
+  ],
+  [
+   "waitFor",
+   "Who sees personal papers?",
+   10000
+  ],
+  [
+   "tap",
+   "privacy-continue"
+  ],
+  [
+   "waitFor",
+   "Set your app PIN",
+   10000
+  ],
+  [
+   "tap",
+   "set-pin-4"
+  ],
+  [
+   "tap",
+   "set-pin-8"
+  ],
+  [
+   "tap",
+   "set-pin-2"
+  ],
+  [
+   "tap",
+   "set-pin-6"
+  ],
+  [
+   "waitFor",
+   "Enter it once more",
+   5000
+  ],
+  [
+   "tap",
+   "set-pin-4"
+  ],
+  [
+   "tap",
+   "set-pin-8"
+  ],
+  [
+   "tap",
+   "set-pin-2"
+  ],
+  [
+   "tap",
+   "set-pin-6"
+  ],
+  [
+   "waitFor",
+   "Write these 12 words on paper",
+   8000
+  ],
+  [
+   "confirmWords"
+  ],
+  [
+   "waitFor",
+   "Your PIN is set.",
+   8000
+  ],
+  [
+   "tap",
+   "open-family"
+  ],
+  [
+   "waitFor",
+   "Namaste, Meera",
+   10000
+  ],
+  [
+   "eval",
+   "document.body.innerText.includes('Namaste, Meera') && !document.body.innerText.includes('Namaste, meera') ? 'ok: the name was tidied (Meera, not meera)' : 'EXPECTED Namaste, Meera with a capital M: ' + (document.body.innerText.match(/Namaste, \\w+/) ?? [''])[0]"
+  ],
+  [
+   "eval",
+   "(() => { const e = navigation.entries().map((x) => new URL(x.url).pathname); const i = navigation.currentEntry.index; return e.slice(0, i).some((p) => p.startsWith('/start/')) ? 'EXPECTED no setup step under Home, history ' + JSON.stringify(e) + ' at ' + i : 'ok: no setup step under Home (history ' + JSON.stringify(e) + ' at ' + i + ')'; })()"
+  ],
+  [
+   "eval",
+   "navigation.canGoBack ? (history.back(), 'pressed the browser back button on Home') : 'ok: Home is the first page, nothing to go back to'"
+  ],
+  [
+   "wait",
+   3000
+  ],
+  [
+   "eval",
+   "!/Step [34] of 4/.test(document.body.innerText) && !location.pathname.startsWith('/start/') ? 'ok: Back from Home did not reopen setup (at ' + location.pathname + ')' : 'EXPECTED no setup step after Back from Home, at ' + location.pathname"
+  ],
+  [
+   "eval",
+   "navigation.canGoForward ? (history.forward(), 'pressed the browser forward button') : 'ok: nothing ahead in the history'"
+  ],
+  [
+   "wait",
+   3000
+  ],
+  [
+   "eval",
+   "!/Step [34] of 4/.test(document.body.innerText) && !location.pathname.startsWith('/start/') ? 'ok: Forward did not reopen setup (at ' + location.pathname + ')' : 'EXPECTED no setup step after Forward, at ' + location.pathname"
+  ],
+  [
+   "waitFor",
+   "Namaste, Meera",
+   10000
+  ],
+  [
+   "tap",
+   "nameplate"
+  ],
+  [
+   "waitFor",
+   "Your families",
+   5000
+  ],
+  [
+   "eval",
+   "(() => { const rows = [...document.querySelectorAll('[data-testid=\"family-switcher\"] [data-testid^=\"family-\"]')]; return rows.length === 1 && /rao/i.test(rows[0].textContent) ? 'ok: one family listed: ' + rows[0].textContent : 'EXPECTED one Rao family in the switcher, found ' + rows.length + ': ' + rows.map((r) => r.textContent).join(' | '); })()"
+  ],
+  [
+   "shot",
+   "r1-switcher"
+  ],
+  [
+   "go",
+   "/todo",
+   5000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-4"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "tap",
+   "lock-pin-2"
+  ],
+  [
+   "tap",
+   "lock-pin-6"
+  ],
+  [
+   "wait",
+   2500
+  ],
+  [
+   "text",
+   "Add a task"
+  ],
+  [
+   "waitFor",
+   "New task",
+   8000
+  ],
+  [
+   "type",
+   "task-title",
+   "Pay the LIC premium"
+  ],
+  [
+   "text",
+   "Back"
+  ],
+  [
+   "waitFor",
+   "Discard your changes?",
+   5000
+  ],
+  [
+   "shot",
+   "r1-discard-sheet"
+  ],
+  [
+   "tap",
+   "leave-keep"
+  ],
+  [
+   "wait",
+   1000
+  ],
+  [
+   "eval",
+   "(() => { const el = __q('task-title'); return (el && /INPUT|TEXTAREA/.test(el.tagName) ? el : el?.querySelector('input,textarea'))?.value; })() === 'Pay the LIC premium' ? 'ok: Keep editing kept the typing' : 'EXPECTED the typing kept, got ' + JSON.stringify((() => { const el = __q('task-title'); return (el && /INPUT|TEXTAREA/.test(el.tagName) ? el : el?.querySelector('input,textarea'))?.value; })())"
+  ],
+  [
+   "eval",
+   "location.pathname === '/task/new' ? 'ok: still on the form' : 'EXPECTED /task/new, at ' + location.pathname"
+  ],
+  [
+   "text",
+   "Back"
+  ],
+  [
+   "waitFor",
+   "Discard your changes?",
+   5000
+  ],
+  [
+   "tap",
+   "leave-discard"
+  ],
+  [
+   "wait",
+   2000
+  ],
+  [
+   "eval",
+   "location.pathname === '/todo' ? 'ok: Discard went back' : 'EXPECTED /todo after Discard, at ' + location.pathname"
+  ],
+  [
+   "expectNot",
+   "Pay the LIC premium"
+  ],
+  [
+   "go",
+   "/task/new",
+   5000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-4"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "tap",
+   "lock-pin-2"
+  ],
+  [
+   "tap",
+   "lock-pin-6"
+  ],
+  [
+   "waitFor",
+   "New task",
+   8000
+  ],
+  [
+   "type",
+   "task-title",
+   "Renew the car insurance"
+  ],
+  [
+   "text",
+   "Back"
+  ],
+  [
+   "waitFor",
+   "Discard your changes?",
+   5000
+  ],
+  [
+   "tap",
+   "leave-keep"
+  ],
+  [
+   "wait",
+   1000
+  ],
+  [
+   "eval",
+   "location.pathname === '/task/new' ? 'ok: Keep editing stayed' : 'EXPECTED /task/new, at ' + location.pathname"
+  ],
+  [
+   "text",
+   "Back"
+  ],
+  [
+   "waitFor",
+   "Discard your changes?",
+   5000
+  ],
+  [
+   "tap",
+   "leave-discard"
+  ],
+  [
+   "wait",
+   2000
+  ],
+  [
+   "eval",
+   "location.pathname === '/' ? 'ok: Discard went Home' : 'EXPECTED / after Discard, at ' + location.pathname"
+  ],
+  [
+   "go",
+   "/task/new",
+   5000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-4"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "tap",
+   "lock-pin-2"
+  ],
+  [
+   "tap",
+   "lock-pin-6"
+  ],
+  [
+   "waitFor",
+   "New task",
+   8000
+  ],
+  [
+   "type",
+   "task-title",
+   "Pay the electricity bill"
+  ],
+  [
+   "tap",
+   "task-save"
+  ],
+  [
+   "wait",
+   2500
+  ],
+  [
+   "expectNot",
+   "Discard your changes?"
+  ],
+  [
+   "eval",
+   "location.pathname === '/' ? 'ok: saved and back Home without asking' : 'EXPECTED / after saving, at ' + location.pathname"
+  ],
+  [
+   "go",
+   "/note/new",
+   5000
+  ],
+  [
+   "waitFor",
+   "Kaun hai?",
+   8000
+  ],
+  [
+   "tap",
+   "lock-pin-4"
+  ],
+  [
+   "tap",
+   "lock-pin-8"
+  ],
+  [
+   "tap",
+   "lock-pin-2"
+  ],
+  [
+   "tap",
+   "lock-pin-6"
+  ],
+  [
+   "waitFor",
+   "New secure note",
+   8000
+  ],
+  [
+   "type",
+   "note-title",
+   "Locker key"
+  ],
+  [
+   "wait",
+   800
+  ],
+  [
+   "reload",
+   4000
+  ],
+  [
+   "expectDialog",
+   "beforeunload"
+  ]
+ ]
+}

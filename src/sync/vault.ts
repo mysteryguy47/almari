@@ -8,7 +8,7 @@ import {
   openSealed, randomKey, seal, toB64, utf8,
 } from '@/lib/crypto';
 
-import { CloudError, type CloudApi, type DeviceRequest } from './api';
+import { CloudError, type CloudApi, type DeviceRequest, type FreshStart } from './api';
 import type { KeyringEntry, PendingApproval } from './types';
 
 export const keyringContext = (userId: string) => `keyring:${userId}`;
@@ -181,20 +181,33 @@ export async function openWithKit(api: CloudApi, userId: string, entropy: Uint8A
 
 // ---------------------------------------------------------------- starting fresh
 
-/** Only when nobody could let this person back in (the server checks). Their families' files go first. */
-export async function startFresh(api: CloudApi, userId: string): Promise<{ keyring: KeyringEntry[]; currentVersion: number }> {
-  const vault = await api.vault(userId);
-  const next = (vault?.current_version ?? 0) + 1;
-  for (const f of await api.myFamilies(userId)) {
+export type FreshStartResult = { status: 'done'; keyring: KeyringEntry[]; currentVersion: number } | { status: 'waiting'; request: FreshStart };
+
+/**
+ * Only when nobody could let this person back in (the server checks). Every family is checked
+ * before anything is removed: a shared family found later used to stop it after the earlier ones'
+ * files were already gone. With another device still signed in, the server makes it wait seven
+ * days and tells those devices, any of which can stop it (re-test N37). Then the families' files
+ * go, and the keys are made new.
+ */
+export async function startFresh(api: CloudApi, userId: string, device: { id: string; name: string }): Promise<FreshStartResult> {
+  const families = await api.myFamilies(userId);
+  for (const f of families) {
     if ((await api.familyMembers(f.family_id)).length > 1) {
       throw new CloudError('Someone in your family can let you back in. Ask them to approve this device.');
     }
+  }
+  const request = await api.askFreshStart(device.id, device.name);
+  if (!request.ready) return { status: 'waiting', request };
+  for (const f of families) {
     const files = await api.listFiles(f.family_id);
     for (let i = 0; i < files.length; i += 500) await api.removeFiles(f.family_id, files.slice(i, i + 500));
   }
+  const vault = await api.vault(userId);
+  const next = (vault?.current_version ?? 0) + 1;
   const amk = randomKey();
   const keyring = [{ version: next, amk: toB64(amk) }];
   const version = await api.resetVault(toB64(keyPairFromMaster(amk).publicKey), encryptJson(keyring, amk, keyringContext(userId)));
   if (version !== next) throw new CloudError('Your keys changed while starting fresh. Try again.');
-  return { keyring, currentVersion: version };
+  return { status: 'done', keyring, currentVersion: version };
 }

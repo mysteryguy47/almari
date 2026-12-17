@@ -131,7 +131,7 @@ async function sendTimes(force = false): Promise<void> {
   const sub = await subscription(true);
   if (!sub) return;
   await saveAddress(sub);
-  const times = [...new Set(reminderPlans(useApp.getState()).map((p) => p.date.toISOString()))];
+  const times = [...new Set(reminderPlans(useApp.getState(), new Date(), 0).map((p) => p.date.toISOString()))];
   const signature = `${useApp.getState().device.deviceId}|${times.join(',')}`;
   if (!force && signature === lastSignature) return;
   try {

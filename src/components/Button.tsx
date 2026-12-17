@@ -1,8 +1,8 @@
-import { useRef } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { Children, isValidElement, useRef, type ReactNode } from 'react';
+import { ActivityIndicator, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import type { IconName } from '@/domain/icons';
-import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
+import { useLargeTap, useRoomyText, useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 
 import { Icon } from './Icon';
@@ -69,7 +69,29 @@ export function Button({ label, onPress, variant = 'primary', icon, size = 'lg',
   );
 }
 
+/**
+ * Buttons (or short fields) side by side, sharing the width equally. When the text is large (the phone's font size
+ * and "Bada text" together) they stack instead, each full width, so no label breaks mid-word
+ * ("Camer/a" at 200%, re-test N19). Empty children are left out.
+ */
+export function ButtonRow({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const roomy = useRoomyText();
+  const items = Children.toArray(children);
+  return (
+    <View style={[roomy ? styles.stack : styles.side, style]}>
+      {items.map((child, i) => (
+        <View key={isValidElement(child) && child.key != null ? child.key : i} style={roomy ? null : styles.share}>
+          {child}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  side: { flexDirection: 'row', gap: space.md },
+  stack: { gap: space.sm },
+  share: { flex: 1 },
   base: { borderRadius: radius.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   lg: { minHeight: 54, paddingHorizontal: space.xxl },
   md: { minHeight: 44, paddingHorizontal: space.lg },

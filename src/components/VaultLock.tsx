@@ -11,13 +11,15 @@ import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { pinWaitLeft, weakPinReason } from '@/domain/family-rules';
+import { pinWaitRemaining, weakPinReason } from '@/domain/family-rules';
+import { maskEmail } from '@/domain/validation';
+import { steadyNow } from '@/lib/steady-clock';
 import { normaliseKitWords, validRecoveryWords } from '@/lib/crypto';
-import { useApp } from '@/store/app-store';
+import { STATE_KEY, useApp } from '@/store/app-store';
 import { toast } from '@/store/ui-store';
 import * as vault from '@/store/vault';
 import { resetWithCode, resetWithPassword, sendResetCode } from '@/sync/reset-sign-in';
-import { useTheme } from '@/theme/ThemeProvider';
+import { LARGE_TAP, useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 
 import { Button } from './Button';
@@ -100,8 +102,15 @@ function useClock(active: boolean): number {
 }
 
 function PinPane({ info, onChecked, onOk, onForgot }: { info: vault.VaultInfo; onChecked: () => void; onOk: () => void; onForgot: () => void }) {
-  const now = useClock(!!info.waitUntil);
-  const left = pinWaitLeft(info.failures, info.waitUntil, now);
+  useClock(!!info.wait);
+  const left = pinWaitRemaining(info.failures, info.wait, steadyNow());
+  const waitingNow = left > 0;
+  // The time this page counts is saved as it goes: closing it keeps what was waited (re-test N10).
+  useEffect(() => {
+    if (!waitingNow) return;
+    const timer = setInterval(() => void vault.keepWait().catch(() => undefined), 5000);
+    return () => clearInterval(timer);
+  }, [waitingNow]);
   const [message, setMessage] = useState<string>();
   const waiting = left > 0;
 
@@ -127,10 +136,11 @@ function PinPane({ info, onChecked, onOk, onForgot }: { info: vault.VaultInfo; o
       <PinPad
         testID="lock-pin"
         onSubmit={submit}
-        message={waiting ? `Too many wrong PINs. Try again in ${waitText(left)}. Nothing was deleted.` : message}
+        message={waiting ? `Too many wrong PINs. Try again in ${waitText(left)}, with Almari open. Nothing was deleted.` : message}
         disabled={waiting}
       />
-      <Pressable onPress={onForgot} accessibilityRole="button" hitSlop={10} testID="forgot-pin">
+      {/* A full 48 dp target, not a 20 dp line of text (re-test N28). */}
+      <Pressable onPress={onForgot} accessibilityRole="button" style={styles.forgot} testID="forgot-pin">
         <T variant="smallStrong" color="accent" align="center">Forgot your PIN?</T>
       </Pressable>
     </View>
@@ -143,7 +153,7 @@ function ForgotPane({ info, onPick }: { info: vault.VaultInfo; onPick: (pane: Pa
       <LockHead title="Forgot your PIN?" line="Wrong PINs only make you wait a little. Nothing is ever deleted by them." />
       <View style={styles.choices}>
         {info.account ? (
-          <Button label={`Sign in again as ${info.account.email}`} icon="LogIn" testID="forgot-sign-in" onPress={() => onPick('code')} />
+          <Button label={`Sign in again as ${maskEmail(info.account.email)}`} icon="LogIn" testID="forgot-sign-in" onPress={() => onPick('code')} />
         ) : null}
         {info.hasWords ? (
           <Button label="Use my 12 recovery words" icon="KeyRound" variant={info.account ? 'secondary' : 'primary'} testID="forgot-words" onPress={() => onPick('words')} />
@@ -201,7 +211,7 @@ function CodePane({ info, onBack, onPassword, onOk }: { info: vault.VaultInfo; o
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <LockHead
           title="Sign in again"
-          line={sent ? `We emailed a code to ${target.email}. It works once, for a short time.` : `Almari will email a code to ${target.email}. Another account cannot open this device.`}
+          line={sent ? `We emailed a code to ${maskEmail(target.email)}. It works once, for a short time.` : `Almari will email a code to ${maskEmail(target.email)}. Another account cannot open this device.`}
         />
         <View style={styles.choices}>
           {sent ? (
@@ -248,7 +258,7 @@ function PasswordPane({ info, onBack, onOk }: { info: vault.VaultInfo; onBack: (
   return (
     <KeyboardAvoidingView style={styles.flex}>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <LockHead title="Sign in again" line={`Your password for ${target.email}. Another account cannot open this device.`} />
+        <LockHead title="Sign in again" line={`Your password for ${maskEmail(target.email)}. Another account cannot open this device.`} />
         <View style={styles.choices}>
           <TextField label="Password" value={password} onChangeText={setPassword} secure autoComplete="current-password" onSubmitEditing={submit} testID="reset-password" />
           {message ? <T variant="smallStrong" color="sindoor" accessibilityLiveRegion="polite" testID="reset-message">{message}</T> : null}
@@ -279,7 +289,7 @@ function WordsPane({ onBack, onOk }: { onBack: () => void; onOk: () => void }) {
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <LockHead title="Your recovery words" line="Type the 12 words you wrote down when you set the PIN, in order." />
         <View style={styles.choices}>
-          <TextField label="12 recovery words" value={text} onChangeText={setText} multiline autoCapitalize="none" testID="recovery-words" />
+          <TextField label="12 recovery words" value={text} onChangeText={setText} multiline privateText testID="recovery-words" />
           {message ? <T variant="smallStrong" color="sindoor" accessibilityLiveRegion="polite">{message}</T> : null}
           <Button label="Check the words" onPress={submit} loading={busy} testID="recovery-check" />
           <Button label="Back" variant="secondary" onPress={onBack} testID="words-back" />
@@ -308,10 +318,10 @@ function ErasePane({ info, onBack }: { info: vault.VaultInfo; onBack: () => void
         <T variant="bodyStrong" color="sindoor">Families kept in this browser only are deleted for good: there is no other copy.</T>
         {info.account ? (
           <T variant="body" color="ink2">
-            {`Families in the account ${info.account.email} stay safe in the cloud. Sign in again and use your Recovery Kit, or ask another of your devices or a family member to let this device in.`}
+            {`Families in the account ${maskEmail(info.account.email)} stay safe in the cloud. Sign in again and use your Recovery Kit, or ask another of your devices or a family member to let this device in.`}
           </T>
         ) : null}
-        <SlideToConfirm label="Slide to erase this device" tone="sindoor" onConfirm={erase} testID="erase-slide" />
+        <SlideToConfirm label="Slide to erase this device" tone="sindoor" onConfirm={erase} confirmWord="ERASE" testID="erase-slide" />
         <Button label="Back" variant="secondary" onPress={onBack} testID="erase-back" />
       </View>
     </ScrollView>
@@ -324,8 +334,8 @@ function NewPinPane({ onDone }: { onDone: () => void }) {
   const [message, setMessage] = useState<string>();
   const submit = async (pin: string) => {
     if (!first) {
-      // The family's names are still locked, so only the general rules apply here.
-      const weak = weakPinReason(pin, []);
+      // Birth dates and mobiles in the family count too, read with the key just recovered (re-test N17).
+      const weak = weakPinReason(pin, await vault.recoveredPeople(STATE_KEY));
       if (weak) {
         setMessage(weak);
         return false;
@@ -354,6 +364,7 @@ function NewPinPane({ onDone }: { onDone: () => void }) {
 }
 
 const styles = StyleSheet.create({
+  forgot: { minHeight: LARGE_TAP, justifyContent: 'center', alignSelf: 'center', paddingHorizontal: space.lg },
   lock: { flex: 1 },
   flex: { flex: 1 },
   pane: { flex: 1, alignItems: 'center', justifyContent: 'space-between' },

@@ -13,6 +13,7 @@ import { haptic } from '@/lib/device';
 import { useCtx } from '@/store/hooks';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space, tintColors } from '@/theme/tokens';
+import { useMotion } from '@/lib/motion';
 
 import { Button } from './Button';
 import { TextField } from './Fields';
@@ -43,6 +44,7 @@ export function TemplatePicker({ onPick, initialCategory, ownerId }: { onPick: (
   const { palette } = useTheme();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CategoryId>(initialCategory ?? 'identity');
+  const motion = useMotion();
   const strip = useRef<ComponentRef<typeof ScrollView>>(null);
   const placed = useRef<Record<string, number>>({});
   const scrolled = useRef(false);
@@ -156,7 +158,7 @@ export function TemplatePicker({ onPick, initialCategory, ownerId }: { onPick: (
                 );
               })}
             </ScrollView>
-            <Animated.View key={category} entering={FadeIn.duration(180)}>
+            <Animated.View key={category} entering={motion ? FadeIn.duration(180) : undefined}>
               <Card padded={false}>
                 {templatesIn(category).map((t, i) => {
                   const note = savedNote(t);

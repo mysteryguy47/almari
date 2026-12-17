@@ -8,14 +8,13 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { checkNewPassword } from '@/domain/validation';
 import { activePinReset, useApp } from '@/store/app-store';
-import { afterSignIn, finishRedirect, nextRoute, setNewPassword } from '@/sync/account';
-import { supabase } from '@/sync/runtime';
+import { acceptLinkSignIn, afterSignIn, declineLinkSignIn, finishRedirect, nextRoute, setNewPassword } from '@/sync/account';
 import { useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 
 import { Button } from './Button';
 import { TextField } from './Fields';
-import { Card, Screen } from './Layout';
+import { Card, goHome, goOn, Screen } from './Layout';
 import { useAppLockShowing } from './Security';
 import { T } from './Text';
 
@@ -43,23 +42,20 @@ export function AuthLanding({ reset = false }: { reset?: boolean }) {
     started.current = true;
     (async () => {
       const before = useApp.getState().cloud;
-      const result = await finishRedirect(params);
+      // The link's account is checked before this device's own sign-in is touched (re-test N16).
+      const result = await finishRedirect(params, before?.userId);
       if (result.status === 'error') return setPhase({ kind: 'error', message: result.message, confirmed: result.confirmed });
-      const { data } = await supabase().auth.getUser();
-      const user = data.user;
-      if (!user) return setPhase({ kind: 'error', message: 'The sign-in did not finish. Try again.' });
-      if (before && before.userId !== user.id) {
+      if (result.status === 'other-account') {
         // A link for another account (someone may have sent it on purpose): this device stays with its own account.
-        await supabase().auth.signOut({ scope: 'local' }).catch(() => undefined);
-        return setPhase({ kind: 'error', message: `This link was for another account. Almari on this device stays with ${before.email}; sign in as that account if it asks.` });
+        return setPhase({ kind: 'error', message: `This link was for another account. Almari on this device stays with ${before?.email}; sign in as that account if it asks.` });
       }
       const recovery = reset || result.recovery;
-      // A token link carries no secret from this browser, so it could have been made by someone else for
+      // An email link carries no secret from this browser, so it could have been made by someone else for
       // their own account. When no account is on this device yet, say whose account it is and ask.
-      if (!before && params.token_hash) return setPhase({ kind: 'confirm', email: user.email ?? '', recovery });
+      if (result.status === 'ask') return setPhase({ kind: 'confirm', email: result.email, recovery });
       if (recovery) return setPhase({ kind: 'new-password' });
       await afterSignIn();
-      router.replace(nextRoute());
+      goOn(nextRoute());
     })().catch((e) => setPhase({ kind: 'error', message: (e as Error).message }));
   }, [params, reset, canStart]);
 
@@ -74,11 +70,13 @@ export function AuthLanding({ reset = false }: { reset?: boolean }) {
             label="Yes, that is my email"
             testID="landing-continue"
             onPress={async () => {
-              if (phase.recovery) return setPhase({ kind: 'new-password' });
+              const { recovery } = phase;
               setPhase({ kind: 'working' });
               try {
+                await acceptLinkSignIn();
+                if (recovery) return setPhase({ kind: 'new-password' });
                 await afterSignIn();
-                router.replace(nextRoute());
+                goOn(nextRoute());
               } catch (e) {
                 setPhase({ kind: 'error', message: (e as Error).message });
               }
@@ -89,8 +87,8 @@ export function AuthLanding({ reset = false }: { reset?: boolean }) {
             variant="secondary"
             testID="landing-not-me"
             onPress={async () => {
-              await supabase().auth.signOut({ scope: 'local' }).catch(() => undefined);
-              router.replace('/');
+              await declineLinkSignIn();
+              goHome();
             }}
           />
         </Card>
@@ -132,7 +130,7 @@ function NewPassword() {
       return setError(problem);
     }
     await afterSignIn();
-    router.replace(nextRoute());
+    goOn(nextRoute());
   };
   return (
     <Screen title="Choose a new password" back={false} testID="new-password-screen">

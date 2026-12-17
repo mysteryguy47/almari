@@ -5,7 +5,7 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { GoogleButton, NotConnected } from '@/components/AuthBits';
 import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
-import { Card, OrDivider, Screen } from '@/components/Layout';
+import { Card, goOn, OrDivider, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { checkEmail, checkNewPassword, checkPersonName } from '@/domain/validation';
 import { nextRoute, resendConfirmation, signUp } from '@/sync/account';
@@ -33,7 +33,7 @@ export default function SignUp() {
       const result = await signUp(name, email, password);
       if (result.status === 'error') return setError(result.message);
       if (result.status === 'check-email') return setSentTo(email.trim().toLowerCase());
-      router.replace(nextRoute());
+      goOn(nextRoute());
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -45,13 +45,15 @@ export default function SignUp() {
     return (
       <Screen title="Check your email" testID="check-email">
         <Card style={styles.card}>
-          <T variant="body">We sent a link to <T variant="bodyStrong">{sentTo}</T>.</T>
+          {/* True either way: an email that already has an account gets nothing (re-test N34), and the
+              screen never says which, so nobody can use it to find out who has an account. */}
+          <T variant="body">If <T variant="bodyStrong">{sentTo}</T> is new to Almari, a link to confirm it is on its way.</T>
           <T variant="small" color="ink2">
             {Platform.OS === 'web'
               ? 'Open it on this device to finish. It can take a minute; check Spam or Promotions too.'
               : 'Open the link to confirm your email, on this phone or any other, then come back here and sign in. It can take a minute; check Spam or Promotions too.'}
           </T>
-          <T variant="small" color="ink2">If this email already has an account, sign in instead.</T>
+          <T variant="small" color="ink2">If it already has an account, no email comes: sign in instead, or use Forgot password there.</T>
         </Card>
         <Button
           label="Send the link again"

@@ -180,8 +180,7 @@
    5000
   ],
   [
-   "tap",
-   "recovery-saved"
+   "confirmWords"
   ],
   [
    "waitFor",

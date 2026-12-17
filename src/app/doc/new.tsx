@@ -6,12 +6,13 @@ import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
 import { useSaveAnyway } from '@/components/SaveAnyway';
 import { Chip } from '@/components/Bits';
-import { Button } from '@/components/Button';
+import { Button, ButtonRow } from '@/components/Button';
 import { Cropper } from '@/components/Cropper';
 import { DocThumb, useFileUrl } from '@/components/DocThumb';
 import { DateField, TextField, ToggleRow } from '@/components/Fields';
 import { Icon } from '@/components/Icon';
 import { Card, Screen, Section } from '@/components/Layout';
+import { useLeaveGuard } from '@/components/LeaveGuard';
 import { BankMark, DocMark, NumberPlate } from '@/components/Marks';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { FAMILY, MemberPicker } from '@/components/MemberPicker';
@@ -47,6 +48,8 @@ import { newId } from '@/store/secrets';
 import { toast } from '@/store/ui-store';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
+import { useMotion } from '@/lib/motion';
+import { forgetCopies, PAPER_IMAGE_CACHE } from '@/lib/paper-cache';
 
 type Slot = { kind: 'saved'; ref: FileRef } | { kind: 'new'; id: string; picked: PickedFile };
 
@@ -68,9 +71,9 @@ function SlotImage({ slot }: { slot: Slot }) {
   const { palette } = useTheme();
   const url = useFileUrl(slot.kind === 'saved' ? slot.ref : undefined);
   if (slot.kind === 'new' && fileKindOf(slot.picked.name, slot.picked.mime) === 'image') {
-    return <Image source={{ uri: slot.picked.uri }} style={styles.fileImage} contentFit="cover" />;
+    return <Image cachePolicy={PAPER_IMAGE_CACHE} source={{ uri: slot.picked.uri }} style={styles.fileImage} contentFit="cover" />;
   }
-  if (slot.kind === 'saved' && slot.ref.kind === 'image' && url) return <Image source={{ uri: url }} style={styles.fileImage} contentFit="cover" />;
+  if (slot.kind === 'saved' && slot.ref.kind === 'image' && url) return <Image cachePolicy={PAPER_IMAGE_CACHE} source={{ uri: url }} style={styles.fileImage} contentFit="cover" />;
   if (slot.kind === 'saved') return <DocThumb templateId="custom" file={slot.ref} width={56} />;
   return (
     <View style={[styles.fileImage, styles.fileIcon, { backgroundColor: palette.surfaceAlt }]}>
@@ -81,11 +84,12 @@ function SlotImage({ slot }: { slot: Slot }) {
 
 function FileTile({ slot, onRemove, onCrop, label, testID }: { slot: Slot; onRemove: () => void; onCrop?: () => void; label: string; testID?: string }) {
   const tap = useLargeTap();
+  const motion = useMotion();
   const { palette } = useTheme();
   const name = slot.kind === 'saved' ? slot.ref.name : slot.picked.name;
   const size = slot.kind === 'saved' ? slot.ref.size : slot.picked.size;
   return (
-    <Animated.View entering={FadeIn.duration(180)} layout={LinearTransition.duration(200)} style={[styles.fileTile, { borderColor: palette.line, backgroundColor: palette.surface }]} testID={testID}>
+    <Animated.View entering={motion ? FadeIn.duration(180) : undefined} layout={motion ? LinearTransition.duration(200) : undefined} style={[styles.fileTile, { borderColor: palette.line, backgroundColor: palette.surface }]} testID={testID}>
       <SlotImage slot={slot} />
       <View style={styles.flex}>
         <T variant="smallStrong" numberOfLines={1}>{label}</T>
@@ -169,6 +173,16 @@ export default function AddDocument() {
   const [cropping, setCropping] = useState<{ index: number; uri: string; name: string }>();
   const [vehicleSheet, setVehicleSheet] = useState(false);
   const [moreOpen, setMoreOpen] = useState(!!existing && countFilled(existing.number, existing.issueDate, existing.expiryDate, existing.nominee, existing.original) > 0);
+  // What Back would lose (re-test N27). Choices the screen makes itself are not counted: the kind of
+  // paper, whose it is (for a new one), a number filled in from the profile, the suggested title.
+  const autoNumber = template?.profileId && ctx && ownerId !== FAMILY ? findMember(ctx.family, ownerId)?.ids[template.profileId] ?? '' : '';
+  const leave = useLeaveGuard({
+    files: slots.map((s) => (s.kind === 'saved' ? s.ref : s.id)),
+    title: titleEdited ? title : '',
+    number: number.trim() === initialNumber.trim() || number.trim() === autoNumber.trim() ? '' : number,
+    issueDate, expiryDate, original, nominee, description, onlyMe, versionLabel,
+    ...(existing ? { ownerId, vehicleId, accountId } : {}),
+  });
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
@@ -196,6 +210,7 @@ export default function AddDocument() {
             if (known && !number.trim()) setNumber(known);
           }}
         />
+        {leave.sheet}
       </Screen>
     );
   }
@@ -303,6 +318,9 @@ export default function AddDocument() {
     }
   };
 
+  /** Once saved (locked in the almari), the unlocked copies the pages were picked into go (re-test N14). */
+  const forgetPickedCopies = () => forgetCopies(slots.flatMap((slot) => (slot.kind === 'new' ? [slot.picked.uri] : [])));
+
   /** Locks and stores the picked files; saved ones pass through unchanged. */
   const storeSlots = async (versionId?: string): Promise<FileRef[]> => {
     const files: FileRef[] = [];
@@ -339,7 +357,9 @@ export default function AddDocument() {
       const vid = addDocVersion(twin.id, versionLabel.trim(), files);
       haptic.success();
       toast(`Saved as a new version of ${twin.title}`, { tone: 'success' });
+      leave.allow();
       router.replace({ pathname: '/doc/[id]', params: { id: twin.id, version: vid ?? MAIN_VERSION } });
+      forgetPickedCopies();
     } catch {
       toast('Could not save the file. Is the phone out of space?', { tone: 'warn' });
     } finally {
@@ -357,7 +377,9 @@ export default function AddDocument() {
     if (editingClash && twin) {
       return toast(`${owner ? `${displayName(owner)} already has` : 'There is already'} ${nameInSentence(template.name)} saved. Open it and add this as a version.`, { tone: 'warn' });
     }
-    saveAnyway.confirm([[template.number?.label ?? 'Number', checks.number]], () => void commit());
+    // A number saved before and left as it was is not asked about again (a stored typo never blocks other edits).
+    const numberCheck = existing && number === initialNumber ? OK : checks.number;
+    saveAnyway.confirm([[template.number?.label ?? 'Number', numberCheck]], () => void commit());
   };
 
   const commit = async () => {
@@ -387,7 +409,9 @@ export default function AddDocument() {
       haptic.success();
       const renewedLine = expiryDate ? 'Renewed. The reminder starts again.' : 'Renewed. Add its new date under More to get a reminder.';
       toast(existing ? (renew ? renewedLine : 'Saved') : 'Saved. Safe in the almari.', { tone: 'success' });
+      leave.allow();
       router.replace(`/doc/${id}`);
+      forgetPickedCopies();
       // A date that will remind them: the moment to ask for notifications, once.
       if (expiryDate && !family.isSample) void askOnceForReminders();
     } catch {
@@ -427,15 +451,15 @@ export default function AddDocument() {
         />
       ))}
       {slots.length < MAX_PAGES ? (
-        <View style={styles.pickRow}>
-          <View style={styles.flex}><Button label="Camera" icon="Camera" variant="secondary" size="md" onPress={() => addFile(pickFromCamera, true)} testID="pick-camera" /></View>
-          <View style={styles.flex}><Button label="Photos" icon="Image" variant="secondary" size="md" onPress={() => addFile(pickFromPhotos)} testID="pick-photos" /></View>
-          <View style={styles.flex}><Button label="Files" icon="Folder" variant="secondary" size="md" onPress={() => addFile(pickFromFiles)} testID="pick-files" /></View>
-        </View>
+        <ButtonRow style={styles.pickRow}>
+          <Button label="Camera" icon="Camera" variant="secondary" size="md" onPress={() => addFile(pickFromCamera, true)} testID="pick-camera" />
+          <Button label="Photos" icon="Image" variant="secondary" size="md" onPress={() => addFile(pickFromPhotos)} testID="pick-photos" />
+          <Button label="Files" icon="Folder" variant="secondary" size="md" onPress={() => addFile(pickFromFiles)} testID="pick-files" />
+        </ButtonRow>
       ) : null}
       {fileError ? <T variant="small" color="sindoor">{fileError}</T> : tried && checks.files.level === 'error' ? <T variant="small" color="sindoor">{checks.files.message}</T> : (
         <T variant="small" color="ink3">
-          Up to {MAX_PAGES} pages, several at once from Photos or Files. Photos, PDF, Word, Excel, up to 10 MB each. Tap Crop on a photo to trim it. Shared from WhatsApp or DigiLocker works too.
+          Up to {MAX_PAGES} pages, several at once from Photos or Files. Photos, PDF, Word, Excel, up to 10 MB each. Tap Crop on a photo to trim it. Got it on WhatsApp or DigiLocker? Save it to this device first, then pick it from Files.
         </T>
       )}
     </Section>
@@ -508,6 +532,7 @@ export default function AddDocument() {
         {tried && checks.label.level === 'error' ? <T variant="small" color="sindoor" style={styles.clash}>{checks.label.message}</T> : null}
         {files}
         {cropper}
+        {leave.sheet}
       </Screen>
     );
   }
@@ -523,7 +548,7 @@ export default function AddDocument() {
       {!existing ? (
         <Pressable onPress={() => setTemplate(undefined)} accessibilityRole="button" style={styles.change}>
           <DocMark templateId={template.id} size={36} />
-          <T variant="smallStrong" color="accent">Change what you are adding</T>
+          <T variant="smallStrong" color="accent" style={styles.shrink}>Change what you are adding</T>
         </Pressable>
       ) : null}
 
@@ -721,6 +746,7 @@ export default function AddDocument() {
         }}
       />
       {saveAnyway.sheet}
+      {leave.sheet}
     </Screen>
   );
 }
@@ -744,10 +770,11 @@ function VehicleChip({ name, number, selected, onPress, testID }: { name: string
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  shrink: { flexShrink: 1 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   change: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.xl },
   commonNote: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.xxl },
-  pickRow: { flexDirection: 'row', gap: space.sm },
+  pickRow: { gap: space.sm },
   fileTile: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
   fileImage: { width: 56, height: 56, borderRadius: radius.sm },
   fileIcon: { alignItems: 'center', justifyContent: 'center' },

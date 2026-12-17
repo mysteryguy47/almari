@@ -1,12 +1,12 @@
 import { router } from 'expo-router';
-import { Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { Avatar } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { SyncLine } from '@/components/CloudStatus';
 import { Segmented } from '@/components/Fields';
 import { useSignOut } from '@/components/SignOut';
-import { Card, Row, Screen, Section } from '@/components/Layout';
+import { Card, goHome, Row, Screen, Section } from '@/components/Layout';
 import { T } from '@/components/Text';
 import type { TextSizePref, ThemePref } from '@/domain/types';
 import { useApp } from '@/store/app-store';
@@ -78,7 +78,7 @@ export default function Settings() {
       <Section title="You and this phone">
         <Card padded={false}>
           {!sample && !signedIn ? <Row title="Back up to the cloud" subtitle="Create an account: papers stay locked, and come back on a new phone" icon="Cloud" tint="almari" onPress={() => router.push('/auth/sign-up')} testID="settings-backup" /> : null}
-          {Platform.OS === 'web' && hasLocal ? (
+          {hasLocal ? (
             <Row title="Backup file" subtitle={lastBackupAt ? `A second copy of phone-only families. Last saved ${new Date(lastBackupAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}.` : 'A second copy of phone-only families, kept somewhere else'} icon="Download" tint={lastBackupAt ? 'almari' : 'haldi'} divider onPress={() => router.push('/settings/backup')} testID="settings-backup-file-row" />
           ) : null}
           {!sample && signedIn ? <Row title="Sign-in" subtitle={account?.google ? (account.hasPassword ? 'Google and password' : 'Google. Add a password too?') : 'Email and password'} icon="Mail" tint="inland" onPress={() => router.push('/settings/sign-in')} testID="settings-sign-in" /> : null}
@@ -100,7 +100,7 @@ export default function Settings() {
             if (sample) {
               exitSample();
               useUi.getState().lock();
-              return router.replace('/');
+              return goHome();
             }
             signOut.start();
           }}

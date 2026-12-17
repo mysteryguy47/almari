@@ -5,7 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import { GoogleButton, NotConnected } from '@/components/AuthBits';
 import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
-import { Card, OrDivider, Screen } from '@/components/Layout';
+import { Card, goOn, OrDivider, Screen } from '@/components/Layout';
 import { useSignOut } from '@/components/SignOut';
 import { T } from '@/components/Text';
 import { checkEmail } from '@/domain/validation';
@@ -35,7 +35,7 @@ export default function SignIn() {
       const result = await signIn(email, password);
       switch (result.status) {
         case 'ok':
-          return router.replace(nextRoute());
+          return goOn(nextRoute());
         case 'unconfirmed':
           return setMessage({ text: 'Confirm your email first: open the link we sent when you signed up.', resend: true });
         case 'wrong':

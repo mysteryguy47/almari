@@ -103,7 +103,8 @@ export function checkAadhaar(value: string): Check {
   const digits = digitsOnly(value);
   if (!digits) return OK;
   if (digits.length !== 12) return warn('Aadhaar numbers have 12 digits');
-  if (digits[0] === '0' || digits[0] === '1') return warn('Aadhaar numbers never start with 0 or 1');
+  // Never issued: not a doubt but a typo, so it cannot be saved (re-test N21).
+  if (digits[0] === '0' || digits[0] === '1') return error('Aadhaar numbers never start with 0 or 1');
   if (!verhoeffValid(digits)) return warn('This number fails Aadhaar’s built-in check. Please look again');
   return OK;
 }
@@ -158,6 +159,16 @@ export function checkEmail(value: string, required = false): Check {
   if (!v) return required ? error('Email is required') : OK;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return error('This email does not look right');
   return OK;
+}
+
+/**
+ * "a•••@gmail.com": enough for the owner to recognise their account on a locked screen, not
+ * enough for someone holding the phone to learn it (re-test N42).
+ */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf('@');
+  if (at <= 0) return '•••';
+  return `${Array.from(email.slice(0, at))[0]}•••${email.slice(at)}`;
 }
 
 export function normaliseEmail(value: string): string {

@@ -96,8 +96,33 @@ describe('changing the family key after someone goes', () => {
     // complete_join with the old version is refused, before anything is written.
     const { data: invite } = await papa.client.from('invites')
       .insert({ family_id: familyId, email: 'j@example.test', member_id: 'm-j', box: '1.x', created_by: papa.id }).select('id').single();
+    const started = Date.now();
     const stale = await papa.client.rpc('complete_join', { p_invite_id: invite!.id, p_key_box: 'x', p_key_version: 1 });
-    expect(stale.error?.message).toMatch(/key just changed/);
+    // 409 at once. A serialization failure (40001) here made PostgREST retry the call without end.
+    expect(stale.error).toMatchObject({ code: 'PT409', message: expect.stringMatching(/key just changed/) });
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('a change from an old version, once the family is due again, is a quick 409', async () => {
+    const papa = await newUser('rot4-papa');
+    const mummy = await newUser('rot4-mummy');
+    const riya = await newUser('rot4-riya');
+    const { familyId, familyKey } = await createFamily(papa);
+    await addToFamily(papa, familyId, familyKey, mummy, 'm-mummy');
+    await addToFamily(papa, familyId, familyKey, riya, 'm-riya');
+    expect((await riya.client.rpc('leave_family', { p_family_id: familyId })).error).toBeNull();
+    const first = await mummy.client.rpc('rotate_family_key', { p_family_id: familyId, p_from_version: 1, p_boxes: await boxesFor(mummy, familyId, randomKey()) });
+    expect(first.data).toBe(2);
+    // Mummy leaves too: due again. A device that still thinks the key is version 1 is told it changed.
+    expect((await mummy.client.rpc('leave_family', { p_family_id: familyId })).error).toBeNull();
+    expect(await due(familyId)).toEqual({ key_version: 2, key_rotation_due: true });
+    const started = Date.now();
+    const late = await papa.client.rpc('rotate_family_key', { p_family_id: familyId, p_from_version: 1, p_boxes: await boxesFor(papa, familyId, randomKey()) });
+    expect(late.error).toMatchObject({ code: 'PT409', message: expect.stringMatching(/already changed/) });
+    expect(Date.now() - started).toBeLessThan(5000);
+    // The current version still works.
+    const right = await papa.client.rpc('rotate_family_key', { p_family_id: familyId, p_from_version: 2, p_boxes: await boxesFor(papa, familyId, randomKey()) });
+    expect(right.data).toBe(3);
   });
 
   it('deleting an account also makes the family due a new key', async () => {

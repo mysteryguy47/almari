@@ -151,8 +151,7 @@
    "q1-01-recovery-words"
   ],
   [
-   "tap",
-   "recovery-saved"
+   "confirmWords"
   ],
   [
    "waitFor",
