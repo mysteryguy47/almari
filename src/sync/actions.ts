@@ -165,24 +165,35 @@ export async function cancelInvite(memberId: ID): Promise<Result> {
   }
 }
 
-/** Opens an invite. `joined`: this account already joined with it (re-test N38: say "You're in", not "used"). */
-export async function readInvite(inviteId: string, secret: string): Promise<Result<{ invite: InviteRow; box: InviteBox; joined: boolean }>> {
+/**
+ * Opens an invite. `joined`: this account already joined with it (re-test N38: say "You're in", not
+ * "used"). `alreadyIn`: this account is in the family already and the invite is not its own. Anyone in
+ * a family can read its invites, so a link meant for someone else opened, offered "Join", and then
+ * told them to sign in with another email (18 Dec 2026).
+ */
+export async function readInvite(
+  inviteId: string,
+  secret: string,
+): Promise<Result<{ invite: InviteRow; box: InviteBox; joined: boolean; alreadyIn: boolean }>> {
   try {
     await initCrypto();
     const invite = await api().invite(inviteId);
+    const cloud = useApp.getState().cloud;
     if (!invite) {
-      return fail(`This invite is for another email. Sign in with the email it was sent to${useApp.getState().cloud ? ` (you are signed in as ${useApp.getState().cloud?.email})` : ''}.`);
+      return fail(`This invite is for another email. Sign in with the email it was sent to${cloud ? ` (you are signed in as ${cloud.email})` : ''}.`);
     }
     if (invite.revoked_at) return fail('This invite was cancelled. Ask for a new one.');
-    const joined = !!invite.accepted_at && !!useApp.getState().cloud?.memberships[invite.family_id];
-    if (invite.accepted_at && !joined) return fail('This invite has already been used.');
+    const inFamily = !!cloud?.memberships[invite.family_id];
+    // Only the invite's own email can accept it (the server checks), so used + in the family + that email is this account.
+    const joined = !!invite.accepted_at && inFamily && invite.email.toLowerCase() === cloud?.email.toLowerCase();
+    if (invite.accepted_at && !inFamily) return fail('This invite has already been used.');
     let box: InviteBox;
     try {
       box = decryptJson<InviteBox>(invite.box, inviteKey(fromB64(secret)), inviteContext(invite.family_id, invite.member_id));
     } catch {
       return fail('This link is incomplete. Open the whole link from the message.');
     }
-    return ok({ invite, box, joined });
+    return ok({ invite, box, joined, alreadyIn: inFamily && !joined });
   } catch (e) {
     return fail(e);
   }
@@ -191,6 +202,7 @@ export async function readInvite(inviteId: string, secret: string): Promise<Resu
 export async function acceptInvite(inviteId: string, secret: string): Promise<Result<ID>> {
   const read = await readInvite(inviteId, secret);
   if (!read.ok) return read;
+  if (read.value.alreadyIn) return fail('You are already in this family.');
   if (read.value.joined) {
     useUi.getState().setPendingInvite(undefined);
     return ok(read.value.invite.family_id);
@@ -213,6 +225,11 @@ export async function acceptInvite(inviteId: string, secret: string): Promise<Re
   } catch (e) {
     return fail(e);
   }
+}
+
+/** An invite error that signing in with another email can fix; for the others it would not help. */
+export function wrongAccount(error: string): boolean {
+  return error.startsWith('This invite is for ');
 }
 
 /** Invites waiting for this account's email (opened without the link). */

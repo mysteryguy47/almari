@@ -5,7 +5,7 @@
  * - that device opened a family only they were in, which has no key there, instead of one it can open;
  * - the kit's date from the server and the device's own copy are the same moment written two ways.
  */
-import { approvalMessage } from '../actions';
+import { approvalMessage, wrongAccount } from '../actions';
 import { familyToOpen, sameMoment } from '../runtime';
 
 const ready = (byFamily: boolean, kitCreatedAt: string | null) => ({ status: 'ready' as const, keyring: [], currentVersion: 2, byFamily, kitCreatedAt });
@@ -61,5 +61,16 @@ describe('the Recovery Kit date from the server', () => {
     expect(sameMoment('2026-12-18T01:30:00Z', undefined)).toBe(false);
     expect(sameMoment(undefined, '2026-12-18T01:30:00Z')).toBe(false);
     expect(sameMoment('2026-12-18T01:30:00Z', '2026-12-19T09:00:00Z')).toBe(false);
+  });
+});
+
+describe('which invite errors offer to sign in with another email', () => {
+  // 18 Dec 2026: every invite error offered it, a cancelled or used link too, where signing out does not help.
+  it('offers it only when the invite is for another email', () => {
+    expect(wrongAccount('This invite is for another email. Sign in with the email it was sent to.')).toBe(true);
+    expect(wrongAccount('This invite is for riya@example.com. Sign in with that email.')).toBe(true);
+    expect(wrongAccount('This invite was cancelled. Ask for a new one.')).toBe(false);
+    expect(wrongAccount('This invite has already been used.')).toBe(false);
+    expect(wrongAccount('This invite has expired. Ask for a new one.')).toBe(false);
   });
 });

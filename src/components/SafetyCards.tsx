@@ -3,10 +3,10 @@
  * - a new device asking to be let in, after its sheet was closed;
  * - this account's PIN reset, or a "Start fresh" asked for, on another device (with "Stop it");
  * - recovery words not made yet (a family on this phone only);
+ * - phone notifications off while reminders are due (Android);
  * - the Recovery Kit not made yet (an account);
- * - no recent backup file (Android; the web has StorageWarning);
- * - phone notifications off while reminders are due (Android).
- * Requests and notices always show; of the rest, one at a time, and "Later" hides it for a week.
+ * - no recent backup file (Android; the web has StorageWarning).
+ * Requests and notices always show; of the rest, one at a time in that order, and "Later" hides it for a week.
  */
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
@@ -15,6 +15,7 @@ import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { IconTile } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import type { IconName } from '@/domain/icons';
+import { firstSafetyReminder } from '@/domain/reminders';
 import { Card } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { backupFamilies } from '@/lib/backup';
@@ -204,11 +205,7 @@ function useReminder(): HomeReminder | null {
   }, [due]);
 
   const open = (kind: HomeReminder) => !(later?.[kind] && later[kind]! > now);
-  if (words && open('words')) return 'words';
-  if (kit && ready && open('kit')) return 'kit';
-  if (backup && open('backup')) return 'backup';
-  if (due && alertsOff && open('alerts')) return 'alerts';
-  return null;
+  return firstSafetyReminder({ words, alerts: due && alertsOff, kit: kit && ready, backup }, open);
 }
 
 function ReminderCard() {

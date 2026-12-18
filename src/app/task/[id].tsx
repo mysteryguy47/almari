@@ -71,8 +71,10 @@ export default function TaskScreen() {
     toast(task ? 'Task updated' : `Assigned to ${who}${hasDue ? `, due ${formatDate(date)}` : ''}`, { tone: 'success' });
     leave.allow();
     goBack();
-    // A due date that will remind someone: the moment to ask for notifications, once.
-    if (hasDue && !family.isSample) void askOnceForReminders();
+    // A due date that will remind this person (the task is theirs, or anyone's): the moment to ask
+    // for notifications, once. A task given only to others reminds them, on their own phones, where
+    // Home asks (18 Dec 2026: the giver was asked, the person given it never was).
+    if (hasDue && !family.isSample && (!assignees.length || assignees.includes(viewerId))) void askOnceForReminders();
   };
 
   const othersAssigned = task && task.assignees.some((a) => a !== viewerId);
@@ -100,7 +102,14 @@ export default function TaskScreen() {
       <TextField label="What needs doing?" value={title} onChangeText={setTitle} max={LIMITS.taskTitle} required check={check} showCheck={tried} placeholder="Renew car insurance" testID="task-title" />
       <Section title="For whom">
         <MemberPicker members={people} value={assignees} onChange={setAssignees} multiple allowFamily familyLabel="Anyone" testID="task-who" />
-        <T variant="small" color="ink3">{assignees.length ? 'They are told at once, and reminded the evening before and the morning of.' : 'Everyone sees it; anyone can do it.'}</T>
+        {/* Said as it happens (18 Dec 2026): nothing is sent the moment a task is given, and reminders need a due date. */}
+        <T variant="small" color="ink3" testID="task-who-hint">
+          {!assignees.length
+            ? 'Everyone sees it; anyone can do it.'
+            : hasDue
+              ? 'It shows in their To-do, with a reminder the evening before and the morning it is due.'
+              : 'It shows in their To-do. Set a due date to remind them.'}
+        </T>
       </Section>
       <Card style={styles.due}>
         <ToggleRow

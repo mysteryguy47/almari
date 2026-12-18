@@ -17,7 +17,7 @@ import { useApp } from '@/store/app-store';
 import { useDeviceReady } from '@/store/hooks';
 import { toast, useUi } from '@/store/ui-store';
 import { nextRoute } from '@/sync/account';
-import { acceptInvite, readInvite } from '@/sync/actions';
+import { acceptInvite, readInvite, wrongAccount } from '@/sync/actions';
 import { space } from '@/theme/tokens';
 
 function secretFromUrl(): string | undefined {
@@ -32,7 +32,7 @@ export default function Join() {
   const ready = useDeviceReady();
   const pending = useUi((s) => s.pendingInvite);
   const setPending = useUi((s) => s.setPendingInvite);
-  const [info, setInfo] = useState<{ familyName: string; invitedBy: string; email: string; familyId: string; joined: boolean }>();
+  const [info, setInfo] = useState<{ familyName: string; invitedBy: string; email: string; familyId: string; joined: boolean; alreadyIn: boolean }>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   // Once joined, the invite is done with: it is not kept again from the address (re-test N38).
@@ -51,13 +51,17 @@ export default function Join() {
     if (!cloud || !ready || !id || !secret || joinedId) return;
     readInvite(id, secret).then((r) => {
       if (r.ok) {
-        setInfo({ familyName: r.value.box.familyName, invitedBy: r.value.box.invitedBy, email: r.value.invite.email, familyId: r.value.invite.family_id, joined: r.value.joined });
-        if (r.value.joined) setPending(undefined);
+        const { box, invite, joined, alreadyIn } = r.value;
+        setInfo({ familyName: box.familyName, invitedBy: box.invitedBy, email: invite.email, familyId: invite.family_id, joined, alreadyIn });
+        if (joined || alreadyIn) setPending(undefined);
       } else setError(r.error);
     });
   }, [cloud, ready, id, secret, joinedId, setPending]);
 
   const openFamily = (familyId: string) => {
+    // Done with the link: its secret leaves the address bar and the saved invite, or "Open" led back here.
+    setPending(undefined);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') window.history.replaceState(window.history.state, '', window.location.pathname);
     switchFamily(familyId);
     goOn(nextRoute());
   };
@@ -72,6 +76,20 @@ export default function Join() {
           <T variant="body" color="ink2" align="center">The family’s papers are coming to this device now. Your own papers stay yours.</T>
         </View>
         <Button label={info ? `Open ${info.familyName}` : 'Open the family'} onPress={() => openFamily(familyId)} testID="join-open" />
+      </Screen>
+    );
+  }
+
+  if (info?.alreadyIn) {
+    return (
+      <Screen title="Join the family" back={false} testID="join">
+        <View style={styles.plate}>
+          <Nameplate name={info.familyName} />
+        </View>
+        <T variant="body" color="ink2" align="center" style={styles.lead} testID="join-already-in">
+          This invite is for {info.email}. You are already in {info.familyName}, so there is nothing to join.
+        </T>
+        <Button label={`Open ${info.familyName}`} onPress={() => openFamily(info.familyId)} testID="join-open" />
       </Screen>
     );
   }
@@ -109,10 +127,7 @@ export default function Join() {
     const result = await acceptInvite(id, secret);
     setBusy(false);
     if (!result.ok) return setError(result.error);
-    // Done with the link: its secret leaves the address bar and the saved invite.
     setJoinedId(result.value);
-    setPending(undefined);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') window.history.replaceState(window.history.state, '', window.location.pathname);
     toast(`You joined ${info?.familyName ?? 'the family'}`, { tone: 'success' });
     openFamily(result.value);
   };
@@ -132,13 +147,11 @@ export default function Join() {
       ) : null}
       {error ? (
         <Card style={styles.card}>
-          <T variant="smallStrong" color="sindoor">{error}</T>
-          <Button
-            label="Sign in with another email"
-            variant="secondary"
-            size="md"
-            onPress={signOut.start}
-          />
+          <T variant="smallStrong" color="sindoor" testID="join-error">{error}</T>
+          {/* Only when another email is the answer: a cancelled or used link is not fixed by signing out. */}
+          {wrongAccount(error) ? (
+            <Button label="Sign in with another email" variant="secondary" size="md" onPress={signOut.start} testID="join-other-email" />
+          ) : null}
         </Card>
       ) : null}
       {!info && !error ? <T variant="body" color="ink2">Opening the invite…</T> : null}

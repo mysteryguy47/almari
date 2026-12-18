@@ -265,3 +265,17 @@ export function routeForReminder(key: string): string | undefined {
   if (kind === 'task') return `/task/${id}`;
   return undefined;
 }
+
+/** The safety cards Home shows one at a time (SafetyCards), first to last. */
+export type SafetyReminder = 'words' | 'alerts' | 'kit' | 'backup';
+const SAFETY_ORDER: readonly SafetyReminder[] = ['words', 'alerts', 'kit', 'backup'];
+
+/**
+ * The first safety card wanted and not put off. Reminders that cannot reach this phone come right
+ * after the recovery words (18 Dec 2026): someone only ever given tasks was never asked about
+ * notifications, and the Recovery Kit card kept "Turn on reminders" out of sight while their
+ * reminders went unseen.
+ */
+export function firstSafetyReminder(wanted: Partial<Record<SafetyReminder, boolean>>, open: (kind: SafetyReminder) => boolean): SafetyReminder | null {
+  return SAFETY_ORDER.find((kind) => wanted[kind] && open(kind)) ?? null;
+}

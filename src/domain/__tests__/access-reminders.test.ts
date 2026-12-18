@@ -1,6 +1,6 @@
 import { canSee } from '../access';
 import {
-  attentionFor, cardBillRecipients, cardExpiryDate, expiryRecipients, nextMonthlyDate, plannedNotifications,
+  attentionFor, cardBillRecipients, cardExpiryDate, expiryRecipients, firstSafetyReminder, nextMonthlyDate, plannedNotifications,
   reminderDates, routeForReminder, taskRecipients,
 } from '../reminders';
 import { card, doc, family, member, NOW, task } from './factory';
@@ -172,5 +172,23 @@ describe('phone notifications', () => {
     expect(routeForReminder('bill:c1:2026-12-01')).toBe('/card/c1');
     expect(routeForReminder('task:t1:eve')).toBe('/task/t1');
     expect(routeForReminder('nonsense')).toBeUndefined();
+  });
+});
+
+describe('the one safety card Home shows', () => {
+  const always = () => true;
+  // 18 Dec 2026: someone only ever given tasks was never asked about notifications, and the kit card
+  // kept "Turn on reminders" out of sight while their reminders went unseen.
+  it('asks to turn on reminders before the Recovery Kit and the backup', () => {
+    expect(firstSafetyReminder({ alerts: true, kit: true, backup: true }, always)).toBe('alerts');
+  });
+  it('still puts the recovery words first: without them a forgotten PIN loses everything', () => {
+    expect(firstSafetyReminder({ words: true, alerts: true, kit: true }, always)).toBe('words');
+  });
+  it('moves on to the kit once reminders are on, or put off with Later', () => {
+    expect(firstSafetyReminder({ alerts: false, kit: true, backup: true }, always)).toBe('kit');
+    expect(firstSafetyReminder({ alerts: true, kit: true }, (kind) => kind !== 'alerts')).toBe('kit');
+    expect(firstSafetyReminder({ backup: true }, always)).toBe('backup');
+    expect(firstSafetyReminder({}, always)).toBeNull();
   });
 });
