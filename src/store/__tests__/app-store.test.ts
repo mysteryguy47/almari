@@ -112,6 +112,25 @@ describe('families on this device', () => {
     expect(family().documents.map((d) => d.title)).toEqual(['Flat']);
     expect(family().members.some((m) => m.id === me)).toBe(false);
   });
+
+  // 19 Dec 2026: once someone left, Activity said "Someone" for everything they had done.
+  it('Activity keeps the names of people who have since left', () => {
+    signedInFamily();
+    store().saveNote({ title: 'Shopping', body: 'x', onlyMe: false });
+    expect(family().activity[0]).toMatchObject({ by: 'm-ayush', byName: 'Ayush' });
+    store().leaveLocally();
+    expect(family().activity[0]).toMatchObject({ text: 'left the family', byName: 'Ayush' });
+    expect(family().activity.every((a) => a.byName === 'Ayush')).toBe(true);
+  });
+
+  it('a member who left on another device keeps their name in Activity', () => {
+    signedInFamily();
+    useApp.setState((d) => {
+      d.families['fam-1'].members.push({ id: 'm-riya', kind: 'account', fullName: 'Riya Khurana', relation: 'Didi', ids: {}, status: 'active', createdAt: 2 });
+    });
+    store().dropMember('m-riya', 'm-riya');
+    expect(family().activity[0]).toMatchObject({ by: 'm-riya', text: 'left the family', byName: 'Didi' });
+  });
 });
 
 describe('on this phone only, and cloud only', () => {

@@ -251,6 +251,28 @@ describe('removing members, leaving', () => {
     expect(left.data?.map((r) => r.id)).toEqual(['common']); // her private record went with her
   });
 
+  // 19 Dec 2026: the person a removal is about could cancel it, undoing every request to remove them.
+  it('lets anyone but the person being removed cancel the request', async () => {
+    const papa = await newUser('papa19');
+    const mummy = await newUser('mummy19');
+    const riya = await newUser('riya19');
+    const { familyId, familyKey } = await createFamily(papa, 'm-papa');
+    await addToFamily(papa, familyId, familyKey, mummy, 'm-mummy');
+    await addToFamily(papa, familyId, familyKey, riya, 'm-riya');
+    const waiting = async () => (await admin().from('removal_requests').select('user_id').eq('family_id', familyId)).data?.length;
+
+    expect((await papa.client.rpc('request_removal', { p_family_id: familyId, p_user_id: riya.id })).error).toBeNull();
+    const own = await riya.client.rpc('cancel_removal', { p_family_id: familyId, p_user_id: riya.id });
+    expect(own.error?.message).toMatch(/another member/i);
+    expect(await waiting()).toBe(1);
+    expect((await mummy.client.rpc('cancel_removal', { p_family_id: familyId, p_user_id: riya.id })).error).toBeNull();
+    expect(await waiting()).toBe(0);
+
+    expect((await papa.client.rpc('request_removal', { p_family_id: familyId, p_user_id: riya.id })).error).toBeNull();
+    expect((await papa.client.rpc('cancel_removal', { p_family_id: familyId, p_user_id: riya.id })).error).toBeNull();
+    expect(await waiting()).toBe(0);
+  });
+
   it('deletes a family when its last member leaves', async () => {
     const papa = await newUser('papa14');
     const { familyId } = await createFamily(papa);

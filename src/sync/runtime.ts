@@ -8,6 +8,7 @@ import { createClient, type RealtimeChannel, type SupabaseClient } from '@supaba
 import { AppState as RNAppState, Platform } from 'react-native';
 import { create } from 'zustand';
 
+import { displayName } from '@/domain/access';
 import { fromB64, initCrypto, keyPairFromMaster, openSealed, randomKey, seal, toB64, type KeyPair } from '@/lib/crypto';
 import { useApp, viewerIdIn } from '@/store/app-store';
 import { newId } from '@/store/secrets';
@@ -387,7 +388,7 @@ function claimMyMember(familyId: string) {
     m.accountId = d.cloud.userId;
     m.email = d.cloud.email;
     m.inviteLink = undefined;
-    d.families[familyId].activity.unshift({ id: newId(), at: Date.now(), by: m.id, kind: 'member', text: 'joined the family' });
+    d.families[familyId].activity.unshift({ id: newId(), at: Date.now(), by: m.id, kind: 'member', text: 'joined the family', byName: displayName(m) });
   });
 }
 

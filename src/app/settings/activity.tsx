@@ -32,7 +32,7 @@ export default function Activity() {
             return (
               <Row
                 key={a.id}
-                title={`${by ? displayName(by) : 'Someone'} ${a.text}`}
+                title={`${by ? displayName(by) : (a.byName ?? 'Someone')} ${a.text}`}
                 subtitle={when(a.at)}
                 left={by ? <Avatar member={by} size={36} /> : undefined}
                 divider={i > 0}

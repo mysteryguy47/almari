@@ -1,5 +1,5 @@
 import {
-  afterWrongPin, canApproveRemoval, canJoinAnotherFamily, checkRemoval,
+  afterWrongPin, canApproveRemoval, canCancelRemoval, canJoinAnotherFamily, checkRemoval,
   eAadhaarPasswordGuess, eldestBirthYear, establishedYear, familyNameSuggestions, normaliseIdNumber,
   carryPinWait, pinWaitLeft, pinWaitRemaining, readiness, startPinWait, weakPinReason,
 } from '../family-rules';
@@ -154,6 +154,15 @@ describe('family rules', () => {
     expect(canApproveRemoval(f, 'papa', 'papa')).toBe(false);
     expect(canApproveRemoval(f, 'mummy', 'papa')).toBe(true);
     expect(canApproveRemoval(f, 'kabir', 'papa')).toBe(false); // profile-only members cannot approve
+  });
+
+  it('anyone but the person being removed may cancel the request', () => {
+    const f = family({ removalRequests: [{ memberId: 'papa', requestedBy: 'ananya', at: 0 }] });
+    expect(canCancelRemoval(f, 'ananya', 'papa')).toBe(true);
+    expect(canCancelRemoval(f, 'mummy', 'papa')).toBe(true);
+    expect(canCancelRemoval(f, 'papa', 'papa')).toBe(false);
+    expect(canCancelRemoval(f, 'kabir', 'papa')).toBe(false); // a profile has no say
+    expect(canCancelRemoval(f, 'mummy', 'ananya')).toBe(false); // nobody asked to remove Ananya
   });
 
   it('wrong PINs: four free tries, then 30 seconds, 5 minutes and an hour each', () => {

@@ -262,6 +262,7 @@ export default function MemberScreen() {
           <SlideToConfirm
             label={removal?.ok && removal.needsApproval ? 'Slide to ask' : 'Slide to remove'}
             tone="sindoor"
+            testID="slide-remove"
             onConfirm={async () => {
               setConfirmRemove(false);
               if (!m) return;

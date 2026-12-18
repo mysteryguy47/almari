@@ -9,6 +9,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { useApp, viewerIdIn } from '@/store/app-store';
 import { useMyFamilies } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
+import { deleteLockedFamily } from '@/sync/actions';
 import { api, arrivalProblem, resyncFamily, syncNow, useSyncStatus, type ArrivalProblem } from '@/sync/runtime';
 import { useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
@@ -17,7 +18,9 @@ import { AlmariArt } from './Art';
 import { Button } from './Button';
 import { Icon } from './Icon';
 import { Screen } from './Layout';
+import { Sheet } from './Sheet';
 import { useSignOut } from './SignOut';
+import { SlideToConfirm } from './SlideToConfirm';
 import { T } from './Text';
 
 function ago(ms: number): string {
@@ -110,6 +113,7 @@ export function FamilyArriving() {
   const signOut = useSignOut();
   const [slowFor, setSlowFor] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   // Never a dead end (re-test N36): after a while, say why it waits, and offer a fresh try and the other families.
   useEffect(() => {
@@ -168,6 +172,9 @@ export function FamilyArriving() {
         {alone?.kit ? (
           <Button label="Use my Recovery Kit" icon="QrCode" onPress={() => router.push('/setup/kit')} testID="arriving-use-kit" />
         ) : null}
+        {lockedForGood ? (
+          <Button label="Delete this family" variant="secondary" icon="Trash" onPress={() => setDeleting(true)} testID="arriving-delete" />
+        ) : null}
         {(failed || slow) && !lockedForGood ? (
           <Button label="Try again" variant="secondary" icon="RefreshCw" loading={busy} onPress={() => void retry()} testID="arriving-retry" />
         ) : null}
@@ -197,6 +204,24 @@ export function FamilyArriving() {
         </T>
       </View>
       {signOut.sheet}
+      <Sheet
+        visible={deleting}
+        onClose={() => setDeleting(false)}
+        title="Delete this family?"
+        subtitle="If another device of yours still opens it, open it there instead. Otherwise nobody can open its papers again, and deleting it lets you start afresh."
+      >
+        <SlideToConfirm
+          label="Slide to delete"
+          tone="sindoor"
+          testID="slide-delete-locked"
+          onConfirm={async () => {
+            setDeleting(false);
+            if (!familyId) return;
+            const result = await deleteLockedFamily(familyId);
+            toast(result.ok ? 'The locked family was deleted.' : result.error, { tone: result.ok ? 'success' : 'warn' });
+          }}
+        />
+      </Sheet>
     </Screen>
   );
 }

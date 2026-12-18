@@ -12,7 +12,7 @@ import { SlideToConfirm } from '@/components/SlideToConfirm';
 import { T } from '@/components/Text';
 import { WheelColumn, WheelFrame } from '@/components/Wheel';
 import { displayName, familyRow, findMember } from '@/domain/access';
-import { canApproveRemoval, eldestBirthYear, establishedYear } from '@/domain/family-rules';
+import { canApproveRemoval, canCancelRemoval, eldestBirthYear, establishedYear } from '@/domain/family-rules';
 import type { PersonalSharing } from '@/domain/types';
 import { checkFamilyName, LIMITS } from '@/domain/validation';
 import { useApp } from '@/store/app-store';
@@ -60,17 +60,28 @@ export default function FamilySettings() {
             {family.removalRequests.map((r, i) => {
               const member = findMember(family, r.memberId);
               const canApprove = canApproveRemoval(family, viewerId, r.memberId);
+              const aboutMe = r.memberId === viewerId;
+              const askedBy = displayName(findMember(family, r.requestedBy));
               return (
                 <View key={r.memberId} style={[styles.request, i > 0 ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line } : null]}>
-                  <T variant="bodyStrong">Remove {member?.fullName ?? 'a member'}?</T>
-                  <T variant="small" color="ink2">Asked by {displayName(findMember(family, r.requestedBy))}.</T>
+                  <T variant="bodyStrong">{aboutMe ? 'A request to remove you' : `Remove ${member?.fullName ?? 'a member'}?`}</T>
+                  <T variant="small" color="ink2">{aboutMe ? `${askedBy} asked to remove you from the family. It happens only if a second member approves.` : `Asked by ${askedBy}.`}</T>
                   <View style={styles.row}>
                     {canApprove ? (
                       <Button label="Approve" size="md" variant="danger" full={false} onPress={async () => { const res = await approveRemoval(r.memberId); toast(res.ok ? 'Removed' : res.error, { tone: res.ok ? 'success' : 'warn' }); }} testID="approve-removal" />
-                    ) : (
+                    ) : aboutMe ? null : (
                       <T variant="small" color="ink3">{r.requestedBy === viewerId ? 'You asked; someone else must approve.' : 'Waiting for another member.'}</T>
                     )}
-                    <Button label="Cancel request" size="md" variant="secondary" full={false} onPress={() => cancelRemoval(r.memberId)} />
+                    {canCancelRemoval(family, viewerId, r.memberId) ? (
+                      <Button
+                        label="Cancel request"
+                        size="md"
+                        variant="secondary"
+                        full={false}
+                        onPress={async () => { const res = await cancelRemoval(r.memberId); if (res && !res.ok) toast(res.error, { tone: 'warn' }); }}
+                        testID="cancel-removal"
+                      />
+                    ) : null}
                   </View>
                 </View>
               );
@@ -122,6 +133,7 @@ export default function FamilySettings() {
         <SlideToConfirm
           label="Slide to leave"
           tone="sindoor"
+          testID="slide-leave"
           onConfirm={async () => {
             setLeaving(false);
             const result = await cloudActions.leaveFamily();

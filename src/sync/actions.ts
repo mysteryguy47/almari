@@ -3,7 +3,7 @@
  * leaving and removing, devices, and the Recovery Kit. Each talks to the
  * server, then changes the store; ordinary edits sync on their own.
  */
-import { displayName, findMember, tidyName } from '@/domain/access';
+import { displayName, findMember, firstName, tidyName } from '@/domain/access';
 import { canJoinAnotherFamily, checkRemoval } from '@/domain/family-rules';
 import type { Family, ID, Member } from '@/domain/types';
 import { normaliseEmail } from '@/domain/validation';
@@ -69,7 +69,7 @@ export async function createFamily(name: string, you: Pick<Member, 'fullName' | 
         id: memberId, kind: 'account', accountId: cloud.userId, email: cloud.email, fullName: tidyName(you.fullName),
         dob: you.dob, gender: you.gender, phone: you.phone, ids: {}, status: 'active', addedBy: memberId, createdAt: now,
       }],
-      activity: [{ id: newId(), at: now, by: memberId, kind: 'member', text: `started ${name.trim()}` }],
+      activity: [{ id: newId(), at: now, by: memberId, kind: 'member', text: `started ${name.trim()}`, byName: firstName(tidyName(you.fullName)) }],
     };
     useApp.setState((d) => {
       if (!d.cloud) return;
@@ -141,8 +141,8 @@ setKeyChangedHandler(async (familyId) => {
   for (const m of waiting) if ((await inviteMember(m.id, familyId)).ok) renewed++;
   toast(
     renewed
-      ? `Someone left ${family?.name ?? 'the family'}, so its lock was changed. ${renewed === 1 ? 'An invite has a new link' : `${renewed} invites have new links`}: send ${renewed === 1 ? 'it' : 'them'} again.`
-      : `Someone left ${family?.name ?? 'the family'}, so its lock was changed. Everything is sealed with the new one.`,
+      ? `Someone is no longer in ${family?.name ?? 'the family'}, so its lock was changed. ${renewed === 1 ? 'An invite has a new link' : `${renewed} invites have new links`}: send ${renewed === 1 ? 'it' : 'them'} again.`
+      : `Someone is no longer in ${family?.name ?? 'the family'}, so its lock was changed. Everything is sealed with the new one.`,
     { tone: 'info' },
   );
 });
@@ -310,6 +310,28 @@ export async function cancelRemoval(memberId: ID): Promise<Result> {
     const userId = userOfMember(family.id, memberId);
     if (userId) await api().cancelRemoval(family.id, userId);
     useApp.getState().cancelRemoval(memberId);
+    return ok(undefined);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * Deletes a family nobody can open again: only this account is in it, this device does not have its
+ * key and there is no Recovery Kit (the locked family screen offers it then). Without it the only way
+ * on was signing out, and signing in again led back to the same screen (19 Dec 2026).
+ */
+export async function deleteLockedFamily(familyId: ID): Promise<Result> {
+  try {
+    const cloud = cloudOrThrow();
+    const rows = await api().familyMembers(familyId);
+    if (rows.some((r) => r.user_id !== cloud.userId)) {
+      return fail('Someone else is in this family now. When they open Almari, its key comes to this device.');
+    }
+    const files = await api().listFiles(familyId);
+    for (let i = 0; i < files.length; i += 500) await api().removeFiles(familyId, files.slice(i, i + 500));
+    await api().leaveFamily(familyId);
+    useApp.getState().forgetFamily(familyId);
     return ok(undefined);
   } catch (e) {
     return fail(e);

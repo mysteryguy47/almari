@@ -307,6 +307,8 @@ export interface ActivityEntry {
   by: ID; // member id
   kind: ActivityKind;
   text: string;
+  /** Their name when it happened, shown once they have left the family (19 Dec 2026). Older entries have none. */
+  byName?: string;
 }
 
 export interface ReminderPrefs {

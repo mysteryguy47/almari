@@ -13,9 +13,9 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 
-import { displayName, findMember, seenByWholeFamily, tidyName } from '@/domain/access';
+import { displayName, findMember, firstName, seenByWholeFamily, tidyName } from '@/domain/access';
 import {
-  attemptsLeft, canApproveRemoval, checkRemoval, MAX_ATTEMPTS, MAX_MEMBERS, normaliseIdNumber, pinWaitLeft, pinWaitRemaining, RECENTLY_DELETED_DAYS, startPinWait, type PinWait,
+  attemptsLeft, canApproveRemoval, canCancelRemoval, checkRemoval, MAX_ATTEMPTS, MAX_MEMBERS, normaliseIdNumber, pinWaitLeft, pinWaitRemaining, RECENTLY_DELETED_DAYS, startPinWait, type PinWait,
 } from '@/domain/family-rules';
 import { steadyNow, type ClockReading } from '@/lib/steady-clock';
 import { buildSampleFamily, SAMPLE_FAMILY_ID, SAMPLE_VIEWER_ID } from '@/domain/sample';
@@ -290,8 +290,14 @@ export function viewerIdIn(s: PersistedState, family: Family | undefined): ID | 
   return memberId;
 }
 
-function log(family: Family, by: ID, kind: ActivityKind, text: string) {
-  family.activity.unshift({ id: newId(), at: Date.now(), by, kind, text });
+/** A member's name as the family shows it, while they are in it. */
+function nameIfIn(family: Family, memberId: ID): string | undefined {
+  const member = findMember(family, memberId);
+  return member ? displayName(member) : undefined;
+}
+
+function log(family: Family, by: ID, kind: ActivityKind, text: string, byName = nameIfIn(family, by)) {
+  family.activity.unshift({ id: newId(), at: Date.now(), by, kind, text, byName });
   if (family.activity.length > 300) family.activity.length = 300;
 }
 
@@ -463,7 +469,7 @@ export const useApp = create<AppState>()(
               id: familyId, name: name.trim(), createdAt: now, createdBy: memberId, personalSharing: 'family', storage: 'local', localViewerId: memberId,
               members: [{ id: memberId, kind: 'account', fullName: tidyName(you.fullName), dob: you.dob, gender: you.gender, phone: you.phone, ids: {}, status: 'active', addedBy: memberId, createdAt: now }],
               documents: [], logins: [], bankAccounts: [], cards: [], notes: [], vehicles: [], tasks: [], contacts: [],
-              activity: [{ id: newId(), at: now, by: memberId, kind: 'member', text: `started ${name.trim()}` }],
+              activity: [{ id: newId(), at: now, by: memberId, kind: 'member', text: `started ${name.trim()}`, byName: firstName(tidyName(you.fullName)) }],
               reminderPrefs: {}, removalRequests: [], dismissedNudges: [],
             };
             s.session = { familyId };
@@ -552,7 +558,7 @@ export const useApp = create<AppState>()(
             dropPersonalItems(family, viewer);
             family.members = family.members.filter((m) => m.id !== viewer);
             family.removalRequests = family.removalRequests.filter((r) => r.memberId !== viewer && r.requestedBy !== viewer);
-            log(family, viewer, 'member', `${me?.fullName ?? 'Someone'} left the family`);
+            log(family, viewer, 'member', 'left the family', me ? displayName(me) : undefined);
           });
         },
 
@@ -651,6 +657,7 @@ export const useApp = create<AppState>()(
 
         cancelRemoval(memberId) {
           onFamily((family, viewer) => {
+            if (!canCancelRemoval(family, viewer, memberId)) return;
             family.removalRequests = family.removalRequests.filter((r) => r.memberId !== memberId);
             log(family, viewer, 'member', `cancelled the request to remove ${nameOf(family, memberId)}`);
           });
@@ -663,7 +670,7 @@ export const useApp = create<AppState>()(
             dropPersonalItems(family, memberId);
             family.members = family.members.filter((m) => m.id !== memberId);
             family.removalRequests = family.removalRequests.filter((r) => r.memberId !== memberId);
-            if (by) log(family, by ?? viewer, 'member', `${member.fullName} left the family`);
+            if (by) log(family, by, 'member', 'left the family', displayName(member));
           });
         },
 

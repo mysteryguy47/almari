@@ -105,6 +105,15 @@ export function canApproveRemoval(family: Family, approverId: ID, memberId: ID):
   return activeAccountMembers(family).some((m) => m.id === approverId);
 }
 
+/**
+ * A pending removal may be cancelled by anyone in the family except the person it is about: they
+ * could otherwise undo every request to remove them (19 Dec 2026). The server checks the same.
+ */
+export function canCancelRemoval(family: Family, viewerId: ID, memberId: ID): boolean {
+  if (viewerId === memberId || !family.removalRequests.some((r) => r.memberId === memberId)) return false;
+  return activeAccountMembers(family).some((m) => m.id === viewerId);
+}
+
 // ---------------------------------------------------------------- wrong PINs and passwords
 
 /** Wrong app PINs allowed before the PIN pad starts to wait. */
