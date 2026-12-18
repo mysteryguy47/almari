@@ -1,8 +1,8 @@
 /**
  * Phone notifications for reminders, on Android. They are scheduled on the
  * phone itself, with no push server: the next reminders of every family on
- * this device, rebuilt whenever a family changes and whenever the app comes
- * back to the front. Texts name the paper or task, never a number; on a
+ * this device, brought up to date whenever a family changes and whenever the
+ * app comes back to the front. Texts name the paper or task, never a number; on a
  * locked phone they follow Android's "hide sensitive content" setting.
  */
 import * as Notifications from 'expo-notifications';
@@ -10,7 +10,7 @@ import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notificat
 import { router, type Href } from 'expo-router';
 import { AppState, Linking } from 'react-native';
 
-import { reminderPlans } from '@/lib/reminder-plan';
+import { justDueReminders, reminderKey, reminderPlans, scheduleChanges } from '@/lib/reminder-plan';
 import { useApp } from '@/store/app-store';
 import { kv } from '@/store/kv';
 
@@ -89,18 +89,29 @@ export async function askOnceForReminders(): Promise<void> {
 let lastSignature = '';
 let running: Promise<void> | null = null;
 
-/** Replaces what is scheduled with the current plan; does nothing when the plan has not changed. */
+/**
+ * Moves what is scheduled to the current plan; does nothing when the plan has not changed. A reminder
+ * already scheduled is left as it is, and so is one whose time has just come: cancelling everything
+ * first lost a reminder Android was still holding back (19 Dec 2026).
+ */
 async function reschedule(force = false): Promise<void> {
-  const plans = reminderPlans(useApp.getState());
-  const signature = JSON.stringify(plans.map((p) => [p.date.getTime(), p.title, p.body, p.route, p.familyId]));
+  const state = useApp.getState();
+  const now = new Date();
+  const plans = reminderPlans(state, now);
+  const signature = JSON.stringify(plans.map(reminderKey));
   if (!force && signature === lastSignature) return;
   await ensureChannel();
-  await Notifications.cancelAllScheduledNotificationsAsync();
+  const scheduled = (await Notifications.getAllScheduledNotificationsAsync()).map((r) => {
+    const key = r.content.data?.key;
+    return { id: r.identifier, key: typeof key === 'string' ? key : undefined };
+  });
+  const { cancel, add } = scheduleChanges(scheduled, plans, justDueReminders(state, now).map(reminderKey));
+  for (const id of cancel) await Notifications.cancelScheduledNotificationAsync(id);
   // Scheduled even before permission is given: switching notifications on in the
   // system settings later then works without opening Almari again.
-  for (const p of plans) {
+  for (const p of add) {
     await Notifications.scheduleNotificationAsync({
-      content: { title: p.title, body: p.body, data: { route: p.route, familyId: p.familyId }, color: '#34574A' },
+      content: { title: p.title, body: p.body, data: { route: p.route, familyId: p.familyId, key: reminderKey(p) }, color: '#34574A' },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: p.date, channelId: CHANNEL },
     });
   }

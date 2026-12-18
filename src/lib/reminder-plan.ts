@@ -45,3 +45,42 @@ export function reminderPlans(state: PersistedState, now = new Date(), ahead = 0
   }
   return out.sort((a, b) => a.date.getTime() - b.date.getTime()).slice(0, MAX_PLANNED);
 }
+
+/**
+ * How long Android may hold a reminder past its time. Almari has no exact-alarm permission, so
+ * Android shows a reminder within an hour of its time, often batched with other apps' alarms.
+ */
+export const ANDROID_LATE_MS = 60 * 60_000;
+
+/** Reminders still wanted whose time came within the last hour: Android may not have shown them yet. */
+export function justDueReminders(state: PersistedState, now = new Date()): ReminderPlan[] {
+  return reminderPlans(state, new Date(now.getTime() - ANDROID_LATE_MS)).filter((p) => p.date.getTime() <= now.getTime());
+}
+
+/** Names one reminder: the same time, words and screen are the same reminder. */
+export function reminderKey(p: ReminderPlan): string {
+  return JSON.stringify([p.date.getTime(), p.title, p.body, p.route, p.familyId]);
+}
+
+/**
+ * How the phone's schedule moves to the plan. A reminder already scheduled and still wanted is left
+ * alone. So is one whose time has come that Android has not shown yet (`justDue`: still wanted,
+ * due within the last hour): cancelling it lost it, as a time gone by cannot be scheduled again
+ * (19 Dec 2026). Every other scheduled reminder is cancelled, an unknown one too (from an older
+ * Almari, with no key), and a duplicate; plans not scheduled yet are added.
+ */
+export function scheduleChanges(
+  scheduled: readonly { id: string; key?: string }[],
+  plans: readonly ReminderPlan[],
+  justDue: readonly string[],
+): { cancel: string[]; add: ReminderPlan[] } {
+  const wanted = new Map(plans.map((p) => [reminderKey(p), p]));
+  const late = new Set(justDue);
+  const kept = new Set<string>();
+  const cancel: string[] = [];
+  for (const { id, key } of scheduled) {
+    if (key && !kept.has(key) && (wanted.has(key) || late.has(key))) kept.add(key);
+    else cancel.push(id);
+  }
+  return { cancel, add: [...wanted.values()].filter((p) => !kept.has(reminderKey(p))) };
+}
