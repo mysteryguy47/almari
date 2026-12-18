@@ -13,7 +13,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 
-import { displayName, findMember, tidyName } from '@/domain/access';
+import { displayName, findMember, seenByWholeFamily, tidyName } from '@/domain/access';
 import {
   attemptsLeft, canApproveRemoval, checkRemoval, MAX_ATTEMPTS, MAX_MEMBERS, normaliseIdNumber, pinWaitLeft, pinWaitRemaining, RECENTLY_DELETED_DAYS, startPinWait, type PinWait,
 } from '@/domain/family-rules';
@@ -21,7 +21,7 @@ import { steadyNow, type ClockReading } from '@/lib/steady-clock';
 import { buildSampleFamily, SAMPLE_FAMILY_ID, SAMPLE_VIEWER_ID } from '@/domain/sample';
 import { getTemplate } from '@/domain/templates';
 import type {
-  ActivityKind, BankAccount, CardItem, Contact, DocItem, Family, FileRef, ID, IdKind, LoginItem, Member,
+  ActivityKind, BankAccount, CardItem, Contact, DocItem, Family, FileRef, ID, IdKind, LoginItem, Member, Ownable,
   PersonalSharing, ReminderPrefs, SecureNote, Task, TextSizePref, ThemePref, Vehicle,
 } from '@/domain/types';
 import { MAIN_VERSION } from '@/domain/types';
@@ -295,6 +295,32 @@ function log(family: Family, by: ID, kind: ActivityKind, text: string) {
   if (family.activity.length > 300) family.activity.length = 300;
 }
 
+/**
+ * Activity is read by the whole family, so it names an item only when the whole family can see it.
+ * An "Only me" item, or a personal one that the family setting keeps to its owner, is named by its
+ * kind alone: its title, or its bank, would tell the others what it is.
+ */
+function shownName(family: Family, item: Ownable | undefined, named: string, privately: string): string {
+  return !item || seenByWholeFamily(family, item) ? named : privately;
+}
+
+const PRIVATE_NAME: Record<Collection, string> = {
+  documents: 'a private paper', logins: 'a private login', bankAccounts: 'a private bank account', cards: 'a private card', notes: 'a private note', vehicles: 'a private vehicle',
+};
+
+/**
+ * The profile is read by the whole family. A paper the whole family cannot see ("Only me", or a
+ * personal paper the family keeps to its owner) must not leave its number there: take it back.
+ */
+function takeBackPrivateNumbers(family: Family) {
+  for (const doc of family.documents) {
+    const kind = getTemplate(doc.templateId).profileId;
+    if (doc.deletedAt || !kind || !doc.number || !doc.ownerId || seenByWholeFamily(family, doc)) continue;
+    const owner = findMember(family, doc.ownerId);
+    if (owner && owner.ids[kind] === doc.number) delete owner.ids[kind];
+  }
+}
+
 function collectionLabel(collection: Collection): string {
   return { documents: 'document', logins: 'login', bankAccounts: 'bank account', cards: 'card', notes: 'note', vehicles: 'vehicle' }[collection];
 }
@@ -302,6 +328,7 @@ function collectionLabel(collection: Collection): string {
 function itemTitle(family: Family, collection: Collection, id: ID): string {
   const item = ((family[collection] ?? []) as { id: ID; title?: string; bank?: string; nickname?: string; name?: string }[]).find((i) => i.id === id);
   if (!item) return collectionLabel(collection);
+  if (!seenByWholeFamily(family, item as unknown as Ownable)) return PRIVATE_NAME[collection];
   if (collection === 'bankAccounts') return `${item.bank} account`;
   if (collection === 'cards') return `${item.bank} ${item.nickname ?? 'card'}`;
   if (collection === 'vehicles') return item.name ?? 'a vehicle';
@@ -510,6 +537,8 @@ export const useApp = create<AppState>()(
           onFamily((family, viewer) => {
             if (family.personalSharing === value) return;
             family.personalSharing = value;
+            // Personal papers now stay with their owners, so do their numbers.
+            if (value === 'private') takeBackPrivateNumbers(family);
             log(family, viewer, 'privacy', value === 'private'
               ? 'made personal documents private: each person now sees only their own'
               : 'shared personal documents with the whole family');
@@ -646,17 +675,20 @@ export const useApp = create<AppState>()(
             const kind = template.profileId;
             const number = kind && input.number ? normaliseIdNumber(kind, input.number) : input.number?.trim() || undefined;
             const before = input.id ? family.documents.find((d) => d.id === input.id) : undefined;
-            const wasShared = before && !before.onlyMe ? before.number : undefined;
+            const wasShared = before && seenByWholeFamily(family, before) ? before.number : undefined;
             const result = upsert(family.documents, { ...input, number }, viewer, { mutedBy: [] } as Partial<DocItem>);
             id = result.id;
             const owner = kind && input.ownerId ? findMember(family, input.ownerId) : undefined;
-            if (kind && owner) {
-              // The profile is read by the whole family: an "Only me" paper's number stays off it,
-              // and a paper made "Only me" takes back the number it had put there.
-              if (!input.onlyMe && number) owner.ids[kind] = number;
-              else if (input.onlyMe && wasShared && owner.ids[kind] === wasShared) delete owner.ids[kind];
+            const saved = family.documents.find((d) => d.id === result.id);
+            if (kind && owner && saved) {
+              // The profile is read by the whole family: the number of a paper only some can see ("Only me",
+              // or personal papers the family keeps to their owner) stays off it, and a paper that stops
+              // being seen by everyone takes back the number it had put there.
+              const shared = seenByWholeFamily(family, saved);
+              if (shared && number) owner.ids[kind] = number;
+              else if (!shared && wasShared && owner.ids[kind] === wasShared) delete owner.ids[kind];
             }
-            log(family, viewer, result.created ? 'added' : 'changed', `${result.created ? 'added' : 'updated'} ${input.title}`);
+            log(family, viewer, result.created ? 'added' : 'changed', `${result.created ? 'added' : 'updated'} ${shownName(family, saved, input.title, 'a private paper')}`);
           });
           return id;
         },
@@ -666,7 +698,8 @@ export const useApp = create<AppState>()(
           onFamily((family, viewer) => {
             const r = upsert(family.logins, input, viewer);
             id = r.id;
-            log(family, viewer, r.created ? 'added' : 'changed', `${r.created ? 'added' : 'updated'} the login ${input.title}`);
+            const saved = family.logins.find((l) => l.id === r.id);
+            log(family, viewer, r.created ? 'added' : 'changed', `${r.created ? 'added' : 'updated'} ${shownName(family, saved, `the login ${input.title}`, 'a private login')}`);
           });
           return id;
         },
@@ -676,7 +709,8 @@ export const useApp = create<AppState>()(
           onFamily((family, viewer) => {
             const r = upsert(family.bankAccounts, input, viewer);
             id = r.id;
-            log(family, viewer, r.created ? 'added' : 'changed', `${r.created ? 'added' : 'updated'} a ${input.bank} account`);
+            const saved = family.bankAccounts.find((b) => b.id === r.id);
+            log(family, viewer, r.created ? 'added' : 'changed', `${r.created ? 'added' : 'updated'} ${shownName(family, saved, `a ${input.bank} account`, 'a private bank account')}`);
           });
           return id;
         },
@@ -687,7 +721,8 @@ export const useApp = create<AppState>()(
             const clean = input.type === 'credit' ? input : { ...input, creditLimit: undefined, statementDay: undefined, dueDay: undefined };
             const r = upsert(family.cards, clean, viewer, { mutedBy: [] } as Partial<CardItem>);
             id = r.id;
-            log(family, viewer, r.created ? 'added' : 'changed', `${r.created ? 'added' : 'updated'} a ${input.bank} card`);
+            const saved = family.cards.find((c) => c.id === r.id);
+            log(family, viewer, r.created ? 'added' : 'changed', `${r.created ? 'added' : 'updated'} ${shownName(family, saved, `a ${input.bank} card`, 'a private card')}`);
           });
           return id;
         },
@@ -697,7 +732,8 @@ export const useApp = create<AppState>()(
           onFamily((family, viewer) => {
             const r = upsert(family.notes, input, viewer);
             id = r.id;
-            log(family, viewer, r.created ? 'added' : 'changed', `${r.created ? 'added' : 'updated'} the note ${input.title}`);
+            const saved = family.notes.find((n) => n.id === r.id);
+            log(family, viewer, r.created ? 'added' : 'changed', `${r.created ? 'added' : 'updated'} ${shownName(family, saved, `the note ${input.title}`, 'a private note')}`);
           });
           return id;
         },
@@ -750,7 +786,7 @@ export const useApp = create<AppState>()(
             doc.versions = [...docVersions(doc), { id: versionId, label: name, addedAt: now, addedBy: viewer }];
             doc.files = [...doc.files, ...files.map((f) => ({ ...f, versionId }))];
             doc.updatedAt = now;
-            log(family, viewer, 'changed', `added ${withArticle(inSentence(name))} version of ${doc.title}`);
+            log(family, viewer, 'changed', seenByWholeFamily(family, doc) ? `added ${withArticle(inSentence(name))} version of ${doc.title}` : 'added a version of a private paper');
           });
           return versionId;
         },
@@ -762,7 +798,8 @@ export const useApp = create<AppState>()(
             if (!doc || !version || !files.length) return;
             doc.files = [...doc.files, ...files.map((f) => ({ ...f, versionId: versionId === MAIN_VERSION ? undefined : versionId }))];
             doc.updatedAt = Date.now();
-            log(family, viewer, 'changed', `added ${files.length === 1 ? 'a page' : `${files.length} pages`} to the ${inSentence(version.label)} version of ${doc.title}`);
+            const pages = files.length === 1 ? 'a page' : `${files.length} pages`;
+            log(family, viewer, 'changed', seenByWholeFamily(family, doc) ? `added ${pages} to the ${inSentence(version.label)} version of ${doc.title}` : `added ${pages} to a private paper`);
           });
         },
 
@@ -778,7 +815,7 @@ export const useApp = create<AppState>()(
             const name = freshLabel(others, clean);
             doc.versions = list.map((v) => (v.id === versionId ? { ...v, label: name } : v));
             doc.updatedAt = Date.now();
-            log(family, viewer, 'changed', `renamed a version of ${doc.title} to ${name}`);
+            log(family, viewer, 'changed', seenByWholeFamily(family, doc) ? `renamed a version of ${doc.title} to ${name}` : 'renamed a version of a private paper');
           });
         },
 
@@ -802,7 +839,7 @@ export const useApp = create<AppState>()(
             doc.files = files;
             doc.versions = versions.length > 1 || versions[0].label !== 'Original' ? versions : undefined;
             doc.updatedAt = Date.now();
-            log(family, viewer, 'changed', `removed the ${inSentence(target.label)} version of ${doc.title}`);
+            log(family, viewer, 'changed', seenByWholeFamily(family, doc) ? `removed the ${inSentence(target.label)} version of ${doc.title}` : 'removed a version of a private paper');
           });
         },
 
@@ -836,7 +873,7 @@ export const useApp = create<AppState>()(
               // The other one is gone, not in Recently deleted: its pages now live here.
               family.documents = family.documents.filter((d) => d.id !== other.id);
               for (const t of family.tasks) if (t.linkedDocId === other.id) t.linkedDocId = keep.id;
-              log(family, viewer, 'changed', `merged ${other.title} into ${keep.title}`);
+              log(family, viewer, 'changed', `merged ${shownName(family, other, other.title, 'a private paper')} into ${shownName(family, keep, keep.title, 'a private paper')}`);
             }
           });
         },
@@ -864,17 +901,11 @@ export const useApp = create<AppState>()(
         },
 
         unsharePrivateNumbers() {
-          // Before this version an "Only me" ID paper copied its number to the family-visible profile.
-          // Only the paper's creator holds it, so this runs on their device and the fix syncs to the rest.
+          // Before this version an ID paper the whole family cannot see ("Only me", or personal papers in
+          // a family that keeps them private) could copy its number to the family-visible profile. Only
+          // the papers' holders have them, so this runs on their devices and the fix syncs to the rest.
           set((s) => {
-            for (const family of Object.values(s.families)) {
-              for (const doc of family.documents) {
-                const kind = getTemplate(doc.templateId).profileId;
-                if (!doc.onlyMe || doc.deletedAt || !kind || !doc.number || !doc.ownerId) continue;
-                const owner = findMember(family, doc.ownerId);
-                if (owner && owner.ids[kind] === doc.number) delete owner.ids[kind];
-              }
-            }
+            for (const family of Object.values(s.families)) takeBackPrivateNumbers(family);
           });
         },
 

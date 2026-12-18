@@ -27,6 +27,18 @@ export function canSee(family: Family, viewerId: ID, item: Ownable): boolean {
   return family.personalSharing === 'family';
 }
 
+/**
+ * Seen by everyone in the family: not "Only me", and not a personal item that the family setting
+ * keeps to its owner. Anything else must not be named where the whole family reads, such as Activity.
+ */
+export function seenByWholeFamily(family: Family, item: Ownable): boolean {
+  if (item.onlyMe) return false;
+  if (!item.ownerId) return true;
+  const owner = findMember(family, item.ownerId);
+  if (!owner || owner.kind === 'profile') return true;
+  return family.personalSharing === 'family';
+}
+
 export function visibleTo<T extends Ownable>(family: Family, viewerId: ID, items: readonly T[]): T[] {
   return items.filter((item) => canSee(family, viewerId, item));
 }

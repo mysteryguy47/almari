@@ -480,3 +480,63 @@ describe('version labels in the activity log', () => {
     expect(inSentence('PVC card')).toBe('PVC card');
   });
 });
+
+describe('private items stay out of what the whole family reads', () => {
+  // Found on production, 18 Dec 2026: another member's Activity read "Ayush added the note QA only me
+  // note on phone 1", and a PAN kept private by the family setting still put its number on the profile.
+  beforeEach(() => signedInFamily());
+  const latest = () => family().activity[0].text;
+  const meNow = () => family().members.find((m) => m.id === viewer())!;
+
+  it('Activity names an Only me note by its kind alone, and a shared one by its title', () => {
+    store().saveNote({ title: 'Loan from Sharma ji', body: 'x', onlyMe: true });
+    expect(latest()).toBe('added a private note');
+    store().saveNote({ title: 'Locker', body: 'SBI 214', onlyMe: false });
+    expect(latest()).toBe('added the note Locker');
+  });
+
+  it('a private login, bank account or card names neither its title nor its bank', () => {
+    store().saveLogin({ title: 'Dating app', username: 'me', kind: 'login', onlyMe: true });
+    expect(latest()).toBe('added a private login');
+    store().saveBankAccount({ bank: 'Kotak', type: 'savings', accountNumber: '1234567890', onlyMe: true });
+    expect(latest()).toBe('added a private bank account');
+    store().saveCard({ type: 'credit', bank: 'Amex', number: '378282246310005', network: 'amex', onlyMe: true });
+    expect(latest()).toBe('added a private card');
+    expect(family().activity.map((a) => a.text).join(' ')).not.toMatch(/Dating|Kotak|Amex/);
+  });
+
+  it('deleting, restoring and adding a version to an Only me paper do not name it', () => {
+    const id = store().saveDocument({ templateId: 'medical-report', title: 'HIV test', scope: 'personal', ownerId: viewer(), onlyMe: true, files: [] });
+    store().addDocVersion(id, 'Second opinion', [{ id: 'f1', name: 'p.jpg', mime: 'image/jpeg', size: 10 } as never]);
+    expect(latest()).toBe('added a version of a private paper');
+    store().deleteItem('documents', id);
+    expect(latest()).toBe('deleted a private paper');
+    store().restoreItem('documents', id);
+    expect(latest()).toBe('restored a private paper');
+    expect(family().activity.map((a) => a.text).join(' ')).not.toMatch(/HIV|opinion/);
+  });
+
+  it('a personal paper the family keeps to its owner is not named, and its number stays off the profile', () => {
+    store().setPersonalSharing('private');
+    store().saveDocument({ templateId: 'pan', title: 'My PAN', scope: 'personal', ownerId: viewer(), onlyMe: false, number: 'ABCPE1234F', files: [] });
+    expect(latest()).toBe('added a private paper');
+    expect(meNow().ids.pan).toBeUndefined();
+  });
+
+  it('making personal papers private takes their numbers back off the profiles', () => {
+    store().saveDocument({ templateId: 'pan', title: 'My PAN', scope: 'personal', ownerId: viewer(), onlyMe: false, number: 'ABCPE1234F', files: [] });
+    expect(meNow().ids.pan).toBe('ABCPE1234F');
+    expect(latest()).toBe('added My PAN');
+    store().setPersonalSharing('private');
+    expect(meNow().ids.pan).toBeUndefined();
+  });
+
+  it('a child profile’s papers stay named, with their numbers: the whole family manages them', () => {
+    store().setPersonalSharing('private');
+    expect(store().saveMember({ kind: 'profile', fullName: 'Chotu Khurana', ids: {} }).ok).toBe(true);
+    const kid = family().members.find((m) => m.fullName === 'Chotu Khurana')!;
+    store().saveDocument({ templateId: 'pan', title: 'Chotu PAN', scope: 'personal', ownerId: kid.id, onlyMe: false, number: 'ABCPE1234G', files: [] });
+    expect(latest()).toBe('added Chotu PAN');
+    expect(family().members.find((m) => m.id === kid.id)!.ids.pan).toBe('ABCPE1234G');
+  });
+});
