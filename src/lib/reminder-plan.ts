@@ -23,12 +23,14 @@ export function localTime(at: string): Date | null {
 }
 
 /**
- * The coming reminders, soonest first. A phone schedules its own and skips any within the next
- * minute (too late to schedule). The web sends every coming time (`ahead` 0): the server keeps
- * one that falls due before its sender runs, so nothing between now and then is dropped
- * (re-test N35).
+ * The coming reminders, soonest first. Every time still to come counts, even one a few seconds
+ * away. A phone plans again after each sync while Almari is open, cancelling what it had first:
+ * skipping the last minute (as it once did) cancelled a reminder just before it was due, and it
+ * never came (19 Dec 2026). A time that passes while scheduling is dropped by Android. The web
+ * sends every coming time too: the server keeps one that falls due before its sender runs, so
+ * nothing between now and then is dropped (re-test N35).
  */
-export function reminderPlans(state: PersistedState, now = new Date(), ahead = 60_000): ReminderPlan[] {
+export function reminderPlans(state: PersistedState, now = new Date(), ahead = 0): ReminderPlan[] {
   const out: ReminderPlan[] = [];
   for (const family of Object.values(state.families)) {
     if (family.isSample) continue; // the made-up family never reminds anyone
