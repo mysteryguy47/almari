@@ -67,8 +67,14 @@ export interface CloudState {
   /** Family id → this account's member id in it. */
   memberships: Record<string, { memberId: string }>;
   sync: Record<string, FamilySync>;
+  /** When the account's Recovery Kit was made, as the server says; kept current by each sync (runtime). */
   kitCreatedAt?: string;
   pendingApproval?: PendingApproval;
+  /**
+   * When this device last learned from the server which families the account is in. Until then,
+   * "no families" is not known: a device just let in must not be sent to make a new family.
+   */
+  membershipsAt?: number;
 }
 
 export function emptySync(): FamilySync {

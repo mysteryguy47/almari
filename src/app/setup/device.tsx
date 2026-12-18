@@ -5,7 +5,7 @@
  */
 import { Redirect, router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Card, goOn, Screen } from '@/components/Layout';
@@ -18,8 +18,8 @@ import { useDeviceReady } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { nextRoute, useDeviceSetup } from '@/sync/account';
 import type { FreshStart } from '@/sync/api';
-import { beginApproval, pollApproval, startFreshAccount } from '@/sync/actions';
-import { api } from '@/sync/runtime';
+import { approvalMessage, beginApproval, pollApproval, startFreshAccount } from '@/sync/actions';
+import { api, requestSync } from '@/sync/runtime';
 import { checkDevice, pendingPublicKey, type DeviceState } from '@/sync/vault';
 import { space } from '@/theme/tokens';
 
@@ -61,33 +61,45 @@ export default function DeviceSetup() {
 
   useEffect(() => {
     if (!pending) return;
-    let alive = true;
+    let checking = false;
     const tick = async () => {
+      if (checking) return;
+      checking = true;
       try {
-        const result = await pollApproval();
-        if (!alive || !result) return;
-        if (result.status === 'ready') {
-          toast(result.byFamily ? 'You are in. Your Only me items open with your Recovery Kit.' : 'You are in. Welcome back.', { tone: 'success' });
-          goOn(nextRoute());
-        } else if (result.status === 'declined') {
-          toast('The request was declined.', { tone: 'warn' });
-        } else if (result.status === 'expired') {
-          toast('The request expired. Ask again.', { tone: 'info' });
+        // An answer ends the wait, and so this effect, before it comes back here: it is said anyway
+        // (it was dropped, 18 Dec 2026). Once let in, the screen below moves on by itself.
+        const said = approvalMessage(await pollApproval());
+        if (said) {
+          toast(said.text, { tone: said.tone, action: said.useKit ? { label: 'Use the kit', onPress: () => router.push('/setup/kit') } : undefined });
         }
       } catch {
         // offline: keep waiting
+      } finally {
+        checking = false;
       }
     };
     const timer = setInterval(tick, 3000);
     void tick();
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
+    return () => clearInterval(timer);
   }, [pending]);
 
+  // Let in, but the families are not known yet: wait for them, or a person just let in into their
+  // family was shown the form for making a new one (18 Dec 2026).
+  const familiesKnown = !!cloud?.membershipsAt;
+  useEffect(() => {
+    if (ready && !familiesKnown) requestSync(0);
+  }, [ready, familiesKnown]);
+
   if (!cloud) return <Redirect href="/welcome" />;
-  if (ready) return <Redirect href={nextRoute()} />;
+  if (ready && familiesKnown) return <Redirect href={nextRoute()} />;
+  if (ready) {
+    return (
+      <Screen title="Opening your family" back={false} testID="device-opening">
+        <T variant="body" color="ink2" style={styles.lead}>You are in. Bringing in your families.</T>
+        <ActivityIndicator />
+      </Screen>
+    );
+  }
 
   const ask = async () => {
     setBusy(true);
@@ -104,7 +116,9 @@ export default function DeviceSetup() {
         </T>
         <Symbols publicKey={pendingPublicKey(pending)} testID="waiting-symbols" />
         <View style={styles.actions}>
-          <Button label="Use my Recovery Kit instead" variant="secondary" icon="QrCode" onPress={() => router.push('/setup/kit')} testID="use-kit" />
+          {state?.status === 'needs-approval' && !state.hasKit ? null : (
+            <Button label="Use my Recovery Kit instead" variant="secondary" icon="QrCode" onPress={() => router.push('/setup/kit')} testID="use-kit" />
+          )}
           <Button
             label="Cancel the request"
             variant="ghost"

@@ -98,26 +98,49 @@ export function pendingPublicKey(pending: PendingApproval): string {
 
 export type ApprovalCheck =
   | { status: 'waiting' | 'declined' | 'expired' }
-  | { status: 'ready'; keyring: KeyringEntry[]; currentVersion: number; byFamily: boolean };
+  | { status: 'ready'; keyring: KeyringEntry[]; currentVersion: number; byFamily: boolean; kitCreatedAt: string | null };
 
 export async function checkApproval(api: CloudApi, userId: string, pending: PendingApproval, partial: KeyringEntry[] = []): Promise<ApprovalCheck> {
   const request = await api.deviceRequest(pending.requestId);
   if (!request) return { status: 'expired' };
   if (request.status === 'declined') return { status: 'declined' };
   if (request.status === 'pending') return new Date(request.expires_at).getTime() < Date.now() ? { status: 'expired' } : { status: 'waiting' };
+  if (request.status === 'done' && request.mode === 'family') return finishedByFamily(api, userId, request, pending, partial);
   if (request.status !== 'approved') return { status: 'expired' };
   const pair = keyPairFromMaster(fromB64(pending.nextAmk));
   if (request.mode === 'own' && request.keyring_box) {
     const given = JSON.parse(fromUtf8(openSealed(request.keyring_box, pair))) as KeyringEntry[];
     await api.finishOwnApproval(request.id);
     const vault = await api.vault(userId);
-    return { status: 'ready', keyring: mergeKeyrings(partial, given), currentVersion: vault?.current_version ?? given[given.length - 1].version, byFamily: false };
+    return {
+      status: 'ready', keyring: mergeKeyrings(partial, given), currentVersion: vault?.current_version ?? given[given.length - 1].version, byFamily: false,
+      kitCreatedAt: vault?.kit_created_at ?? null,
+    };
   }
   // A family member approved: this device's new key version becomes the account's.
   const keyring = mergeKeyrings(partial, [{ version: request.next_version, amk: pending.nextAmk }]);
   const amk = fromB64(pending.nextAmk);
   const version = await api.finishFamilyRecovery(request.id, encryptJson(keyring, amk, keyringContext(userId)));
-  return { status: 'ready', keyring, currentVersion: version, byFamily: true };
+  // The kit stays: it still opens the Only me items locked with the older keys.
+  const vault = await api.vault(userId);
+  return { status: 'ready', keyring, currentVersion: version, byFamily: true, kitCreatedAt: vault?.kit_created_at ?? null };
+}
+
+/**
+ * A family approval the server finished but whose answer never reached this device (the connection
+ * dropped, 18 Dec 2026). The account's new key is the one this device made and holds, so it finishes
+ * here: it was called expired, and that new key, held nowhere else, was thrown away.
+ */
+async function finishedByFamily(api: CloudApi, userId: string, request: DeviceRequest, pending: PendingApproval, partial: KeyringEntry[]): Promise<ApprovalCheck> {
+  const vault = await api.vault(userId);
+  if (!vault || vault.current_version !== request.next_version) return { status: 'expired' };
+  let keyring: KeyringEntry[];
+  try {
+    keyring = decryptJson<KeyringEntry[]>(vault.keyring_box, fromB64(pending.nextAmk), keyringContext(userId));
+  } catch {
+    return { status: 'expired' }; // the account's keys are not the ones this device made
+  }
+  return { status: 'ready', keyring: mergeKeyrings(partial, keyring), currentVersion: vault.current_version, byFamily: true, kitCreatedAt: vault.kit_created_at };
 }
 
 /**
@@ -152,7 +175,7 @@ export async function makeKit(api: CloudApi, userId: string, keyring: KeyringEnt
 }
 
 export type KitResult =
-  | { status: 'ready'; keyring: KeyringEntry[]; currentVersion: number }
+  | { status: 'ready'; keyring: KeyringEntry[]; currentVersion: number; kitCreatedAt: string | null }
   | { status: 'older'; keyring: KeyringEntry[]; currentVersion: number };
 
 export async function openWithKit(api: CloudApi, userId: string, entropy: Uint8Array, localKeyring: KeyringEntry[]): Promise<KitResult> {
@@ -176,7 +199,7 @@ export async function openWithKit(api: CloudApi, userId: string, entropy: Uint8A
       keyring_box: encryptJson(keyring, fromB64(current.amk), keyringContext(userId)),
     });
   }
-  return { status: 'ready', keyring, currentVersion: vault.current_version };
+  return { status: 'ready', keyring, currentVersion: vault.current_version, kitCreatedAt: vault.kit_created_at };
 }
 
 // ---------------------------------------------------------------- starting fresh

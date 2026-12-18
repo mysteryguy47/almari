@@ -349,6 +349,9 @@ export async function restoreWithKit(entropy: Uint8Array): Promise<Result<'ready
       d.cloud.keyring = result.keyring;
       d.cloud.currentVersion = result.currentVersion;
       d.cloud.pendingApproval = undefined;
+      // The kit just used is the account's kit: without this the device offered to make one, and
+      // making it would have cancelled the printed page in the almari.
+      if (result.status === 'ready') d.cloud.kitCreatedAt = result.kitCreatedAt ?? undefined;
       // Pull everything again: records locked to older keys can open now.
       for (const sync of Object.values(d.cloud.sync)) sync.cursor = 0;
     });
@@ -378,24 +381,43 @@ export async function beginApproval(): Promise<Result> {
 
 export async function pollApproval(): Promise<ApprovalCheck | null> {
   const cloud = useApp.getState().cloud;
-  if (!cloud?.pendingApproval) return null;
+  const asked = cloud?.pendingApproval;
+  if (!cloud || !asked) return null;
   await initCrypto();
-  const result = await checkApproval(api(), cloud.userId, cloud.pendingApproval, cloud.keyring);
+  const result = await checkApproval(api(), cloud.userId, asked, cloud.keyring);
   if (result.status === 'ready') {
     useApp.setState((d) => {
       if (!d.cloud) return;
       d.cloud.keyring = result.keyring;
       d.cloud.currentVersion = result.currentVersion;
+      d.cloud.kitCreatedAt = result.kitCreatedAt ?? undefined;
       d.cloud.pendingApproval = undefined;
       for (const sync of Object.values(d.cloud.sync)) sync.cursor = 0;
     });
-    await syncNow();
+    // The family comes down in the background: the person is told they are in straight away, and
+    // the setup screen moves on once this device knows its families (runtime's membershipsAt).
+    void syncNow();
   } else if (result.status !== 'waiting') {
     useApp.setState((d) => {
-      if (d.cloud) d.cloud.pendingApproval = undefined;
+      // Cancelled and asked again meanwhile: this answer is to the old request.
+      if (d.cloud?.pendingApproval?.requestId === asked.requestId) d.cloud.pendingApproval = undefined;
     });
   }
   return result;
+}
+
+/** What the waiting device says when its request is answered (nothing while it still waits). */
+export function approvalMessage(result: ApprovalCheck | null): { text: string; tone: 'success' | 'warn' | 'info'; useKit?: boolean } | null {
+  if (!result) return null;
+  if (result.status === 'declined') return { text: 'The request was declined.', tone: 'warn' };
+  if (result.status === 'expired') return { text: 'The request expired. Ask again.', tone: 'info' };
+  if (result.status !== 'ready') return null;
+  if (!result.byFamily) return { text: 'You are in. Welcome back.', tone: 'success' };
+  // Let in by the family: the new key opens the family, but Only me items made before are locked
+  // with the older key, which only the Recovery Kit holds now.
+  return result.kitCreatedAt
+    ? { text: 'You are in. Your Only me items from before open with your Recovery Kit.', tone: 'success', useKit: true }
+    : { text: 'You are in. Only me items from before stay locked: they open only with a Recovery Kit, and none was made.', tone: 'success' };
 }
 
 /** Starts fresh, or (re-test N37) says until when it waits while the account's other devices can stop it. */
@@ -412,6 +434,8 @@ export async function startFreshAccount(): Promise<Result<{ waiting?: FreshStart
       d.cloud.currentVersion = result.currentVersion;
       d.cloud.pendingApproval = undefined;
       d.cloud.kitCreatedAt = undefined;
+      // Starting fresh left every family: none is known, and that is now certain.
+      d.cloud.membershipsAt = Date.now();
     });
     return ok({});
   } catch (e) {

@@ -9,7 +9,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { useApp, viewerIdIn } from '@/store/app-store';
 import { useMyFamilies } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
-import { arrivalProblem, resyncFamily, syncNow, useSyncStatus, type ArrivalProblem } from '@/sync/runtime';
+import { api, arrivalProblem, resyncFamily, syncNow, useSyncStatus, type ArrivalProblem } from '@/sync/runtime';
 import { useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 
@@ -80,8 +80,16 @@ export function SyncLine({ familyId }: { familyId: string }) {
   );
 }
 
-/** Why a family has not opened yet, in plain words (re-test N36). */
-function problemText(problem: ArrivalProblem, name: string): string {
+/**
+ * Why a family has not opened yet, in plain words (re-test N36). A family only you are in has nobody
+ * to bring its key (after a family member let you in elsewhere, 18 Dec 2026): say what can.
+ */
+function problemText(problem: ArrivalProblem, name: string, alone: { kit: boolean } | null): string {
+  if (problem === 'no-key' && alone) {
+    return alone.kit
+      ? `Only you are in ${name}, and this device does not have its key. Your Recovery Kit opens it.`
+      : `Only you are in ${name}, and this device does not have its key. Without your Recovery Kit or a device that still has it, it cannot be opened again.`;
+  }
   if (problem === 'no-key') return `This device does not have the key for ${name} yet. It comes from the family: when someone in ${name} opens Almari, try again.`;
   if (problem === 'locked') return `Some of ${name}’s papers are locked with a key this device does not have yet. Try again; if it stays, ask someone in ${name} to open Almari.`;
   if (problem === 'no-card') return `Your place in ${name} has not come through yet. Try again to bring the family down afresh.`;
@@ -93,7 +101,10 @@ export function FamilyArriving() {
   const { palette } = useTheme();
   const { state, message } = useSyncStatus();
   const familyId = useApp((s) => s.session.familyId);
-  const name = useApp((s) => (s.session.familyId ? s.families[s.session.familyId]?.name : undefined));
+  // A family not opened yet has no name on this device (it is inside the locked papers).
+  const name = useApp((s) => (s.session.familyId ? s.families[s.session.familyId]?.name : undefined)) || undefined;
+  const userId = useApp((s) => s.cloud?.userId);
+  const kit = useApp((s) => !!s.cloud?.kitCreatedAt);
   const switchFamily = useApp((s) => s.switchFamily);
   const mine = useMyFamilies();
   const signOut = useSignOut();
@@ -110,6 +121,24 @@ export function FamilyArriving() {
   useEffect(() => {
     if (slow && familyId) console.warn(`Still opening family ${familyId}: ${arrivalProblem(familyId) ?? 'the first sync has not finished'}`);
   }, [slow, familyId]);
+  // No key: is anyone else in the family, who could bring it?
+  const [aloneIn, setAloneIn] = useState<string>();
+  useEffect(() => {
+    if (problem !== 'no-key' || !familyId || !userId) return;
+    let live = true;
+    api()
+      .familyMembers(familyId)
+      .then((rows) => {
+        if (live && rows.length > 0 && rows.every((r) => r.user_id === userId)) setAloneIn(familyId);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [problem, familyId, userId]);
+  const alone = problem === 'no-key' && aloneIn === familyId ? { kit } : null;
+  // Nobody can bring its key and there is no kit: say so plainly, not "Opening… bringing in the papers".
+  const lockedForGood = !!alone && !alone.kit;
   const s = useApp.getState();
   const others = mine.filter((f) => f.id !== familyId && viewerIdIn(s, f));
   const failed = state === 'offline' || state === 'error';
@@ -125,16 +154,21 @@ export function FamilyArriving() {
     <Screen back={false} testID="family-arriving">
       <View style={styles.arriving}>
         <AlmariArt size={96} />
-        <T variant="title" align="center">{name ? `Opening ${name}` : 'Opening your family'}</T>
-        <T variant="body" color="ink2" align="center">Bringing in the family’s papers. They travel locked and open only on this device.</T>
+        <T variant="title" align="center">{lockedForGood ? 'This family is locked' : name ? `Opening ${name}` : 'Opening your family'}</T>
+        {lockedForGood ? null : (
+          <T variant="body" color="ink2" align="center">Bringing in the family’s papers. They travel locked and open only on this device.</T>
+        )}
         {failed ? (
           <T variant="smallStrong" color="sindoor" align="center">{state === 'offline' ? 'No internet. Connect to finish.' : message}</T>
         ) : slow ? (
-          <T variant="small" color="ink2" align="center" testID="arriving-problem">{problemText(problem, name ?? 'the family')}</T>
+          <T variant="small" color="ink2" align="center" testID="arriving-problem">{problemText(problem, name ?? 'this family', alone)}</T>
         ) : (
           <ActivityIndicator color={palette.accent} />
         )}
-        {failed || slow ? (
+        {alone?.kit ? (
+          <Button label="Use my Recovery Kit" icon="QrCode" onPress={() => router.push('/setup/kit')} testID="arriving-use-kit" />
+        ) : null}
+        {(failed || slow) && !lockedForGood ? (
           <Button label="Try again" variant="secondary" icon="RefreshCw" loading={busy} onPress={() => void retry()} testID="arriving-retry" />
         ) : null}
         {slow

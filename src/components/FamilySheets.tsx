@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
-import { activeAccountMembers, displayName } from '@/domain/access';
+import { activeAccountMembers, displayName, familyListRow } from '@/domain/access';
 import { MAX_FAMILIES_PER_PERSON } from '@/domain/family-rules';
 import { useApp } from '@/store/app-store';
 import { useCtx, useMyFamilies } from '@/store/hooks';
@@ -47,8 +47,8 @@ export function FamilySwitcher({ visible, onClose }: { visible: boolean; onClose
           <Row
             key={f.id}
             testID={`family-${f.id}`}
-            title={f.name}
-            subtitle={`${f.members.length} ${f.members.length === 1 ? 'member' : 'members'}${f.storage === 'local' ? ' · on this phone only' : ''}`}
+            title={familyListRow(f).title}
+            subtitle={familyListRow(f).subtitle}
             icon="House"
             tint="inland"
             divider={i > 0}
@@ -57,7 +57,7 @@ export function FamilySwitcher({ visible, onClose }: { visible: boolean; onClose
             onPress={() => {
               switchFamily(f.id);
               onClose();
-              toast(`Switched to ${f.name}`);
+              toast(f.name ? `Switched to ${f.name}` : 'Switched family');
             }}
           />
         ))}

@@ -291,9 +291,52 @@ export async function syncMemberships(): Promise<void> {
       }
       if (opened[f.family_id]) s.cloud.familyKeys[f.family_id] = { ...s.cloud.familyKeys[f.family_id], ...opened[f.family_id] };
       if (!s.families[f.family_id]) s.families[f.family_id] = emptyFamily(f.family_id);
-      if (!s.session.familyId || !s.families[s.session.familyId]) s.session = { familyId: f.family_id };
     }
+    if (!s.session.familyId || !s.families[s.session.familyId]) {
+      const first = familyToOpen(server, s.cloud.familyKeys);
+      if (first) s.session = { familyId: first };
+    }
+    s.cloud.membershipsAt = Date.now();
   });
+}
+
+/**
+ * The family to open when none is open yet: one this device has the key for comes first. After a
+ * family member lets you in, a family only you were in has no key here, and opening it first left
+ * the person on "Opening…" (18 Dec 2026).
+ */
+export function familyToOpen(server: { family_id: string }[], familyKeys: Record<string, Record<string, string>>): string | undefined {
+  return (server.find((f) => Object.keys(familyKeys[f.family_id] ?? {}).length > 0) ?? server[0])?.family_id;
+}
+
+/** The same moment, however the server or the device wrote it ("+00:00" or "Z"). */
+export function sameMoment(a: string | undefined, b: string | undefined): boolean {
+  return a === b || (!!a && !!b && new Date(a).getTime() === new Date(b).getTime());
+}
+
+const KIT_CHECK_MS = 5 * 60_000;
+let kitCheckedAt = 0;
+
+/**
+ * The Recovery Kit belongs to the account, so it can be made on another device (or there, made
+ * again). Each device asks now and then, so none of them offers to make a kit the account already
+ * has: making it would cancel the printed page (18 Dec 2026).
+ */
+export async function refreshKitDate(now = Date.now()): Promise<void> {
+  const cloud = useApp.getState().cloud;
+  if (!cloud || now - kitCheckedAt < KIT_CHECK_MS) return;
+  const vault = await api().vault(cloud.userId);
+  kitCheckedAt = now;
+  const made = vault?.kit_created_at ?? undefined;
+  if (sameMoment(made, cloud.kitCreatedAt)) return;
+  useApp.setState((d) => {
+    if (d.cloud && d.cloud.userId === cloud.userId) d.cloud.kitCreatedAt = made;
+  });
+}
+
+/** Tests: the next refreshKitDate() asks the server again. */
+export function forgetKitCheck() {
+  kitCheckedAt = 0;
 }
 
 /**
@@ -367,6 +410,7 @@ async function round(): Promise<void> {
   }
   await saveUnlockSecret().catch((e) => console.warn('Could not save the way back in for a forgotten PIN', e));
   await syncMemberships();
+  await refreshKitDate().catch((e) => console.warn('Could not check the Recovery Kit', e));
   await changeKeysIfDue().catch((e) => console.warn('Could not check the family keys', e));
   const cloud = useApp.getState().cloud;
   if (!cloud) return;

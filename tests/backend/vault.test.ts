@@ -1,8 +1,8 @@
 /** Device set-up and recovery against the local server. */
-import { entropyFromKitQr, fromB64, keyPairFromMaster, newKitWords, openSealed, randomKey, seal, toB64 } from '@/lib/crypto';
+import { encryptJson, entropyFromKitQr, fromB64, keyPairFromMaster, newKitWords, openSealed, randomKey, seal, toB64 } from '@/lib/crypto';
 import { CloudApi } from '@/sync/api';
 import {
-  approveRequest, checkApproval, checkDevice, makeKit, requestApproval, setUpNewAccount, startFresh, symbolsFor, openWithKit,
+  approveRequest, checkApproval, checkDevice, keyringContext, makeKit, requestApproval, setUpNewAccount, startFresh, symbolsFor, openWithKit,
 } from '@/sync/vault';
 
 import { addToFamily, cleanUp, createFamily, newFamilyId, newUser } from './harness';
@@ -39,7 +39,29 @@ describe('setting up and letting devices in', () => {
 
     await approveRequest(api, { userId: riya.id, keyring }, request, []);
     const done = await checkApproval(api, riya.id, pending);
-    expect(done).toEqual({ status: 'ready', keyring, currentVersion: 1, byFamily: false });
+    expect(done).toEqual({ status: 'ready', keyring, currentVersion: 1, byFamily: false, kitCreatedAt: null });
+  });
+
+  it('18 Dec 2026: a device let in by your own other device, or opened with the kit, learns that the kit exists', async () => {
+    const riya = await newUser('riya2k', { vault: false });
+    const api = new CloudApi(riya.client);
+    const { keyring } = await setUpNewAccount(api, riya.id);
+    const kit = await makeKit(api, riya.id, keyring);
+    const phone = device();
+    await api.touchDevice(phone, 'Old phone');
+
+    const laptop = device();
+    const pending = await requestApproval(api, laptop, 'Chrome on Mac', 1);
+    const [request] = await api.openDeviceRequests();
+    await approveRequest(api, { userId: riya.id, keyring }, request, []);
+    const done = await checkApproval(api, riya.id, pending);
+    expect(done).toMatchObject({ status: 'ready', byFamily: false });
+    if (done.status !== 'ready' || !done.kitCreatedAt) throw new Error('the approved device was not told about the kit');
+    expect(new Date(done.kitCreatedAt).getTime()).toBe(new Date(kit.createdAt).getTime());
+
+    const opened = await openWithKit(api, riya.id, entropyFromKitQr(kit.qr) as Uint8Array, []);
+    if (opened.status !== 'ready' || !opened.kitCreatedAt) throw new Error('opening with the kit did not say the kit exists');
+    expect(new Date(opened.kitCreatedAt).getTime()).toBe(new Date(kit.createdAt).getTime());
   });
 
   it('lets a family member approve; the kit then opens the older Only me items', async () => {
@@ -71,6 +93,8 @@ describe('setting up and letting devices in', () => {
     const done = await checkApproval(riya, riyaUser.id, pending);
     expect(done).toMatchObject({ status: 'ready', currentVersion: 2, byFamily: true });
     if (done.status !== 'ready') throw new Error('not ready');
+    // The kit stays the account's kit, so the device can offer to use it for the older Only me items.
+    expect(done.kitCreatedAt && new Date(done.kitCreatedAt).getTime()).toBe(new Date(kit.createdAt).getTime());
 
     // The new version opens the family key Papa sealed for it.
     const keys = await riya.myFamilyKeys(riyaUser.id);
@@ -85,6 +109,39 @@ describe('setting up and letting devices in', () => {
     const again = await openWithKit(riya, riyaUser.id, entropy, []);
     expect(again).toMatchObject({ status: 'ready', currentVersion: 2 });
     expect(again.keyring.map((k) => k.version)).toEqual([1, 2]);
+  });
+
+  it('18 Dec 2026: a family approval finished on the server, whose answer never came back, still lets the device in', async () => {
+    const papaUser = await newUser('papa4', { vault: false });
+    const riyaUser = await newUser('riya4', { vault: false });
+    const papa = new CloudApi(papaUser.client);
+    const riya = new CloudApi(riyaUser.client);
+    const papaKeys = await setUpNewAccount(papa, papaUser.id);
+    const riyaKeys = await setUpNewAccount(riya, riyaUser.id);
+    const familyId = newFamilyId();
+    const familyKey = randomKey();
+    await papa.createFamily(familyId, 'm-papa', seal(familyKey, keyPairFromMaster(fromB64(papaKeys.keyring[0].amk)).publicKey));
+    const inviteId = await papa.createInvite({ family_id: familyId, email: riyaUser.email, member_id: 'm-riya', box: '1.x', created_by: papaUser.id });
+    await riya.acceptInvite(inviteId, seal(familyKey, keyPairFromMaster(fromB64(riyaKeys.keyring[0].amk)).publicKey));
+
+    const pending = await requestApproval(riya, device(), 'New phone', 1);
+    const [request] = (await papa.openDeviceRequests()).filter((r) => r.user_id === riyaUser.id);
+    await approveRequest(papa, { userId: papaUser.id, keyring: papaKeys.keyring }, request, [{ familyId, keyVersion: 1, key: familyKey }]);
+    // The device finishes it, and the connection drops before the answer arrives: the server says "done".
+    const sent = [{ version: request.next_version, amk: pending.nextAmk }];
+    await riya.finishFamilyRecovery(request.id, encryptJson(sent, fromB64(pending.nextAmk), keyringContext(riyaUser.id)));
+
+    // A device that did not make the new key is not let in by that request.
+    const stranger = { ...pending, nextAmk: toB64(randomKey()) };
+    expect((await checkApproval(riya, riyaUser.id, stranger)).status).toBe('expired');
+
+    // The device that asked holds the new key, so the next check finishes here instead of calling it expired.
+    const done = await checkApproval(riya, riyaUser.id, pending);
+    expect(done).toMatchObject({ status: 'ready', currentVersion: 2, byFamily: true, kitCreatedAt: null });
+    if (done.status !== 'ready') throw new Error('not ready');
+    expect(done.keyring).toEqual(sent);
+    const v2 = (await riya.myFamilyKeys(riyaUser.id)).find((k) => k.user_key_version === 2);
+    expect(openSealed(v2?.box as string, keyPairFromMaster(fromB64(done.keyring[0].amk)))).toEqual(familyKey);
   });
 
   it('says plainly when the words are not this account’s kit', async () => {

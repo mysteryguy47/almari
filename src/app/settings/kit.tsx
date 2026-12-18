@@ -2,7 +2,7 @@
  * The Recovery Kit: 24 words and a QR code, printed and kept in the almari.
  * It opens the account if every device is lost. Shown once; never stored.
  */
-import { Redirect } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -61,6 +61,14 @@ export default function RecoveryKit() {
           </Card>
         ) : null}
         <Button label={cloud.kitCreatedAt ? 'Make a new kit' : 'Make my Recovery Kit'} icon="QrCode" onPress={make} loading={busy} testID="make-kit" />
+        {cloud.kitCreatedAt ? (
+          <>
+            <T variant="small" color="ink2" style={styles.lead}>
+              Let in by someone in your family? Your Only me items from before are locked with your older key, and the kit opens them. You can also use it here to check that the page works.
+            </T>
+            <Button label="Use the kit on this device" variant="secondary" icon="KeyRound" onPress={() => router.push('/setup/kit')} testID="use-kit-here" />
+          </>
+        ) : null}
       </Screen>
     );
   }

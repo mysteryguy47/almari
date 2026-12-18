@@ -90,3 +90,14 @@ export function initials(fullName: string): string {
   if (parts.length === 1) return graphemes(parts[0]).slice(0, 2).join('').toUpperCase();
   return (first(parts[0]) + first(parts[parts.length - 1])).toUpperCase();
 }
+
+/**
+ * A family as a list shows it. Its name is inside its locked papers, so a family this device has
+ * no key for yet has none: it showed as a blank row with "0 members" (18 Dec 2026).
+ */
+export function familyListRow(family: Family): { title: string; subtitle: string } {
+  const where = family.storage === 'local' ? ' · on this phone only' : '';
+  if (!family.name && family.members.length === 0) return { title: 'Not opened on this device', subtitle: `Its key is not here yet${where}` };
+  const n = family.members.length;
+  return { title: family.name || 'Your family', subtitle: `${n} ${n === 1 ? 'member' : 'members'}${where}` };
+}

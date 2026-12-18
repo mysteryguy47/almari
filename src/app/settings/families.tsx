@@ -4,6 +4,7 @@ import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { Card, goHome, Row, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
+import { familyListRow } from '@/domain/access';
 import { MAX_FAMILIES_PER_PERSON } from '@/domain/family-rules';
 import { useApp } from '@/store/app-store';
 import { useCtx, useMyFamilies } from '@/store/hooks';
@@ -29,8 +30,8 @@ export default function Families() {
         {mine.map((f, i) => (
           <Row
             key={f.id}
-            title={f.name}
-            subtitle={`${f.members.length} ${f.members.length === 1 ? 'member' : 'members'}${f.storage === 'local' ? ' · on this phone only' : ''}`}
+            title={familyListRow(f).title}
+            subtitle={familyListRow(f).subtitle}
             icon="House"
             tint="inland"
             divider={i > 0}
@@ -38,7 +39,7 @@ export default function Families() {
             right={f.id === ctx.family.id ? <Icon name="Check" size={22} color="accent" /> : undefined}
             onPress={() => {
               switchFamily(f.id);
-              toast(`Switched to ${f.name}`);
+              toast(f.name ? `Switched to ${f.name}` : 'Switched family');
               goHome();
             }}
           />
