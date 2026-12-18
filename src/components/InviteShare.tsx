@@ -75,7 +75,7 @@ export function InviteSheet({ visible, onClose, name, email, familyName, link }:
       <View style={styles.body}>
         <InviteActions link={link} message={inviteMessage(name, familyName, link)} />
         <View style={styles.qr}>
-          <Qr text={link} size={168} testID="invite-qr" />
+          <Qr text={link} label={`Invite link for ${name}, as a QR code`} size={168} testID="invite-qr" />
           <T variant="small" color="ink2" align="center">Setting up a phone in person? They can scan this.</T>
         </View>
         <T variant="small" color="ink3" testID="invite-link" selectable numberOfLines={2}>{link}</T>

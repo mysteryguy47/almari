@@ -68,7 +68,7 @@ export default function RecoveryKit() {
   return (
     <Screen title="Your Recovery Kit" subtitle="Shown once. Print or write it down now." testID="kit-made">
       <View style={[styles.qrWrap, { borderColor: palette.line }]}>
-        <Qr text={kit.qr} size={200} testID="kit-qr" />
+        <Qr text={kit.qr} label="Recovery Kit QR code" size={200} testID="kit-qr" />
       </View>
       <View style={styles.words} testID="kit-words-list">
         {kit.words.map((w, i) => (
