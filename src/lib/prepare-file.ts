@@ -20,8 +20,23 @@ function readHead(uri: string): Promise<Uint8Array> {
   return handle.readBytes(HEAD_BYTES).finally(() => handle.close());
 }
 
+/**
+ * The size of the file as it is now. The photo picker re-encodes the photo it hands back but
+ * still reports the size of the one in the gallery, so the file itself is asked first (the
+ * production check of 18 Dec 2026 found a paper saying 4.0 MB for a 2.3 MB file).
+ */
+function sizeNow(picked: PickedFile): number {
+  try {
+    const file = new File(picked.uri);
+    if (file.exists && file.size) return file.size;
+  } catch {
+    // A file the app cannot look at: the picker's figure is all there is.
+  }
+  return picked.size ?? 0;
+}
+
 export async function prepareFile(picked: PickedFile): Promise<Prepared> {
-  const size = picked.size ?? new File(picked.uri).size ?? 0;
+  const size = sizeNow(picked);
   const signature = checkSignature({ name: picked.name, mime: picked.mime, size }, size ? await readHead(picked.uri) : new Uint8Array());
   if (signature.level === 'error') return { error: signature.message! };
   const file = { ...picked, size };

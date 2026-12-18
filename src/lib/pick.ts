@@ -24,6 +24,7 @@ const MADE_UP_NAME = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 function fromImageAsset(asset: ImagePicker.ImagePickerAsset, fallbackName: string, { fromCamera = false } = {}): PickedFile {
   const mime = asset.mimeType ?? 'image/jpeg';
   // A camera photo has no name of its own (Android hands back a random one), so it is named by when it was taken.
+  // The ending comes from the type, so a PNG from the gallery is not called .jpg.
   let name = !fromCamera && asset.fileName && !MADE_UP_NAME.test(asset.fileName) ? asset.fileName : fallbackName;
   if (!extensionOf(name)) name = `${name}.${mime.split('/')[1] === 'jpeg' ? 'jpg' : mime.split('/')[1] ?? 'jpg'}`;
   return { uri: asset.uri, name, mime, size: asset.fileSize ?? asset.file?.size, blob: asset.file };
@@ -39,14 +40,14 @@ export async function pickFromCamera(): Promise<PickResult> {
   }
   const result = await ImagePicker.launchCameraAsync({ mediaTypes: 'images', quality: 0.7 });
   if (result.canceled || !result.assets?.[0]) return null;
-  return { files: [fromImageAsset(result.assets[0], `photo-${stamp()}.jpg`, { fromCamera: true })] };
+  return { files: [fromImageAsset(result.assets[0], `photo-${stamp()}`, { fromCamera: true })] };
 }
 
 /** Up to `limit` photos at once (a browser may hand back more: all are returned, so the caller can say what was left out). */
 export async function pickFromPhotos(limit = 1): Promise<PickResult> {
   const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: 'images', quality: 0.8, allowsMultipleSelection: limit > 1, selectionLimit: limit, orderedSelection: true });
   if (result.canceled || !result.assets?.length) return null;
-  return { files: result.assets.map((a, i) => fromImageAsset(a, `photo-${stamp()}-${i + 1}.jpg`)) };
+  return { files: result.assets.map((a, i) => fromImageAsset(a, `photo-${stamp()}-${i + 1}`)) };
 }
 
 /** Files at once (PDF, Word, Excel, photos): several when `limit` is over 1, all returned. */
