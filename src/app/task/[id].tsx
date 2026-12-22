@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Bits';
-import { ChipChoice, DateField, TextField, ToggleRow } from '@/components/Fields';
+import { ChipChoice, DateField, TextField, ToggleRow, type HalfDate } from '@/components/Fields';
 import { Card, goBack, Screen, Section } from '@/components/Layout';
 import { sendOnWhatsApp } from '@/components/InviteShare';
 import { useLeaveGuard } from '@/components/LeaveGuard';
@@ -47,8 +47,10 @@ export default function TaskScreen() {
   const [tried, setTried] = useState(false);
   // Wheels, or the date typed into day / month / year boxes (easier with a keyboard, a screen reader, or for elders).
   const [typing, setTyping] = useState(false);
+  const [halfDate, setHalfDate] = useState<HalfDate>();
+  const [typedKey, setTypedKey] = useState(0);
   const turning = useTurning();
-  const leave = useLeaveGuard({ title, note, assignees, hasDue, date, time, repeat, linkedDocId });
+  const leave = useLeaveGuard({ title, note, assignees, hasDue, date, halfDate, time, repeat, linkedDocId });
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
@@ -63,7 +65,9 @@ export default function TaskScreen() {
   const check = checkTaskTitle(title);
   const save = () => {
     setTried(true);
-    if (check.level === 'error') return;
+    if (check.level === 'error') return toast(check.message ?? 'Something is missing', { tone: 'warn' });
+    // The boxes show a date that is not whole: the one before it was saved, unseen (23 Dec 2026).
+    if (hasDue && typing && halfDate) return toast(`Due date: ${halfDate.why}`, { tone: 'warn' });
     const result = saveTask({
       id: task?.id, title: title.trim(), note: note.trim() || undefined, assignees, dueAt: hasDue ? `${date}T${time}` : undefined,
       repeat: hasDue ? repeat : 'none', linkedDocId,
@@ -93,6 +97,8 @@ export default function TaskScreen() {
   const pickDate = (picked: string) => {
     const value = rollPickedDate(picked, date, today);
     setDate(value);
+    setHalfDate(undefined);
+    setTypedKey((k) => k + 1); // the boxes show the date just picked
     // Today at a time already gone (6 pm, picked at 10 pm) would be overdue at once and never remind.
     if (value === toISODate(today)) setTime((t) => dueTimeToday(t));
   };
@@ -132,13 +138,22 @@ export default function TaskScreen() {
               </T>
             ) : null}
             {typing ? (
-              <DateField key="typed" label="Due date" value={date} onChange={(v) => v && setDate(v)} testID="task-date-typed" />
+              <DateField key={typedKey} label="Due date" value={date} onChange={(v) => v && setDate(v)} half={halfDate} onHalf={setHalfDate} required testID="task-date-typed" />
             ) : (
               <WheelFrame>
                 <DateWheel value={date} onChange={pickDate} onTurning={turning.tell} fromYear={Math.min(thisYear, Number(date.slice(0, 4)))} toYear={thisYear + 5} testID="task-date" />
               </WheelFrame>
             )}
-            <Pressable onPress={() => setTyping((t) => !t)} accessibilityRole="button" hitSlop={8} style={[styles.typeIt, tap]} testID="task-date-type">
+            <Pressable
+              onPress={() => {
+                setHalfDate(undefined); // both ways of picking start from the date that is set
+                setTyping((t) => !t);
+              }}
+              accessibilityRole="button"
+              hitSlop={8}
+              style={[styles.typeIt, tap]}
+              testID="task-date-type"
+            >
               <T variant="smallStrong" color="accent">{typing ? 'Use the wheels instead' : 'Type the date instead'}</T>
             </Pressable>
             <WheelFrame>

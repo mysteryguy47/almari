@@ -97,16 +97,16 @@ Everything above is true of the Android app from version code 5 (19 Nov 2026: ve
 First test build of Almari for Android. Please try: sign up, create or join your family, add a few papers with photos, and check they appear on the web app too. Tell us anything that confuses you.
 ```
 
-## Release notes for version code 23 (23 Dec 2026)
+## Release notes for version code 24 (23 Dec 2026)
 
-Everything since version code 14 (498 of Play's 500 characters):
+Everything since version code 14 (497 of Play's 500 characters):
 
 ```text
 • A reminder that came due while your phone was off now shows when you switch it on.
 • Remind someone about their task on WhatsApp in one tap.
 • Home tells you when someone changes who sees personal papers, or asks to remove a member.
 • Private papers are no longer named in the family's Activity.
-• Leaving a family, moving it to one phone and deleting an account are safer, and finish by themselves if the internet drops.
+• Leaving a family or deleting an account is safer, and finishes by itself if the internet drops.
 • A phone you remove is always wiped.
-• Save waits for a photo on its way.
+• Forms no longer keep a number or date from an earlier choice.
 ```

@@ -85,9 +85,12 @@ export function SecretsEditor({
   );
 }
 
+/** What the first password of a login is called: the bank's app opens with an MPIN. */
+const firstSecret = (label: string) => (label === 'Mobile app' ? 'MPIN' : 'Login password');
+
 /** A blank login to start from, so the first one needs no extra tap. */
 export function blankCredential(label: string = CREDENTIAL_LABELS[0]): Credential {
-  return { id: newId(), label, username: '', secrets: [{ id: newId(), label: label === 'Mobile app' ? 'MPIN' : 'Login password', value: '' }] };
+  return { id: newId(), label, username: '', secrets: [{ id: newId(), label: firstSecret(label), value: '' }] };
 }
 
 /** Every login of a bank account: a user ID and its passwords, and another login when there is one. */
@@ -106,7 +109,11 @@ export function CredentialsEditor({ value, onChange, testID = 'cred' }: { value:
               {CREDENTIAL_LABELS.map((l) => (
                 <Pressable
                   key={l}
-                  onPress={() => update(c.id, { label: l })}
+                  onPress={() => update(c.id, {
+                    label: l,
+                    // A password not filled in yet takes the name this kind of login gives it.
+                    secrets: c.secrets.map((s) => (!s.value && s.label === firstSecret(c.label) ? { ...s, label: firstSecret(l) } : s)),
+                  })}
                   accessibilityRole="radio"
                   accessibilityState={{ selected: c.label === l }}
                   style={[styles.kind, tap, c.label === l ? { backgroundColor: palette.accent } : { backgroundColor: palette.surfaceAlt }]}

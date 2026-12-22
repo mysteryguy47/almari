@@ -212,6 +212,33 @@ describe('documents and profile numbers', () => {
     expect(family().documents.find((d) => d.id === docId)?.number).toBe('ABCPE1234F');
   });
 
+  it('a paper moved to the right person takes its number off the wrong one (23 Dec 2026)', () => {
+    const me = viewer();
+    const nani = store().saveMember({ kind: 'profile', fullName: 'Nani Khurana', ids: {} });
+    if (!nani.ok) throw new Error('no Nani');
+    const ids = (id: string) => family().members.find((m) => m.id === id)?.ids;
+    const paper = { templateId: 'pan', title: 'PAN card', scope: 'personal' as const, onlyMe: false, number: 'ABCPE1234F', files: [] };
+    const id = store().saveDocument({ ...paper, ownerId: me });
+    expect(ids(me)?.pan).toBe('ABCPE1234F');
+
+    store().saveDocument({ ...paper, id, ownerId: nani.value });
+    expect(ids(nani.value)?.pan).toBe('ABCPE1234F');
+    expect(ids(me)?.pan).toBeUndefined();
+  });
+
+  it('…but not a number that is the first person’s own all the same', () => {
+    const me = viewer();
+    const nani = store().saveMember({ kind: 'profile', fullName: 'Nani Khurana', ids: {} });
+    if (!nani.ok) throw new Error('no Nani');
+    const pan = () => family().members.find((m) => m.id === me)?.ids.pan;
+    const paper = { templateId: 'pan', title: 'PAN card', scope: 'personal' as const, onlyMe: false, number: 'ABCPE1234F', files: [] };
+    // Saved twice, as papers could be before the one-per-person rule: the other one still says so.
+    const twice = store().saveDocument({ ...paper, ownerId: me });
+    store().saveDocument({ ...paper, ownerId: me });
+    store().saveDocument({ ...paper, id: twice, ownerId: nani.value });
+    expect(pan()).toBe('ABCPE1234F');
+  });
+
   it('repairs a number an older version copied from an "Only me" paper (report M7)', () => {
     const me = viewer();
     const file = { id: 'f1', name: 'a.jpg', mime: 'image/jpeg', size: 1000, kind: 'image' as const };

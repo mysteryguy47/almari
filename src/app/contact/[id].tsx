@@ -45,7 +45,8 @@ export default function ContactScreen() {
   const checks = { name: checkRequiredText(name, 'Name', 60), phone: checkRequiredText(phone.replace('+91', ''), 'Number', 20) };
   const save = () => {
     setTried(true);
-    if (checks.name.level === 'error' || checks.phone.level === 'error') return;
+    const problem = [checks.name, checks.phone].find((x) => x.level === 'error');
+    if (problem) return toast(problem.message ?? 'Something is missing', { tone: 'warn' });
     saveContact({ id: c?.id, name: name.trim(), role: role.trim() || 'Other', phone: phone.trim(), notes: notes.trim() || undefined });
     toast('Number saved', { tone: 'success' });
     leave.allow();

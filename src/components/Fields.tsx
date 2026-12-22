@@ -114,9 +114,22 @@ export function TextField({
   );
 }
 
+/** What the date boxes hold when it is not a whole, real date: why not, and what was typed so far. */
+export interface HalfDate {
+  why: string;
+  typed: [d: string, m: string, y: string];
+}
+
+function dateBoxes(value: string | undefined): HalfDate['typed'] {
+  const date = parseISODate(value);
+  if (date) return [String(date.d), String(date.m), String(date.y)];
+  const year = parseDob(value)?.year;
+  return ['', '', year ? String(year) : ''];
+}
+
 /** Day / month / year boxes. Easier than a calendar for elders, and allows year-only birth dates. */
 export function DateField({
-  label, value, onChange, allowYearOnly, past, onProblem, helper, required, testID,
+  label, value, onChange, allowYearOnly, past, half, onHalf, helper, required, testID,
 }: {
   label: string;
   value: string | undefined;
@@ -124,37 +137,40 @@ export function DateField({
   allowYearOnly?: boolean;
   /** A date that cannot be ahead of today, like a birth date. */
   past?: boolean;
-  /** Told when the boxes hold something that is not a date yet, so the form can stop before saving. */
-  onProblem?: (problem: string | undefined) => void;
+  /**
+   * What was typed here before the boxes were put away (More closed), when it was not a whole date:
+   * the form keeps it, so it is still there when they come back.
+   */
+  half?: HalfDate;
+  /** Told when the boxes hold something that is not a date yet, so the form can stop and say so before saving. */
+  onHalf?: (half: HalfDate | undefined) => void;
   helper?: string;
+  /** Empty boxes are not an answer. */
   required?: boolean;
   testID?: string;
 }) {
   const { palette, textScale } = useTheme();
   const [focus, setFocus] = useState<string>();
-  const initial = parseISODate(value);
-  const yearOnly = !initial ? parseDob(value)?.year : undefined;
-  const [d, setD] = useState(initial ? String(initial.d) : '');
-  const [m, setM] = useState(initial ? String(initial.m) : '');
-  const [y, setY] = useState(initial ? String(initial.y) : yearOnly ? String(yearOnly) : '');
-
-  const [problem, setProblem] = useState<string>();
+  const [[d, m, y], setBoxes] = useState<HalfDate['typed']>(() => half?.typed ?? dateBoxes(value));
   const monthBox = useRef<ComponentRef<typeof TextInput>>(null);
   const yearBox = useRef<ComponentRef<typeof TextInput>>(null);
 
+  const notWhole = allowYearOnly ? 'Add the full date, or only the year' : 'Add the day, month and year';
+  const look = (boxes: HalfDate['typed']) => {
+    const read = readDateBoxes(...boxes, { allowYearOnly, past });
+    return { ...read, unfinished: !!read.partial || (!!required && !read.value && !read.problem) };
+  };
+  const { problem, unfinished } = look([d, m, y]);
+
   const update = (nd: string, nm: string, ny: string) => {
-    setD(nd);
-    setM(nm);
-    setY(ny);
+    setBoxes([nd, nm, ny]);
     // An impossible or future date is never quietly dropped: the field says why, and the form can stop.
-    const read = readDateBoxes(nd, nm, ny, { allowYearOnly, past });
-    const why = read.problem ?? (read.partial ? (allowYearOnly ? 'Add the full date, or only the year' : 'Add the day, month and year') : undefined);
-    setProblem(read.problem);
-    onProblem?.(why);
+    const read = look([nd, nm, ny]);
+    const why = read.problem ?? (read.unfinished ? notWhole : undefined);
+    onHalf?.(why ? { why, typed: [nd, nm, ny] } : undefined);
     onChange(read.value);
   };
 
-  const partial = (d || m || y) && !value && !problem;
   /**
    * Typing moves on by itself: two digits (or one that cannot start a longer
    * day or month, like 5), or a "/" or ".", go to the next box. A whole date
@@ -209,7 +225,7 @@ export function DateField({
         {box(d, 'd', undefined, 'DD', 64, 'day')}
         {box(m, 'm', monthBox, 'MM', 64, 'month')}
         {box(y, 'y', yearBox, 'YYYY', 92, 'year')}
-        {value || d || m || y ? (
+        {d || m || y ? (
           <Pressable onPress={() => update('', '', '')} accessibilityRole="button" accessibilityLabel={`Clear ${label}`} hitSlop={10}>
             <Icon name="X" size={18} color="ink3" />
           </Pressable>
@@ -217,8 +233,8 @@ export function DateField({
       </View>
       {problem ? (
         <T variant="small" color="sindoor" testID={testID ? `${testID}-problem` : undefined}>{problem}</T>
-      ) : partial ? (
-        <T variant="small" color="haldi">{allowYearOnly ? 'Add the full date, or only the year' : 'Add the day, month and year'}</T>
+      ) : unfinished ? (
+        <T variant="small" color="haldi">{notWhole}</T>
       ) : helper ? (
         <T variant="small" color="ink3">{helper}</T>
       ) : null}

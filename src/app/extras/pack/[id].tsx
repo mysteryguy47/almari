@@ -25,7 +25,7 @@ export default function PackScreen() {
   const pack = getPack(id);
   const [personId, setPersonId] = useState(ctx?.viewerId ?? '');
   const [busy, setBusy] = useState(false);
-  const [made, setMade] = useState<{ personId: string; bytes: Uint8Array; name: string; count: number }>();
+  const [made, setMade] = useState<{ key: string; bytes: Uint8Array; name: string; count: number }>();
 
   const evaluation = useMemo(
     () => (ctx && pack ? evaluatePack(pack, ctx.family, ctx.viewerId, personId) : null),
@@ -38,7 +38,9 @@ export default function PackScreen() {
   const people = family.members.filter((m) => m.status !== 'memorial' && !m.isPet);
   const docs = packDocuments(evaluation.results);
 
-  const ready = made && made.personId === personId ? made : undefined;
+  // A paper added from this list, or changed since, is not in the PDF made before it: make it again.
+  const key = [personId, ...docs.map((d) => `${d.id} ${d.updatedAt}`)].join();
+  const ready = made?.key === key ? made : undefined;
 
   const share = async () => {
     if (!ready) return;
@@ -59,7 +61,7 @@ export default function PackScreen() {
       }, pdfFonts);
       // Letters of any script stay in the file name (सरला, not "-").
       const name = `${pack.name}-${displayName(person)}`.replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() + '.pdf';
-      setMade({ personId, bytes, name, count: docs.length });
+      setMade({ key, bytes, name, count: docs.length });
       toast(`${pack.name} PDF ready: ${docs.length} papers`, { tone: 'success' });
     } catch (e) {
       toast(`Could not make the PDF: ${(e as Error).message}`, { tone: 'warn' });

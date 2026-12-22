@@ -19,14 +19,14 @@ import { ValueRow } from '@/components/Secret';
 import { T } from '@/components/Text';
 import { canSee, findMember, visibleTo } from '@/domain/access';
 import { formatDate } from '@/domain/dates';
-import { ACCOUNT_TYPE_LABELS, bankCredentials, bankFromIfsc, CARD_TYPE_LABELS, cleanCredentials, maskTail, shareAccountText } from '@/domain/money';
+import { ACCOUNT_TYPE_LABELS, bankCredentials, CARD_TYPE_LABELS, cleanCredentials, maskTail, shareAccountText } from '@/domain/money';
 import { ACCOUNT_TEMPLATES } from '@/domain/templates';
 import type { BankAccountType, Credential } from '@/domain/types';
 import { mainFiles } from '@/domain/versions';
 import { checkIfsc, checkPhone, checkRequiredText, compactUpper, digitsOnly, OK } from '@/domain/validation';
 import { shareText } from '@/lib/device';
 import { ACCOUNT_TYPES } from '@/lib/options';
-import { lookupIfsc } from '@/lib/ifsc';
+import { useIfscFill } from '@/lib/ifsc-fill';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
@@ -61,7 +61,7 @@ export default function BankAccountScreen() {
   const [onlyMe, setOnlyMe] = useState(a?.onlyMe ?? false);
   const [tried, setTried] = useState(false);
   const saveAnyway = useSaveAnyway();
-  const [ifscInfo, setIfscInfo] = useState<{ status: 'looking' | 'unknown' | 'offline' } | { status: 'found'; text: string }>();
+  const { info: ifscInfo, onIfsc } = useIfscFill({ saved: a, setBank, setBranch });
   const leave = useLeaveGuard(
     { ownerId, bank, type, accountNumber, ifsc, branch, holder, customerId, credentials, registeredMobile, nominee, upiIds, notes, onlyMe },
     editing,
@@ -159,23 +159,6 @@ export default function BankAccountScreen() {
     number: digitsOnly(accountNumber).length >= 6 ? OK : ({ level: 'error', message: 'Add the account number' } as const),
     ifsc: checkIfsc(ifsc),
   };
-  const onIfsc = (value: string) => {
-    setIfsc(value);
-    const name = bankFromIfsc(value);
-    if (name && !bank.trim()) setBank(name);
-    const code = value.replace(/\s/g, '').toUpperCase();
-    if (code.length === 11) {
-      setIfscInfo({ status: 'looking' });
-      lookupIfsc(code).then((r) => {
-        if (r.status !== 'found') return setIfscInfo({ status: r.status });
-        setIfscInfo({ status: 'found', text: [r.info.bank, r.info.branch, r.info.city].filter(Boolean).join(' · ') });
-        if (!bank.trim() || bank.trim() === name) setBank(r.info.bank);
-        setBranch((current) => current.trim() || r.info.branch);
-      });
-    } else {
-      setIfscInfo(undefined);
-    }
-  };
   const ifscHelper =
     ifscInfo?.status === 'looking' ? 'Looking up the branch…'
       : ifscInfo?.status === 'found' ? ifscInfo.text
@@ -186,10 +169,10 @@ export default function BankAccountScreen() {
   const shownHolder = holderEdited ? holder : ownerMember?.fullName ?? '';
   const save = () => {
     setTried(true);
-    if (checks.bank.level === 'error' || checks.number.level === 'error' || !ownerId) {
-      if (!ownerId) toast('Pick whose account it is', { tone: 'warn' });
-      return;
-    }
+    // The message sits by the field; the toast says it wherever the screen is scrolled.
+    const problem = [checks.number, checks.bank].find((x) => x.level === 'error');
+    if (problem) return toast(problem.message ?? 'Something is missing', { tone: 'warn' });
+    if (!ownerId) return toast('Pick whose account it is', { tone: 'warn' });
     saveAnyway.confirm([['IFSC', checks.ifsc], ['Registered mobile', checkPhone(registeredMobile)]], commit);
   };
 
@@ -228,7 +211,10 @@ export default function BankAccountScreen() {
       <TextField
         label="IFSC"
         value={ifsc}
-        onChangeText={onIfsc}
+        onChangeText={(v) => {
+          setIfsc(v);
+          onIfsc(v);
+        }}
         autoCapitalize="characters"
         check={checks.ifsc}
         helper={ifscHelper}

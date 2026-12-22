@@ -9,7 +9,7 @@ import { Chip } from '@/components/Bits';
 import { Button, ButtonRow } from '@/components/Button';
 import { Cropper } from '@/components/Cropper';
 import { DocThumb, useFileUrl } from '@/components/DocThumb';
-import { DateField, TextField, ToggleRow } from '@/components/Fields';
+import { DateField, TextField, ToggleRow, type HalfDate } from '@/components/Fields';
 import { Icon } from '@/components/Icon';
 import { Card, Screen, Section } from '@/components/Layout';
 import { useLeaveGuard } from '@/components/LeaveGuard';
@@ -23,6 +23,7 @@ import { displayName, findMember, visibleTo } from '@/domain/access';
 import { bankShortName } from '@/domain/banks';
 import { formatDate } from '@/domain/dates';
 import { extractFromText, suggestFor, type Suggestion } from '@/domain/extract';
+import { knownNumber, refill, sameWords, type NumberSource } from '@/domain/filled-in';
 import { maskTail } from '@/domain/money';
 import {
   getCategory, getTemplate, nameInSentence, scopeOfTemplate, versionLabelsFor, type CategoryId, type Template,
@@ -33,7 +34,7 @@ import {
   checkVoterId, fileKindOf, formatBytes, LIMITS, OK, type Check,
 } from '@/domain/validation';
 import { docVersions, existingUnique, MAX_PAGES, MAX_VERSIONS, versionFiles } from '@/domain/versions';
-import { findVehicle, formatPlate, vehicleDocTitle, vehiclesOf } from '@/domain/vehicles';
+import { findVehicle, vehicleDocTitle, vehiclesOf } from '@/domain/vehicles';
 import { initCrypto, randomKey, toB64 } from '@/lib/crypto';
 import { haptic } from '@/lib/device';
 import { askOnceForReminders } from '@/lib/notify';
@@ -172,18 +173,19 @@ export default function AddDocument() {
   const [accountId, setAccountId] = useState<string | undefined>(existing?.accountId ?? account?.id);
   const [title, setTitle] = useState(existing?.title ?? '');
   const [titleEdited, setTitleEdited] = useState(!!existing);
-  const initialNumber = existing?.number
-    ?? (template?.profileId && params.owner && ctx ? findMember(ctx.family, params.owner)?.ids[template.profileId] : undefined)
-    ?? (template?.perAccount && account ? account.accountNumber : undefined)
-    ?? (template?.number?.kind === 'vehicle' && ctx && params.vehicle ? findVehicle(ctx.family, params.vehicle)?.number : undefined)
-    ?? '';
+  /** What the number can be filled in from. A paper saved before keeps its number when it goes to someone else: it is the paper's own. */
+  const source: NumberSource = { template, ownerId: existing || ownerId === FAMILY ? undefined : ownerId, accountId, vehicleId };
+  const filledNumber = ctx ? knownNumber(ctx.family, source) : '';
+  const [initialNumber] = useState(existing?.number ?? filledNumber);
   const [number, setNumber] = useState(initialNumber);
   const [issueDate, setIssueDate] = useState<string | undefined>(renew ? undefined : existing?.issueDate);
   const [expiryDate, setExpiryDate] = useState<string | undefined>(renew ? undefined : existing?.expiryDate);
-  const [dateProblem, setDateProblem] = useState<{ issue?: string; expiry?: string }>({});
+  // A date typed only halfway, kept while its boxes are put away (More closed).
+  const [halfDates, setHalfDates] = useState<{ issue?: HalfDate; expiry?: HalfDate }>({});
   const [original, setOriginal] = useState(existing?.original ?? '');
   const [nominee, setNominee] = useState(existing?.nominee ?? '');
-  const [ocr, setOcr] = useState<{ state: 'idle' | 'reading' | 'done' | 'failed'; suggestion?: Suggestion }>({ state: 'idle' });
+  // What was read belongs to the photo and the kind of paper it was read for (`of`).
+  const [photoRead, setPhotoRead] = useState<{ of: string; state: 'reading' | 'done' | 'failed'; suggestion?: Suggestion }>();
   const [dateKey, setDateKey] = useState(0);
   const [description, setDescription] = useState(existing?.description ?? '');
   const [onlyMe, setOnlyMe] = useState(existing?.onlyMe ?? false);
@@ -197,26 +199,34 @@ export default function AddDocument() {
   const [vehicleSheet, setVehicleSheet] = useState(false);
   const [moreOpen, setMoreOpen] = useState(!!existing && countFilled(existing.number, existing.issueDate, existing.expiryDate, existing.nominee, existing.original) > 0);
   // What Back would lose (re-test N27). Choices the screen makes itself are not counted: the kind of
-  // paper, whose it is (for a new one), a number filled in from the profile, the suggested title.
-  const autoNumber = template?.profileId && ctx && ownerId !== FAMILY ? findMember(ctx.family, ownerId)?.ids[template.profileId] ?? '' : '';
+  // paper, whose it is (for a new one), a number the form filled in, the suggested title.
   const leave = useLeaveGuard({
     files: slots.map((s) => (s.kind === 'saved' ? s.ref : s.id)),
     coming: coming.waiting || undefined,
     title: titleEdited ? title : '',
-    number: number.trim() === initialNumber.trim() || number.trim() === autoNumber.trim() ? '' : number,
-    issueDate, expiryDate, original, nominee, description, onlyMe, versionLabel,
+    number: sameWords(number, initialNumber) || sameWords(number, filledNumber) ? '' : number,
+    issueDate, expiryDate, halfDates, original, nominee, description, onlyMe, versionLabel,
     ...(existing ? { ownerId, vehicleId, accountId } : {}),
   });
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
   const members = family.members.filter((m) => m.status !== 'memorial');
-  // The number filled in from a person's profile (PAN, Aadhaar…) belongs to that person:
-  // choosing someone else swaps it for theirs, or clears it. A number typed by hand stays.
-  const knownNumber = (who: string) => (template?.profileId && who !== FAMILY ? findMember(family, who)?.ids[template.profileId] : undefined) ?? '';
+  // The number the form filled in goes with what it came from (the person, the account, the vehicle, the kind of paper).
+  const follow = (next: Partial<NumberSource>, now = family) => setNumber((n) => refill(n, filledNumber, knownNumber(now, { ...source, ...next })));
   const changeOwner = (next: string) => {
-    if (!existing && template?.profileId && number.trim() === knownNumber(ownerId).trim()) setNumber(knownNumber(next));
+    if (next === ownerId) return;
+    follow({ ownerId: existing || next === FAMILY ? undefined : next, accountId: undefined });
+    setAccountId(undefined); // the account is that person's
     setOwnerId(next);
+  };
+  const pickAccount = (next: string | undefined) => {
+    follow({ accountId: next });
+    setAccountId(next);
+  };
+  const pickVehicle = (next: string | undefined, now = family) => {
+    follow({ vehicleId: next }, now);
+    setVehicleId(next);
   };
 
   if (!template) {
@@ -230,8 +240,7 @@ export default function AddDocument() {
             const who = scopeOfTemplate(t) === 'common' ? FAMILY : ownerId === FAMILY ? params.owner ?? viewerId : ownerId;
             setOwnerId(who);
             // The profile already knows this number (PAN, Aadhaar): fill it in.
-            const known = t.profileId && who !== FAMILY ? findMember(family, who)?.ids[t.profileId] : undefined;
-            if (known && !number.trim()) setNumber(known);
+            follow({ template: t, ownerId: who === FAMILY ? undefined : who });
           }}
         />
         {leave.sheet}
@@ -277,16 +286,19 @@ export default function AddDocument() {
   };
 
   const firstImage = slots.find(isImageSlot);
+  const readOf = firstImage ? `${slotId(firstImage)} ${template.id}` : '';
+  const ocr = photoRead?.of === readOf ? photoRead : undefined;
   const readPhoto = async () => {
     if (!firstImage) return;
-    setOcr({ state: 'reading' });
+    const now = (state: 'done' | 'failed', suggestion?: Suggestion) => setPhotoRead((r) => (r?.of === readOf ? { of: readOf, state, suggestion } : r));
+    setPhotoRead({ of: readOf, state: 'reading' });
     try {
       const uri = firstImage.kind === 'new' ? firstImage.picked.uri : await fileUrl(firstImage.ref);
       const result = uri ? await recognize(uri) : null;
-      if (!result) return setOcr({ state: 'failed' });
-      setOcr({ state: 'done', suggestion: suggestFor(template.number?.kind, extractFromText(result.text), !!template.expiry) });
+      if (!result) return now('failed');
+      now('done', suggestFor(template.number?.kind, extractFromText(result.text), !!template.expiry));
     } catch {
-      setOcr({ state: 'failed' });
+      now('failed');
     }
   };
 
@@ -406,7 +418,12 @@ export default function AddDocument() {
     if (checks.files.level === 'error') setFileError(undefined);
     const problem = [checks.files, checks.title, checks.description].find((c) => c.level === 'error');
     if (problem) return toast(problem.message ?? 'Something is missing', { tone: 'warn' });
-    if (dateProblem.issue || dateProblem.expiry) return setMoreOpen(true);
+    // A date typed halfway: say so, and show it. Only a date this kind of paper has: another kind's boxes are not on the page.
+    const half = (template.issueDate && halfDates.issue && `Issued on: ${halfDates.issue.why}`) || (template.expiry && halfDates.expiry && `${template.expiry.label}: ${halfDates.expiry.why}`);
+    if (half) {
+      setMoreOpen(true);
+      return toast(half, { tone: 'warn' });
+    }
     if (editingClash && twin) {
       return toast(`${owner ? `${displayName(owner)} already has` : 'There is already'} ${nameInSentence(template.name)} saved. Open it and add this as a version.`, { tone: 'warn' });
     }
@@ -417,6 +434,13 @@ export default function AddDocument() {
 
   const commit = async () => {
     setSaving(true);
+    // A new paper keeps only what its kind asks for. A date typed for a rent agreement, before it was
+    // changed to a certificate, was saved out of sight and reminded everyone (23 Dec 2026).
+    const keep = {
+      number: existing || template.number ? number.trim() || undefined : undefined,
+      issueDate: existing || template.issueDate ? issueDate : undefined,
+      expiryDate: existing || template.expiry ? expiryDate : undefined,
+    };
     try {
       const pages = await storeSlots(editVersion);
       // Editing one version's pages leaves the other versions as they are.
@@ -430,23 +454,23 @@ export default function AddDocument() {
         scope: effectiveOwner ? 'personal' : 'common',
         ownerId: effectiveOwner,
         onlyMe: effectiveOwner === viewerId ? onlyMe : false,
-        number: number.trim() || undefined,
-        issueDate,
-        expiryDate,
+        ...keep,
         original: original.trim() || undefined,
         nominee: template.nominee ? nominee.trim() || undefined : undefined,
-        vehicleId: template.perVehicle ? vehicle?.id : undefined,
-        accountId: template.perAccount ? linkedAccount?.id : undefined,
+        // As picked, or as it was: an account only its owner can see, or a deleted vehicle, is not
+        // offered here, and saving another change must not take the paper out of it.
+        vehicleId: template.perVehicle ? vehicleId : undefined,
+        accountId: template.perAccount ? accountId : undefined,
         files,
       });
       haptic.success();
-      const renewedLine = expiryDate ? 'Renewed. The reminder starts again.' : 'Renewed. Add its new date under More to get a reminder.';
+      const renewedLine = keep.expiryDate ? 'Renewed. The reminder starts again.' : 'Renewed. Add its new date under More to get a reminder.';
       toast(existing ? (renew ? renewedLine : 'Saved') : 'Saved. Safe in the almari.', { tone: 'success' });
       leave.allow();
       router.replace(`/doc/${id}`);
       forgetPickedCopies();
       // A date that will remind them: the moment to ask for notifications, once.
-      if (expiryDate && !family.isSample) void askOnceForReminders();
+      if (keep.expiryDate && !family.isSample) void askOnceForReminders();
     } catch {
       toast('Could not save the file. Is the phone out of space?', { tone: 'warn' });
     } finally {
@@ -554,7 +578,7 @@ export default function AddDocument() {
                 <Icon name="ChevronRight" size={16} color="accent" />
               </Pressable>
               {template.perVehicle ? (
-                <Pressable onPress={() => setVehicleId(undefined)} accessibilityRole="button" style={[styles.link, tap]} testID="other-vehicle">
+                <Pressable onPress={() => pickVehicle(undefined)} accessibilityRole="button" style={[styles.link, tap]} testID="other-vehicle">
                   <T variant="smallStrong" color="accent">It is another vehicle’s</T>
                 </Pressable>
               ) : null}
@@ -580,7 +604,14 @@ export default function AddDocument() {
       testID="doc-new"
     >
       {!existing ? (
-        <Pressable onPress={() => setTemplate(undefined)} accessibilityRole="button" style={styles.change}>
+        <Pressable
+          onPress={() => {
+            follow({ template: undefined });
+            setTemplate(undefined);
+          }}
+          accessibilityRole="button"
+          style={styles.change}
+        >
           <DocMark templateId={template.id} size={36} />
           <T variant="smallStrong" color="accent" style={styles.shrink}>Change what you are adding</T>
         </Pressable>
@@ -594,8 +625,7 @@ export default function AddDocument() {
               return (
                 <VehicleChip key={v.id} name={v.name} number={v.number} selected={on} onPress={() => {
                   haptic.tap();
-                  setVehicleId(on ? undefined : v.id);
-                  if (!on && template.number?.kind === 'vehicle' && !number.trim() && v.number) setNumber(formatPlate(v.number));
+                  pickVehicle(on ? undefined : v.id);
                 }} testID={`pick-vehicle-${v.id}`} />
               );
             })}
@@ -612,10 +642,7 @@ export default function AddDocument() {
 
       {!common ? (
         <Section title="For whom" required>
-          <MemberPicker members={members} value={[ownerId]} onChange={(v) => {
-            changeOwner(v[0] ?? viewerId);
-            if (template.perAccount) setAccountId(undefined);
-          }} allowFamily={template.id === 'custom'} testID="owner" />
+          <MemberPicker members={members} value={[ownerId]} onChange={(v) => changeOwner(v[0] ?? viewerId)} allowFamily={template.id === 'custom'} testID="owner" />
         </Section>
       ) : null}
 
@@ -629,8 +656,7 @@ export default function AddDocument() {
                   key={a.id}
                   onPress={() => {
                     haptic.tap();
-                    setAccountId(on ? undefined : a.id);
-                    if (!on && !number.trim()) setNumber(a.accountNumber);
+                    pickAccount(on ? undefined : a.id);
                   }}
                   accessibilityRole="radio"
                   accessibilityState={{ selected: on }}
@@ -690,29 +716,29 @@ export default function AddDocument() {
           {OCR_AVAILABLE ? (
             <>
               <Button
-                label={ocr.state === 'reading' ? 'Reading the photo…' : template.number ? 'Read the number from the photo' : 'Read the dates from the photo'}
+                label={ocr?.state === 'reading' ? 'Reading the photo…' : template.number ? 'Read the number from the photo' : 'Read the dates from the photo'}
                 icon="ScanLine"
                 variant="secondary"
                 size="md"
-                loading={ocr.state === 'reading'}
+                loading={ocr?.state === 'reading'}
                 onPress={readPhoto}
                 testID="ocr-read"
               />
-              {ocr.state === 'done' && ocr.suggestion ? (
+              {ocr?.state === 'done' && ocr.suggestion ? (
                 <View style={styles.ocrFound}>
                   {ocr.suggestion.number ? (
                     <Chip testID="ocr-use-number" icon="Check" label={`Use ${ocr.suggestion.number}`} onPress={() => { setNumber(ocr.suggestion?.number ?? ''); setMoreOpen(true); }} />
                   ) : null}
                   {ocr.suggestion.expiryDate && template.expiry ? (
-                    <Chip testID="ocr-use-expiry" icon="Check" label={`${template.expiry.label} ${formatDate(ocr.suggestion.expiryDate)}`} onPress={() => { setExpiryDate(ocr.suggestion?.expiryDate); setDateKey((k) => k + 1); setDateProblem({}); setMoreOpen(true); }} />
+                    <Chip testID="ocr-use-expiry" icon="Check" label={`${template.expiry.label} ${formatDate(ocr.suggestion.expiryDate)}`} onPress={() => { setExpiryDate(ocr.suggestion?.expiryDate); setDateKey((k) => k + 1); setHalfDates((x) => ({ ...x, expiry: undefined })); setMoreOpen(true); }} />
                   ) : null}
                   {ocr.suggestion.issueDate && template.issueDate ? (
-                    <Chip icon="Check" label={`Issued ${formatDate(ocr.suggestion.issueDate)}`} onPress={() => { setIssueDate(ocr.suggestion?.issueDate); setDateKey((k) => k + 1); setDateProblem({}); setMoreOpen(true); }} />
+                    <Chip icon="Check" label={`Issued ${formatDate(ocr.suggestion.issueDate)}`} onPress={() => { setIssueDate(ocr.suggestion?.issueDate); setDateKey((k) => k + 1); setHalfDates((x) => ({ ...x, issue: undefined })); setMoreOpen(true); }} />
                   ) : null}
                   {!ocr.suggestion.number && !ocr.suggestion.expiryDate ? <T variant="small" color="ink2">No number found. A sharper, straight photo helps, or type it in.</T> : null}
                 </View>
               ) : null}
-              {ocr.state === 'failed' ? <T variant="small" color="sindoor">Could not read the photo. Type the number in.</T> : null}
+              {ocr?.state === 'failed' ? <T variant="small" color="sindoor">Could not read the photo. Type the number in.</T> : null}
               <T variant="small" color="ink3">Read on this device. Check what it finds before saving.</T>
             </>
           ) : (
@@ -736,18 +762,19 @@ export default function AddDocument() {
             keyboardType={template.number.kind === 'aadhaar' || template.perAccount ? 'number-pad' : undefined}
             autoCapitalize={template.number.kind && template.number.kind !== 'aadhaar' ? 'characters' : 'none'}
             check={checks.number}
-            helper={template.profileId ? `Also fills ${owner && owner.id !== viewerId ? `${displayName(owner)}’s` : 'your'} profile` : linkedAccount ? `From the ${bankShortName(linkedAccount.bank)} account` : undefined}
+            helper={template.profileId ? `Also fills ${owner && owner.id !== viewerId ? `${displayName(owner)}’s` : 'your'} profile` : linkedAccount && sameWords(number, linkedAccount.accountNumber) ? `From the ${bankShortName(linkedAccount.bank)} account` : undefined}
             testID="doc-number"
           />
         ) : null}
-        {template.issueDate ? <DateField key={`issue-${dateKey}`} label="Issued on" value={issueDate} onChange={setIssueDate} past onProblem={(p) => setDateProblem((x) => ({ ...x, issue: p }))} testID="doc-issue" /> : null}
+        {template.issueDate ? <DateField key={`issue-${dateKey}`} label="Issued on" value={issueDate} onChange={setIssueDate} past half={halfDates.issue} onHalf={(h) => setHalfDates((x) => ({ ...x, issue: h }))} testID="doc-issue" /> : null}
         {template.expiry ? (
           <DateField
             key={`expiry-${dateKey}`}
             label={template.expiry.label}
             value={expiryDate}
             onChange={setExpiryDate}
-            onProblem={(p) => setDateProblem((x) => ({ ...x, expiry: p }))}
+            half={halfDates.expiry}
+            onHalf={(h) => setHalfDates((x) => ({ ...x, expiry: h }))}
             helper={template.expiry.rule?.months ? 'Reminders 9 and 3 months before, for visa rules' : 'Reminders 30, 7 and 1 day before'}
             testID="doc-expiry"
           />
@@ -771,12 +798,9 @@ export default function AddDocument() {
         onClose={() => setVehicleSheet(false)}
         family={family}
         onSaved={(id) => {
-          setVehicleId(id);
           // The vehicle was saved a moment ago: read it from the store, not from this render.
           const s = useApp.getState();
-          const fresh = s.session.familyId ? s.families[s.session.familyId] : undefined;
-          const v = fresh ? findVehicle(fresh, id) : undefined;
-          if (template.number?.kind === 'vehicle' && !number.trim() && v?.number) setNumber(formatPlate(v.number));
+          pickVehicle(id, s.session.familyId ? s.families[s.session.familyId] : family);
         }}
       />
       {saveAnyway.sheet}

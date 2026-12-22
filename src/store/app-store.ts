@@ -774,6 +774,13 @@ export const useApp = create<AppState>()(
               if (shared && number) owner.ids[kind] = number;
               else if (!shared && wasShared && owner.ids[kind] === wasShared) delete owner.ids[kind];
             }
+            // Saved under the wrong person and then moved: its number leaves the first one's profile too.
+            // It stayed there (23 Dec 2026), and was filled into their own paper when that was added.
+            const first = before?.ownerId !== input.ownerId ? findMember(family, before?.ownerId) : undefined;
+            if (kind && wasShared && first?.ids[kind] === wasShared) {
+              const another = family.documents.some((d) => !d.deletedAt && d.ownerId === first.id && d.number === wasShared && getTemplate(d.templateId).profileId === kind);
+              if (!another) delete first.ids[kind];
+            }
             log(family, viewer, result.created ? 'added' : 'changed', `${result.created ? 'added' : 'updated'} ${shownName(family, saved, input.title, 'a private paper')}`);
           });
           return id;

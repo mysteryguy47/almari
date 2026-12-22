@@ -33,7 +33,8 @@ export default function FormExport() {
     doc?.templateId === 'signature' ? 'sign-140x60-20' : doc?.templateId?.includes('photo') ? 'photo-200x230-50' : 'doc-200',
   );
   const [custom, setCustom] = useState({ width: '', height: '', kb: '' });
-  const [result, setResult] = useState<ExportResult>();
+  /** What was made, and for which photo and size: change either, and it is made again (before, it went on claiming to fit the new limit). */
+  const [made, setMade] = useState<{ key: string; out: ExportResult }>();
   const [busy, setBusy] = useState(false);
   const [cropOpen, setCropOpen] = useState(false);
   const [cropped, setCropped] = useState<Edited>();
@@ -55,12 +56,13 @@ export default function FormExport() {
       : EXPORT_PRESETS.find((p) => p.id === presetId);
 
   const source = cropped?.uri ?? url;
+  const key = JSON.stringify([source, target]);
+  const result = made?.key === key ? made.out : undefined;
   const make = async () => {
     if (!source || !target) return;
     setBusy(true);
-    setResult(undefined);
     try {
-      setResult(await exportForForm(source, target));
+      setMade({ key, out: await exportForForm(source, target) });
     } catch (e) {
       toast(`Could not resize: ${(e as Error).message}`, { tone: 'warn' });
     } finally {
@@ -85,7 +87,7 @@ export default function FormExport() {
           <View style={styles.cropButtons}>
             <Button label={cropped ? 'Crop again' : 'Crop'} icon="Crop" variant="secondary" size="md" full={false} onPress={() => setCropOpen(true)} disabled={!url} testID="export-crop" />
             {cropped ? <Button label="Share" icon="Share2" variant="ghost" size="md" full={false} onPress={() => void shareResult(cropped, cropped.name, 'image/jpeg')} testID="export-share-crop" /> : null}
-            {cropped ? <Button label="Undo" variant="ghost" size="md" full={false} onPress={() => { setCropped(undefined); setResult(undefined); }} testID="export-uncrop" /> : null}
+            {cropped ? <Button label="Undo" variant="ghost" size="md" full={false} onPress={() => setCropped(undefined)} testID="export-uncrop" /> : null}
           </View>
         </View>
       </Card>
@@ -100,14 +102,13 @@ export default function FormExport() {
           if (!r) return;
           haptic.success();
           setCropped(r);
-          setResult(undefined);
         }}
         testID="cropper"
       />
       <Section title="The form asks for">
         <View style={styles.chips}>
-          {EXPORT_PRESETS.map((p) => <Chip key={p.id} testID={`preset-${p.id}`} label={p.label} selected={presetId === p.id} onPress={() => { setPresetId(p.id); setResult(undefined); }} />)}
-          <Chip label="Something else" testID="preset-custom" selected={presetId === 'custom'} onPress={() => { setPresetId('custom'); setResult(undefined); }} />
+          {EXPORT_PRESETS.map((p) => <Chip key={p.id} testID={`preset-${p.id}`} label={p.label} selected={presetId === p.id} onPress={() => setPresetId(p.id)} />)}
+          <Chip label="Something else" testID="preset-custom" selected={presetId === 'custom'} onPress={() => setPresetId('custom')} />
         </View>
       </Section>
       {presetId === 'custom' ? (

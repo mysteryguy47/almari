@@ -24,7 +24,7 @@ import {
 } from '@/domain/money';
 import { nextMonthlyDate } from '@/domain/reminders';
 import type { CardNetwork, CardType } from '@/domain/types';
-import { checkCardExpiry, checkCardNumber, checkDayOfMonth, checkRequiredText, digitsOnly } from '@/domain/validation';
+import { checkCardExpiry, checkCardNumber, checkDayOfMonth, checkRequiredText, digitsOnly, OK } from '@/domain/validation';
 import { shareText } from '@/lib/device';
 import { CARD_TYPES } from '@/lib/options';
 import { ensureReauth } from '@/lib/reauth';
@@ -79,7 +79,8 @@ export default function CardScreen() {
   if (id !== 'new' && (!c || c.deletedAt || !canSee(family, viewerId, c))) return <Screen title="Card"><NotFound /></Screen>;
 
   if (!editing && c) {
-    const account = c.linkedAccountId ? family.bankAccounts.find((a) => a.id === c.linkedAccountId && !a.deletedAt) : undefined;
+    // An account marked Only me stays its owner's: the others do not read its bank and last digits off the card.
+    const account = c.linkedAccountId ? family.bankAccounts.find((a) => a.id === c.linkedAccountId && !a.deletedAt && canSee(family, viewerId, a)) : undefined;
     const due = c.type === 'credit' && c.dueDay ? nextMonthlyDate(c.dueDay) : undefined;
     const dueIn = due ? daysUntil(due) : null;
     const isOwner = c.ownerId === viewerId;
@@ -158,13 +159,20 @@ export default function CardScreen() {
   }
 
   const ownerAccounts = visibleTo(family, viewerId, family.bankAccounts).filter((a) => a.ownerId === ownerId);
+  const credit = type === 'credit';
   const shownName = nameEdited ? nameOnCard : (findMember(family, ownerId)?.fullName ?? '').toUpperCase();
   const checks = {
     bank: checkRequiredText(bank, 'Bank', 60),
     number: checkCardNumber(number),
     expiry: checkCardExpiry(expiry),
-    statement: checkDayOfMonth(statementDay ? Number(statementDay) : undefined, 'Statement day'),
-    due: checkDayOfMonth(dueDay ? Number(dueDay) : undefined, 'Due day'),
+    // Bill days and a limit are asked of a credit card only: on another card they neither stop the save nor are kept.
+    statement: credit && statementDay ? checkDayOfMonth(Number(statementDay), 'Statement day') : OK,
+    due: credit && dueDay ? checkDayOfMonth(Number(dueDay), 'Due day') : OK,
+  };
+  const changeOwner = (next: string | undefined) => {
+    // The linked account is the owner's: someone else's card is not drawn on it.
+    if (next !== ownerId) setLinkedAccountId(next === c?.ownerId ? c?.linkedAccountId : undefined);
+    setOwnerId(next);
   };
   const onNumber = (value: string) => {
     const digits = digitsOnly(value).slice(0, 19);
@@ -177,11 +185,10 @@ export default function CardScreen() {
   };
   const save = () => {
     setTried(true);
-    const blocking = [checks.bank, checks.number, checks.statement, checks.due].some((x) => x.level === 'error');
-    if (blocking || !ownerId) {
-      if (!ownerId) toast('Pick whose card it is', { tone: 'warn' });
-      return;
-    }
+    // The message sits by the field; the toast says it wherever the screen is scrolled.
+    const problem = [checks.bank, checks.number, checks.statement, checks.due].find((x) => x.level === 'error');
+    if (problem) return toast(problem.message ?? 'Something is missing', { tone: 'warn' });
+    if (!ownerId) return toast('Pick whose card it is', { tone: 'warn' });
     saveAnyway.confirm([['Card number', checks.number], ['Valid till', checks.expiry]], commit);
   };
 
@@ -190,9 +197,9 @@ export default function CardScreen() {
       id: c?.id, type, ownerId, bank: bank.trim(), nickname: nickname.trim() || undefined, nameOnCard: shownName.trim() || undefined,
       number: digitsOnly(number), network, expiry: expiry || undefined,
       linkedAccountId: type === 'debit' ? linkedAccountId : undefined,
-      creditLimit: creditLimit ? Number(digitsOnly(creditLimit)) : undefined,
-      statementDay: statementDay ? Number(statementDay) : undefined,
-      dueDay: dueDay ? Number(dueDay) : undefined,
+      creditLimit: credit && creditLimit ? Number(digitsOnly(creditLimit)) : undefined,
+      statementDay: credit && statementDay ? Number(statementDay) : undefined,
+      dueDay: credit && dueDay ? Number(dueDay) : undefined,
       cvv: showSecrets ? cvv || undefined : undefined, pin: showSecrets ? pin || undefined : undefined,
       onlyMe: ownerId === viewerId ? onlyMe : false,
     });
@@ -225,7 +232,7 @@ export default function CardScreen() {
       <T variant="small" color="ink2" style={styles.hint}>
         {type === 'credit' ? 'A credit card needs no bank account here. Add as many as you have, even several from one bank.' : 'A debit card can point to one of the owner’s accounts.'}
       </T>
-      <OwnerPicker family={family} value={ownerId} onChange={setOwnerId} />
+      <OwnerPicker family={family} value={ownerId} onChange={changeOwner} />
       <BankField label="Bank or issuer" value={bank} onChange={setBank} check={checks.bank} showCheck={tried} issuers testID="card-bank" />
       <TextField
         label="Card number"

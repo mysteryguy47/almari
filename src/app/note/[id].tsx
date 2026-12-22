@@ -59,7 +59,7 @@ export default function NoteScreen() {
   const check = checkRequiredText(title, 'Title', 60);
   const save = () => {
     setTried(true);
-    if (check.level === 'error') return;
+    if (check.level === 'error') return toast(check.message ?? 'Something is missing', { tone: 'warn' });
     const saved = saveNote({ id: n?.id, title: title.trim(), body, ownerId, onlyMe: ownerId === viewerId ? onlyMe : false });
     toast('Note saved', { tone: 'success' });
     if (n) setEditing(false);

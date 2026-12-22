@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { useSaveAnyway } from '@/components/SaveAnyway';
 import { Button } from '@/components/Button';
-import { ChipChoice, DateField, Segmented, TextField, ToggleRow } from '@/components/Fields';
+import { ChipChoice, DateField, Segmented, TextField, ToggleRow, type HalfDate } from '@/components/Fields';
 import { InviteActions, InviteSheet, inviteMessage } from '@/components/InviteShare';
 import { Card, goBack, Screen, Section } from '@/components/Layout';
 import { useLeaveGuard } from '@/components/LeaveGuard';
@@ -15,7 +15,7 @@ import { T } from '@/components/Text';
 import { ageFrom } from '@/domain/dates';
 import { checkRemoval, isAccountGone } from '@/domain/family-rules';
 import { ID_KINDS, ID_LABELS, type Gender, type IdKind, type MemberKind } from '@/domain/types';
-import { checkAadhaar, checkDrivingLicence, checkEmail, checkPan, checkPassport, checkPersonName, checkPhone, checkVoterId, type Check } from '@/domain/validation';
+import { checkAadhaar, checkDrivingLicence, checkEmail, checkPan, checkPassport, checkPersonName, checkPhone, checkVoterId, OK, type Check } from '@/domain/validation';
 import { BLOOD_GROUPS, GENDERS } from '@/lib/options';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
@@ -42,58 +42,68 @@ export default function MemberScreen() {
   const [relation, setRelation] = useState(m?.relation ?? '');
   const [gender, setGender] = useState<Gender | undefined>(m?.gender);
   const [dob, setDob] = useState<string | undefined>(m?.dob);
-  const [dobProblem, setDobProblem] = useState<string>();
+  const [halfDob, setHalfDob] = useState<HalfDate>();
   const [phone, setPhone] = useState(m?.phone ?? '');
   const [email, setEmail] = useState(m?.email ?? '');
   const [bloodGroup, setBloodGroup] = useState(m?.bloodGroup);
-  const [isPet, setIsPet] = useState(m?.isPet ?? false);
+  const [petTicked, setPetTicked] = useState(m?.isPet ?? false);
   const [ids, setIds] = useState<Partial<Record<IdKind, string>>>(m?.ids ?? {});
   const [emergency, setEmergency] = useState(m?.emergency ?? {});
+  const [moreOpen, setMoreOpen] = useState(!!m && countFilled(m.dob, m.gender, m.phone, m.bloodGroup) > 0);
   const [tried, setTried] = useState(false);
   const saveAnyway = useSaveAnyway();
   const [error, setError] = useState<string>();
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [invite, setInvite] = useState<{ link: string; name: string; email: string }>();
-  const leave = useLeaveGuard({ kind, fullName, relation, gender, dob, phone, email, bloodGroup, isPet, ids, emergency });
+  const leave = useLeaveGuard({ kind, fullName, relation, gender, dob, halfDob, phone, email, bloodGroup, petTicked, ids, emergency });
 
   if (!ctx) return <Redirect href="/" />;
   if (id !== 'new' && !m) return <Redirect href="/" />;
   const { family } = ctx;
   const accountLocked = !!m?.accountId; // a signed-in member's email is their login
 
+  // What the page asks follows these two. What it does not ask is neither checked nor saved: half an
+  // email typed before "No" stopped every save without a word, and "This is a pet", ticked before
+  // "Yes, with their email", kept the person as a pet with no invite (23 Dec 2026).
+  const isPet = kind === 'profile' && petTicked;
+  const asksEmail = kind === 'account' || !!m?.email;
+  const asksMore = !isPet;
+
   const age = ageFrom(dob);
   const checks = {
     name: checkPersonName(fullName),
-    email: kind === 'account' ? checkEmail(email, true) : checkEmail(email),
+    email: asksEmail ? checkEmail(email, kind === 'account') : OK,
   };
 
   const save = async () => {
     setTried(true);
     setError(undefined);
-    if (checks.name.level === 'error' || checks.email.level === 'error') return;
-    // The date sits under More, which may be closed: say what is wrong with it here too.
-    if (dobProblem) return toast(`Date of birth: ${dobProblem}`, { tone: 'warn' });
+    // The message sits by the field; the toast says it wherever the screen is scrolled.
+    const problem = [checks.name, checks.email].find((c) => c.level === 'error');
+    if (problem) return toast(problem.message ?? 'Something is missing', { tone: 'warn' });
+    if (asksMore && halfDob) {
+      setMoreOpen(true);
+      return toast(`Date of birth: ${halfDob.why}`, { tone: 'warn' });
+    }
     // Numbers saved before and left as they were are not asked about again: a stored typo (or the
     // sample family's made-up numbers) never blocks saving other changes.
     const changed = (k: IdKind) => (ids[k] ?? '').trim() !== (m?.ids?.[k] ?? '').trim();
-    saveAnyway.confirm(
-      [...ID_KINDS.filter(changed).map((k) => [ID_LABELS[k], ID_CHECKS[k](ids[k] ?? '')] as [string, Check]), ['Mobile', checkPhone(phone)], ['Email', checks.email]],
-      () => void commit(),
-    );
+    const numbers = asksMore ? [...ID_KINDS.filter(changed).map((k) => [ID_LABELS[k], ID_CHECKS[k](ids[k] ?? '')] as [string, Check]), ['Mobile', checkPhone(phone)] as [string, Check]] : [];
+    saveAnyway.confirm([...numbers, ['Email', checks.email]], () => void commit());
   };
 
   const commit = async () => {
+    const more = asksMore || m ? { gender, dob, phone: phone.trim() || undefined, bloodGroup, ids, emergency } : { ids: {}, emergency: {} };
     const result = saveMember({
-      id: m?.id, kind: isPet ? 'profile' : kind, accountId: m?.accountId, fullName: fullName.trim(), relation: relation.trim() || undefined,
-      gender, dob, phone: phone.trim() || undefined, email: email.trim() || undefined, bloodGroup, isPet,
-      ids, emergency,
+      id: m?.id, kind, accountId: m?.accountId, fullName: fullName.trim(), relation: relation.trim() || undefined,
+      email: asksEmail ? email.trim() || undefined : undefined, isPet, ...more,
     });
     if (!result.ok) return setError(result.error);
     leave.allow(); // saved: every way out from here is fine
     // Someone who will open the app gets an invite link (a new one if their email changed).
     // A family on this phone only has no server to make an invite on: that waits for cloud backup.
-    const needsInvite = !family.isSample && family.storage !== 'local' && kind === 'account' && !isPet && !m?.accountId && (!m?.inviteLink || m.email !== email.trim().toLowerCase());
+    const needsInvite = !family.isSample && family.storage !== 'local' && kind === 'account' && !m?.accountId && (!m?.inviteLink || m.email !== email.trim().toLowerCase());
     if (needsInvite) {
       setBusy(true);
       const made = await inviteMember(result.value);
@@ -104,7 +114,7 @@ export default function MemberScreen() {
       }
       return setInvite({ link: made.value, name: relation.trim() || fullName.trim().split(/\s+/)[0], email: email.trim().toLowerCase() });
     }
-    const later = !m && kind === 'account' && !isPet && family.storage === 'local' ? '. Invite them after cloud backup.' : '';
+    const later = !m && kind === 'account' && family.storage === 'local' ? '. Invite them after cloud backup.' : '';
     toast(m ? 'Saved' : `${fullName.trim()} added${later}`, { tone: 'success' });
     goBack();
   };
@@ -143,11 +153,11 @@ export default function MemberScreen() {
           />
         </Card>
       ) : null}
-      {kind === 'profile' && !m ? <ToggleRow title="This is a pet" subtitle="Vaccinations, registration, the vet’s number" value={isPet} onValueChange={setIsPet} /> : null}
+      {kind === 'profile' && !m ? <ToggleRow title="This is a pet" subtitle="Vaccinations, registration, the vet’s number" value={petTicked} onValueChange={setPetTicked} testID="member-pet" /> : null}
 
       <TextField label={isPet ? 'Name' : 'Full name, as on Aadhaar'} value={fullName} onChangeText={setFullName} autoCapitalize="words" required check={checks.name} showCheck={tried} testID="member-name" />
       <TextField label="What you call them (optional)" value={relation} onChangeText={setRelation} placeholder="Papa, Mummy, Dadi, Chotu" testID="member-relation" />
-      {kind === 'account' || m?.email ? (
+      {asksEmail ? (
         <TextField
           label="Email"
           value={email}
@@ -161,15 +171,16 @@ export default function MemberScreen() {
           testID="member-email"
         />
       ) : null}
-      {!isPet ? (
+      {asksMore ? (
         <>
           <More
             summary="Date of birth, gender, mobile, blood group"
             filled={countFilled(dob, gender, phone, bloodGroup)}
-            initiallyOpen={!!m && countFilled(m.dob, m.gender, m.phone, m.bloodGroup) > 0}
+            open={moreOpen}
+            onToggle={setMoreOpen}
             testID="member-more"
           >
-            <DateField label="Date of birth" value={dob} onChange={setDob} allowYearOnly past onProblem={setDobProblem} helper={age ? `${age.years}${age.approximate ? ' (approx.)' : ''} years old` : 'Only the year is fine. Used for age-based reminders.'} testID="member-dob" />
+            <DateField label="Date of birth" value={dob} onChange={setDob} allowYearOnly past half={halfDob} onHalf={setHalfDob} helper={age ? `${age.years}${age.approximate ? ' (approx.)' : ''} years old` : 'Only the year is fine. Used for age-based reminders.'} testID="member-dob" />
             <MoreGroup title="Gender">
               <ChipChoice options={GENDERS} value={gender} onChange={setGender} />
             </MoreGroup>

@@ -4,7 +4,7 @@ import { StyleSheet } from 'react-native';
 
 import { useSaveAnyway } from '@/components/SaveAnyway';
 import { Button } from '@/components/Button';
-import { ChipChoice, DateField, TextField } from '@/components/Fields';
+import { ChipChoice, DateField, TextField, type HalfDate } from '@/components/Fields';
 import { Card, goOn, Screen, Section } from '@/components/Layout';
 import { T } from '@/components/Text';
 import type { Gender } from '@/domain/types';
@@ -13,7 +13,7 @@ import { GENDERS } from '@/lib/options';
 import { useApp } from '@/store/app-store';
 import { useAccount } from '@/store/hooks';
 import { hasOwnFamily, nextRoute } from '@/sync/account';
-import { loadSetupDraft, saveSetupDraft, useUi } from '@/store/ui-store';
+import { loadSetupDraft, saveSetupDraft, toast, useUi } from '@/store/ui-store';
 import { askToJoin, invitesForMe } from '@/sync/actions';
 import type { InviteRow } from '@/sync/api';
 import { requestSync } from '@/sync/runtime';
@@ -24,7 +24,7 @@ export default function AboutYou() {
   const account = useAccount();
   const [fullName, setFullName] = useState(account?.name ?? '');
   const [dob, setDob] = useState<string>();
-  const [dobProblem, setDobProblem] = useState<string>();
+  const [halfDob, setHalfDob] = useState<HalfDate>();
   const [gender, setGender] = useState<Gender>();
   const [phone, setPhone] = useState('+91 ');
   const [tried, setTried] = useState(false);
@@ -97,7 +97,8 @@ export default function AboutYou() {
   const nameCheck = checkPersonName(fullName);
   const next = () => {
     setTried(true);
-    if (nameCheck.level === 'error' || dobProblem) return;
+    if (nameCheck.level === 'error') return toast(nameCheck.message ?? 'Write your name', { tone: 'warn' });
+    if (halfDob) return toast(`Date of birth: ${halfDob.why}`, { tone: 'warn' });
     saveAnyway.confirm([['Mobile number', checkPhone(phone.trim() === '+91' ? '' : phone)]], commit);
   };
 
@@ -138,7 +139,7 @@ export default function AboutYou() {
       ) : null}
       <T variant="body" color="ink2" style={{ marginBottom: 16 }}>{invites.length ? 'Or start your own family. ' : ''}Write your name as it is on your Aadhaar. Everything else can wait.</T>
       <TextField label="Full name" value={fullName} onChangeText={typing(setFullName)} autoCapitalize="words" required autoComplete="name" check={nameCheck} showCheck={tried} testID="you-name" />
-      <DateField key={restored} label="Date of birth" value={dob} onChange={typing(setDob)} allowYearOnly past onProblem={setDobProblem} helper="Only the year is fine, as on some older Aadhaar cards" testID="you-dob" />
+      <DateField key={restored} label="Date of birth" value={dob} onChange={typing(setDob)} allowYearOnly past half={halfDob} onHalf={setHalfDob} helper="Only the year is fine, as on some older Aadhaar cards" testID="you-dob" />
       <Section title="Gender">
         <ChipChoice options={GENDERS} value={gender} onChange={typing(setGender)} testID="you-gender" />
       </Section>

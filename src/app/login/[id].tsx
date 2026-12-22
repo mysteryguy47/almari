@@ -85,14 +85,14 @@ export default function Login() {
   const titleCheck = checkRequiredText(title, 'Name', 60);
   const save = () => {
     setTried(true);
-    if (titleCheck.level === 'error') return;
+    if (titleCheck.level === 'error') return toast(titleCheck.message ?? 'Something is missing', { tone: 'warn' });
     const saved = saveLogin({
       id: existing?.id, kind, title: title.trim(), username: username.trim() || undefined, password: password || undefined,
       extraSecrets: (() => {
         const kept = extraSecrets.filter((x) => x.value).map((x) => ({ ...x, label: x.label.trim() || 'Password' }));
         return kind === 'login' && kept.length ? kept : undefined;
       })(),
-      website: website.trim() || undefined, notes: notes.trim() || undefined, ownerId, onlyMe: ownerId === viewerId ? onlyMe : false,
+      website: kind === 'login' ? website.trim() || undefined : undefined, notes: notes.trim() || undefined, ownerId, onlyMe: ownerId === viewerId ? onlyMe : false,
     });
     toast('Saved in the locker', { tone: 'success' });
     if (existing) setEditing(false);
