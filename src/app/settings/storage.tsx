@@ -68,7 +68,7 @@ export default function Storage() {
     setBusy(false);
     if (!result.ok) return toast(result.error, { tone: 'warn' });
     toast(
-      choice === 'local' ? `${ctx.family.name} is now on this phone only. Nothing of it is left on our server.`
+      choice === 'local' ? `${ctx.family.name} is now on this phone only. ${result.value === 'later' ? 'Its cloud copy goes as soon as there is internet.' : 'Nothing of it is left on our server.'}`
         : choice === 'cloud' ? 'Cloud only. Copies have left this phone.'
           : 'Kept on this phone and in the cloud.',
       { tone: 'success' },

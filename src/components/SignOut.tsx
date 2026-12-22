@@ -52,7 +52,8 @@ export async function signOutRisk(): Promise<SignOutRisk> {
   const localFamilies = Object.values(s.families).filter((f) => f.storage === 'local' && !f.isSample).map((f) => f.name);
   const cloud = s.cloud;
   if (!cloud || !deviceReady()) return { localFamilies, unsent: 0, cloudLost: false, noKit: false };
-  const unsent = Object.values(cloud.sync).reduce((n, sync) => n + Object.keys(sync.outbox ?? {}).length, 0);
+  // Families left while the server could not be told count too: signing out would leave this account in them.
+  const unsent = Object.values(cloud.sync).reduce((n, sync) => n + Object.keys(sync.outbox ?? {}).length, 0) + (cloud.leaving?.length ?? 0);
   if (cloud.kitCreatedAt) return { localFamilies, unsent, cloudLost: false, noKit: false };
   // Someone else in one of this account's families can approve this account on a new device.
   const familyHelp = Object.keys(cloud.memberships).some((id) => Object.values(cloud.sync[id]?.members ?? {}).some((u) => u !== cloud.userId));

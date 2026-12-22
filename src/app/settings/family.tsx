@@ -158,7 +158,8 @@ export default function FamilySettings() {
             if (lastOne && !(await ensureReauth(`Deleting ${family.name} cannot be undone.`, { fresh: true }))) return;
             const result = await cloudActions.leaveFamily(lastOne);
             if (!result.ok) return toast(result.error, { tone: 'warn' });
-            toast(lastOne ? `${family.name} was deleted` : 'You left the family');
+            const later = result.value === 'later' ? ' here. Our server’s copy goes as soon as there is internet.' : '';
+            toast(lastOne ? `${family.name} was deleted${later}` : 'You left the family');
             goHome();
           }}
         />

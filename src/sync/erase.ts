@@ -29,3 +29,25 @@ export async function eraseFilesIfAlone(api: FilesApi, userId: string, familyId:
     for (let i = 0; i < files.length; i += 500) await api.removeFiles(familyId, files.slice(i, i + 500));
   }
 }
+
+/**
+ * Tells the server about families this person is already out of on this device: the files first if
+ * nobody else is in one, then their place, which ends a family with nobody left. `listed` is where
+ * the server still has them; a family missing there was told before and only the answer was lost.
+ * Says which ones the server knows about now. The others wait for the next sync, and stop nothing.
+ */
+export async function tellServer(api: FilesApi & Pick<CloudApi, 'leaveFamily'>, userId: string, leaving: string[], listed: string[]): Promise<string[]> {
+  const told: string[] = [];
+  for (const id of leaving) {
+    try {
+      if (listed.includes(id)) {
+        await eraseFilesIfAlone(api, userId, id);
+        await api.leaveFamily(id);
+      }
+      told.push(id);
+    } catch (e) {
+      console.warn('Could not tell the server about a family that was left; the next sync tries again', e);
+    }
+  }
+  return told;
+}

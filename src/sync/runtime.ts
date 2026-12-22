@@ -15,11 +15,12 @@ import { newId } from '@/store/secrets';
 import { cipherStore, setFileKeepPolicy, setFileRemote } from '@/store/files';
 import { kv } from '@/store/kv';
 import * as vault from '@/store/vault';
-import { flushSaves } from '@/store/persist-storage';
+import { flushSaves, useSaveHealth } from '@/store/persist-storage';
 import { toast } from '@/store/ui-store';
 
 import { CloudApi, CloudError, type DeviceRequest } from './api';
 import { nextRetryAt, queueChanges, readyToSend, resealAll, retryWaitMs, syncFamily, type Replica, type SyncNotices } from './engine';
+import { tellServer } from './erase';
 import { diffFamily, emptyFamily } from './model';
 import { emptySync } from './types';
 import { currentEntry } from './vault';
@@ -247,11 +248,31 @@ export function deviceName(): string {
   return `${browser} on ${os}`;
 }
 
+/**
+ * The families this person is out of on this device, told to the server. The device goes first and the
+ * server second, so a dropped connection leaves nobody half way, and an answer that never comes takes
+ * nothing away: a family moved to this phone only used to be lost with it, here and there (22 Dec 2026).
+ */
+async function finishLeaving(userId: string, listed: string[]): Promise<void> {
+  const leaving = useApp.getState().cloud?.leaving ?? [];
+  if (!leaving.length) return;
+  // What this device keeps is saved before the server's copy goes.
+  await flushSaves();
+  if (useSaveHealth.getState().writeFailing) return;
+  const told = await tellServer(api(), userId, leaving, listed);
+  useApp.setState((s) => {
+    if (s.cloud?.leaving) s.cloud.leaving = s.cloud.leaving.filter((id) => !told.includes(id));
+  });
+}
+
 /** Families and family keys from the server: new ones arrive, ones this account left or was removed from go. */
 export async function syncMemberships(): Promise<void> {
   const cloud = useApp.getState().cloud;
   if (!cloud) return;
-  const server = await api().myFamilies(cloud.userId);
+  const listed = await api().myFamilies(cloud.userId);
+  await finishLeaving(cloud.userId, listed.map((f) => f.family_id));
+  // Not the ones this person is out of here, told or not yet: they must not come back.
+  const server = listed.filter((f) => !cloud.leaving?.includes(f.family_id));
   const keys = await api().myFamilyKeys(cloud.userId);
   const opened: Record<string, Record<string, string>> = {};
   for (const k of keys) {
@@ -264,7 +285,9 @@ export async function syncMemberships(): Promise<void> {
     }
   }
   const serverIds = new Set(server.map((f) => f.family_id));
-  const gone = Object.keys(cloud.memberships).filter((id) => !serverIds.has(id));
+  const now = useApp.getState();
+  // A family moved to this phone only meanwhile is not the server's to take away: this is its one copy (22 Dec 2026).
+  const gone = Object.keys(now.cloud?.memberships ?? {}).filter((id) => cloud.memberships[id] && !serverIds.has(id) && now.families[id]?.storage !== 'local');
   for (const id of gone) {
     const name = useApp.getState().families[id]?.name;
     useApp.getState().forgetFamily(id);
@@ -273,6 +296,8 @@ export async function syncMemberships(): Promise<void> {
   useApp.setState((s) => {
     if (!s.cloud) return;
     for (const f of server) {
+      // Left, or moved to this phone only, while the server was answering.
+      if (s.cloud.leaving?.includes(f.family_id) || s.families[f.family_id]?.storage === 'local') continue;
       // Left and joined again: a new member card, so the old copy and place in the sync are stale.
       // Bring the family down again from the start (re-test N36).
       const before = s.cloud.memberships[f.family_id]?.memberId;

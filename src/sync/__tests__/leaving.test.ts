@@ -19,12 +19,16 @@ const mockServer = {
   left: [] as string[],
   stopped: [] as string[],
   invites: true,
+  refusesLeave: false,
 };
+const mockMe = 'user-riya';
+const ME = mockMe;
 const mockStatus = { state: 'idle', message: undefined as string | undefined };
 const mockForgotten = jest.fn(async () => undefined);
 
 jest.mock('../runtime', () => {
   const { CloudError } = jest.requireActual('../api');
+  const { tellServer } = jest.requireActual('../erase');
   const { useApp } = jest.requireActual('@/store/app-store');
   const answer = async <T,>(value: T): Promise<T> => {
     if (mockServer.offline) throw new CloudError('No internet. Your changes are saved on this phone and will sync later.', 'offline', true);
@@ -39,20 +43,27 @@ jest.mock('../runtime', () => {
       mockApplying.on = false;
     },
   };
-  return {
-    api: () => ({
+  const mine = (user: string) => Object.entries(mockServer.members).filter(([, rows]) => rows.some((r) => r.user_id === user)).map(([id]) => id);
+  const mockApi = {
       myFamilies: async (user: string) => answer(Object.entries(mockServer.members).flatMap(([family_id, rows]) => rows.filter((r) => r.user_id === user).map((r) => ({ family_id, member_id: r.member_id })))),
       familyMembers: async (id: string) => answer(mockServer.members[id] ?? []),
       listFiles: async (id: string) => answer(mockServer.files[id].slice(0, 1000)),
       removeFiles: async (id: string, ids: string[]) => answer(void (mockServer.files[id] = mockServer.files[id].filter((f) => !ids.includes(f)))),
-      leaveFamily: async (id: string) => answer(void mockServer.left.push(id)),
+      leaveFamily: async (id: string) => {
+        await answer(undefined);
+        if (mockServer.refusesLeave) throw new CloudError('The server is busy');
+        mockServer.left.push(id);
+        mockServer.members[id] = mockServer.members[id].filter((r) => r.user_id !== mockMe);
+      },
       deleteMyAccount: async () => answer(void (mockServer.deleted = true)),
       revokeInvite: async (id: string) => {
         await answer(undefined);
         if (!mockServer.invites) throw new CloudError('This invite no longer exists', '22023');
         mockServer.stopped.push(id);
       },
-    }),
+  };
+  return {
+    api: () => mockApi,
     appReplica,
     deviceName: () => 'Test phone',
     deviceReady: () => true,
@@ -65,6 +76,10 @@ jest.mock('../runtime', () => {
       if (++mockServer.syncs > mockServer.dropsAfter) mockServer.offline = true;
       mockStatus.state = mockServer.offline ? 'offline' : 'idle';
       if (mockServer.offline) return;
+      // The families left here are told to the server first, as syncMemberships does it (memberships.test.ts).
+      const { userId, leaving = [] } = useApp.getState().cloud;
+      const heard = await tellServer(mockApi, userId, leaving, mine(userId));
+      useApp.setState((s: { cloud: { leaving?: string[] } }) => void (s.cloud.leaving = leaving.filter((id: string) => !heard.includes(id))));
       for (const id of Object.keys(useApp.getState().cloud?.memberships ?? {})) {
         if (appReplica.currentFamilyKey(id)) appReplica.updateSync(id, (s) => { s.outbox = {}; s.lastSyncedAt = Date.now(); });
       }
@@ -80,8 +95,8 @@ import { initCrypto } from '@/lib/crypto';
 import { useApp } from '@/store/app-store';
 
 import { deleteAccount, keepOnThisPhoneOnly, leaveFamily, requestRemoval } from '../actions';
+import { syncNow } from '../runtime';
 
-const ME = 'user-riya';
 const member = (id: string, fullName: string): Member => ({ id, kind: 'account', fullName, ids: {}, status: 'active', createdAt: 1 });
 const doc = (id: string, ownerId: string): DocItem => ({
   id, templateId: 'pan', title: id, scope: 'personal', ownerId, onlyMe: false, createdBy: ownerId, createdAt: 1, updatedAt: 1, files: [], mutedBy: [],
@@ -95,7 +110,7 @@ beforeEach(async () => {
   Object.assign(mockServer, {
     members: { home: [{ user_id: ME, member_id: 'riya' }, { user_id: 'user-papa', member_id: 'papa' }], maika: [{ user_id: ME, member_id: 'riya-m' }, { user_id: 'user-mummy', member_id: 'mummy' }] },
     files: { home: ['h1', 'h2'], maika: ['m1', 'm2'] },
-    offline: false, dropsAfter: Infinity, syncs: 0, deleted: false, left: [], stopped: [], invites: true,
+    offline: false, dropsAfter: Infinity, syncs: 0, deleted: false, left: [], stopped: [], invites: true, refusesLeave: false,
   });
   Object.assign(mockStatus, { state: 'idle', message: undefined });
   mockForgotten.mockClear();
@@ -190,6 +205,17 @@ describe('leaving a family', () => {
     expect(docsIn('home')).toEqual(['riya-pan', 'papa-pan']);
   });
 
+  it('is over on the device even when the server cannot be told; the next sync tells it', async () => {
+    mockServer.refusesLeave = true;
+    expect(await leaveFamily(false)).toEqual({ ok: true, value: 'later' });
+    expect(store().families.home).toBeUndefined();
+    expect(store().cloud?.leaving).toEqual(['home']);
+    mockServer.refusesLeave = false;
+    await syncNow();
+    expect(mockServer.left).toEqual(['home']);
+    expect(store().cloud?.leaving).toEqual([]);
+  });
+
   it('stops when someone has joined the family that was to be deleted', async () => {
     expect(await leaveFamily(true)).toEqual({ ok: false, error: "Someone else is in Dekho's now, so it would not be deleted. Nothing was changed: read this page again, then choose." });
     expect(mockServer.left).toEqual([]);
@@ -227,16 +253,29 @@ describe('keeping a family on this phone only', () => {
       s.cloud!.sync.home.members = { riya: ME };
       s.families.home.members = [s.families.home.members[0], { ...member('chhotu', 'Chhotu Dekho'), status: 'invited', inviteId: 'inv-1', inviteLink: 'https://example.test/join/inv-1#x' }];
     });
-    expect(await keepOnThisPhoneOnly('home')).toEqual({ ok: true, value: undefined });
+    expect(await keepOnThisPhoneOnly('home')).toEqual({ ok: true, value: 'done' });
     const chhotu = store().families.home.members.find((m) => m.id === 'chhotu');
     expect(chhotu).toMatchObject({ status: 'invited' });
     expect(chhotu?.inviteLink).toBeUndefined();
     expect(chhotu?.inviteId).toBeUndefined();
   });
 
+  it('is on the phone before the server is told, so nothing is lost if that fails', async () => {
+    mockServer.members.home = [{ user_id: ME, member_id: 'riya' }];
+    useApp.setState((s) => void (s.cloud!.sync.home.members = { riya: ME }));
+    mockServer.refusesLeave = true;
+    expect(await keepOnThisPhoneOnly('home')).toEqual({ ok: true, value: 'later' });
+    expect(store().families.home).toMatchObject({ storage: 'local', localViewerId: 'riya' });
+    expect(store().cloud?.memberships.home).toBeUndefined();
+    mockServer.refusesLeave = false;
+    await syncNow();
+    expect(mockServer.left).toEqual(['home']);
+    expect(docsIn('home')).toEqual(['riya-pan', 'papa-pan']);
+  });
+
   it('moves it off the server when only this person is in it', async () => {
     mockServer.members.home = [{ user_id: ME, member_id: 'riya' }];
-    expect(await keepOnThisPhoneOnly('home')).toEqual({ ok: true, value: undefined });
+    expect(await keepOnThisPhoneOnly('home')).toEqual({ ok: true, value: 'done' });
     expect(mockServer.files.home).toEqual([]);
     expect(store().families.home.storage).toBe('local');
   });
@@ -318,7 +357,7 @@ describe('a family kept on this phone only', () => {
   });
 
   it('can be deleted, and another family opens', async () => {
-    expect(await leaveFamily(true)).toEqual({ ok: true, value: undefined });
+    expect(await leaveFamily(true)).toEqual({ ok: true, value: 'done' });
     expect(store().families.mine).toBeUndefined();
     expect(store().session.familyId).toBe('home');
   });

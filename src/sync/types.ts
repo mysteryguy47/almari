@@ -67,6 +67,11 @@ export interface CloudState {
   /** Family id → this account's member id in it. */
   memberships: Record<string, { memberId: string }>;
   sync: Record<string, FamilySync>;
+  /**
+   * Families this person is out of on this device (left, deleted, or kept on this phone only now) that
+   * the server has not been told about yet. The next sync tells it (runtime, syncMemberships).
+   */
+  leaving?: string[];
   /** When the account's Recovery Kit was made, as the server says; kept current by each sync (runtime). */
   kitCreatedAt?: string;
   pendingApproval?: PendingApproval;
