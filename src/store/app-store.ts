@@ -14,6 +14,7 @@ import { persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 
 import { displayName, findMember, firstName, seenByWholeFamily, tidyName } from '@/domain/access';
+import { SHARING_ACTIVITY } from '@/domain/family-news';
 import {
   attemptsLeft, canApproveRemoval, canCancelRemoval, checkRemoval, MAX_ATTEMPTS, MAX_MEMBERS, normaliseIdNumber, pinWaitLeft, pinWaitRemaining, RECENTLY_DELETED_DAYS, startPinWait, type PinWait,
 } from '@/domain/family-rules';
@@ -115,6 +116,8 @@ export interface Device {
   setupStep?: 'members' | 'privacy';
   /** Account notices (PIN resets, Start fresh) shown on Home up to this time (epoch ms, server clock). */
   noticesSeenAt?: number;
+  /** "Who sees personal papers" as this person last knew it, per family: a change by someone else is told on Home. */
+  sharingKnown?: Record<ID, PersonalSharing>;
   /** Home reminders put off with "Later": each stays hidden until its time (epoch ms). */
   remindLater?: Partial<Record<HomeReminder, number>>;
 }
@@ -193,6 +196,8 @@ export interface AppState extends PersistedState {
   /** The nameplate's year; undefined takes the year off the nameplate. */
   setEstablishedYear(year: number | undefined): void;
   setPersonalSharing(value: PersonalSharing): void;
+  /** This person knows how the family shares personal papers now: the card on Home goes. */
+  noteSharing(familyId: ID): void;
   /** Before leaving: the viewer's personal items and member card leave the family with them. */
   leaveLocally(): void;
 
@@ -235,7 +240,6 @@ export interface AppState extends PersistedState {
   // ---- tasks and numbers
   saveTask(input: TaskInput): Result<ID>;
   setTaskDone(id: ID, done: boolean): void;
-  nudgeTask(id: ID, now?: number): Result;
   deleteTask(id: ID): void;
   restoreTask(id: ID): void;
   saveContact(input: ContactInput): ID;
@@ -502,6 +506,7 @@ export const useApp = create<AppState>()(
             // so a later re-join starts from the beginning (re-test N36).
             for (const doc of family?.documents ?? []) doc.files.forEach((f) => void removeFile(f).catch(() => undefined));
             delete s.families[familyId];
+            if (s.device.sharingKnown) delete s.device.sharingKnown[familyId];
             if (s.cloud) {
               delete s.cloud.memberships[familyId];
               delete s.cloud.sync[familyId];
@@ -540,14 +545,20 @@ export const useApp = create<AppState>()(
         },
 
         setPersonalSharing(value) {
-          onFamily((family, viewer) => {
+          onFamily((family, viewer, s) => {
+            s.device.sharingKnown = { ...s.device.sharingKnown, [family.id]: value };
             if (family.personalSharing === value) return;
             family.personalSharing = value;
             // Personal papers now stay with their owners, so do their numbers.
             if (value === 'private') takeBackPrivateNumbers(family);
-            log(family, viewer, 'privacy', value === 'private'
-              ? 'made personal documents private: each person now sees only their own'
-              : 'shared personal documents with the whole family');
+            log(family, viewer, 'privacy', SHARING_ACTIVITY[value]);
+          });
+        },
+
+        noteSharing(familyId) {
+          set((s) => {
+            const family = s.families[familyId];
+            if (family) s.device.sharingKnown = { ...s.device.sharingKnown, [familyId]: family.personalSharing };
           });
         },
 
@@ -1014,18 +1025,6 @@ export const useApp = create<AppState>()(
               log(family, viewer, 'task', `set the next ${task.title} for ${formatDate(nextDue)}`);
             }
           });
-        },
-
-        nudgeTask(id, now = Date.now()) {
-          const task = familyOf(get())?.tasks.find((t) => t.id === id);
-          if (!task) return fail('This task no longer exists');
-          if (task.lastNudgedAt && now - task.lastNudgedAt < 86_400_000) return fail('Already nudged today. One polite reminder a day.');
-          onFamily((family, viewer) => {
-            const t = family.tasks.find((x) => x.id === id);
-            if (t) t.lastNudgedAt = now;
-            log(family, viewer, 'task', `sent a reminder about ${task.title}`);
-          });
-          return ok(undefined);
         },
 
         deleteTask(id) {

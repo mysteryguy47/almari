@@ -264,13 +264,20 @@ describe('documents and profile numbers', () => {
     expect(back?.ownerId).toBeUndefined(); // a family paper now that Chotu is gone
   });
 
-  it('a nudge is allowed once a day', () => {
-    const t = store().saveTask({ title: 'Renew insurance', assignees: [], repeat: 'none' });
-    const id = t.ok ? t.value : '';
-    const now = Date.now();
-    expect(store().nudgeTask(id, now).ok).toBe(true);
-    expect(store().nudgeTask(id, now + 3_600_000).ok).toBe(false);
-    expect(store().nudgeTask(id, now + 86_400_001).ok).toBe(true);
+  // 22 Dec 2026: what this person knows of the setting, so that only someone else's change is told on Home.
+  it('knows the setting for personal papers it changed itself, and notes a change it was told of', () => {
+    const id = family().id;
+    store().setPersonalSharing('private');
+    expect(store().device.sharingKnown?.[id]).toBe('private');
+    // Someone else's change arrives from the server.
+    useApp.setState((s) => {
+      s.families[id].personalSharing = 'family';
+    });
+    expect(store().device.sharingKnown?.[id]).toBe('private');
+    store().noteSharing(id);
+    expect(store().device.sharingKnown?.[id]).toBe('family');
+    store().forgetFamily(id);
+    expect(store().device.sharingKnown?.[id]).toBeUndefined();
   });
 
   it('a repeating task comes round again once it is done, only once', () => {

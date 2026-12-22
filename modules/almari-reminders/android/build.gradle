@@ -1,0 +1,28 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.almarireminders'
+version = '1.0.0'
+
+// The installed expo-notifications, whose saved reminders the receiver reads. Expo links it to the
+// app as a prebuilt library, from the folder in its package that every module here can see.
+def notificationsPackage = providers.exec {
+  workingDir(rootDir)
+  commandLine("node", "--print", "require.resolve('expo-notifications/package.json')")
+}.standardOutput.asText.get().trim()
+def notificationsVersion = new groovy.json.JsonSlurper().parse(new File(notificationsPackage)).version
+
+android {
+  namespace "expo.modules.almarireminders"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  compileOnly "host.exp.exponent:expo.modules.notifications:${notificationsVersion}"
+  testImplementation "junit:junit:4.13.2"
+}

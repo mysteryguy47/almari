@@ -1,4 +1,4 @@
-/** Sending an invite link: WhatsApp first (that is how families talk), then the share sheet or a copy. */
+/** Sending an invite link, or a reminder: WhatsApp first (that is how families talk), then the share sheet or a copy. */
 import * as Linking from 'expo-linking';
 import { Platform, Share, StyleSheet, View } from 'react-native';
 
@@ -21,7 +21,7 @@ export function inviteMessage(name: string, familyName: string, link: string): s
  * phone, the WhatsApp app takes it directly (whatsapp://), or the share sheet without WhatsApp.
  * On the web, the browser's share sheet; where there is none, the message is copied to paste.
  */
-async function sendOnWhatsApp(message: string) {
+export async function sendOnWhatsApp(message: string) {
   if (Platform.OS !== 'web') {
     try {
       await Linking.openURL(`whatsapp://send?text=${encodeURIComponent(message)}`);

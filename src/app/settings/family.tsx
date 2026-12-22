@@ -11,7 +11,7 @@ import { Sheet } from '@/components/Sheet';
 import { SlideToConfirm } from '@/components/SlideToConfirm';
 import { T } from '@/components/Text';
 import { WheelColumn, WheelFrame } from '@/components/Wheel';
-import { displayName, familyRow, findMember } from '@/domain/access';
+import { activeAccountMembers, displayName, familyRow, findMember } from '@/domain/access';
 import { canApproveRemoval, canCancelRemoval, eldestBirthYear, establishedYear } from '@/domain/family-rules';
 import type { PersonalSharing } from '@/domain/types';
 import { checkFamilyName, LIMITS } from '@/domain/validation';
@@ -125,7 +125,9 @@ export default function FamilySettings() {
           onConfirm={() => {
             if (pendingSharing) setPersonalSharing(pendingSharing);
             setPendingSharing(undefined);
-            toast('Changed. Everyone in the family has been told.', { tone: 'success' });
+            // Told by a card on their Home (SafetyCards), when their Almari next opens (22 Dec 2026).
+            const others = activeAccountMembers(family).some((m) => m.id !== viewerId);
+            toast(others ? 'Changed. The others see it on Home when they next open Almari.' : 'Changed.', { tone: 'success' });
           }}
         />
       </Sheet>

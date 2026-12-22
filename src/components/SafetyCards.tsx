@@ -2,6 +2,8 @@
  * What keeps the family safe, on Home, until it is done (re-test N11, N15, N24, N37, N40, N41, N44):
  * - a new device asking to be let in, after its sheet was closed;
  * - this account's PIN reset, or a "Start fresh" asked for, on another device (with "Stop it");
+ * - what someone else in the family did that this person must know: who sees personal papers
+ *   changed, or a removal waits for a second member (22 Dec 2026: both were found only by looking);
  * - recovery words not made yet (a family on this phone only);
  * - phone notifications off while reminders are due (Android);
  * - the Recovery Kit not made yet (an account);
@@ -19,6 +21,7 @@ import { firstSafetyReminder } from '@/domain/reminders';
 import { Card } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { backupFamilies } from '@/lib/backup';
+import { familyNews } from '@/lib/family-news';
 import { notifyStatus, turnOnNotifications } from '@/lib/notify';
 import { reminderPlans } from '@/lib/reminder-plan';
 import { BACKUP_NUDGE_MS } from '@/lib/storage-safety';
@@ -32,8 +35,8 @@ import { space } from '@/theme/tokens';
 
 const LATER_MS = 7 * 24 * 60 * 60 * 1000;
 
-function when(iso: string): string {
-  return new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+function when(at: string | number): string {
+  return new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
 }
 
 function SafetyCard({ icon, tint, title, text, children, testID }: { icon: IconName; tint: 'sindoor' | 'almari'; title: string; text: string; children: React.ReactNode; testID: string }) {
@@ -175,6 +178,71 @@ function NoticeCard() {
   );
 }
 
+/** What others in the family did: who sees personal papers changed, or a removal needs this person's word. */
+function FamilyNewsCards() {
+  const families = useApp((s) => s.families);
+  const cloud = useApp((s) => s.cloud);
+  const known = useApp((s) => s.device.sharingKnown);
+  const noteSharing = useApp((s) => s.noteSharing);
+  const now = useState(() => Date.now())[0];
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- worked out again when a family, the sync or what is known changes
+  const news = useMemo(() => familyNews(useApp.getState(), now), [families, cloud, known, now]);
+
+  const learn = news.learn.join(' ');
+  useEffect(() => {
+    if (learn) learn.split(' ').forEach((id) => noteSharing(id));
+  }, [learn, noteSharing]);
+
+  const openSettings = (familyId: string) => {
+    const state = useApp.getState();
+    if (state.session.familyId !== familyId) state.switchFamily(familyId);
+    router.push('/settings/family');
+  };
+  return (
+    <>
+      {news.removals.map((r) => (
+        <SafetyCard
+          key={`${r.familyId}:${r.memberId}`}
+          icon="Users"
+          tint="sindoor"
+          title={`${r.by} asked to remove ${r.member}`}
+          text={`It happens in ${r.familyName} only if a second member approves. If you do not agree, you can cancel the request.`}
+          testID="family-removal-news"
+        >
+          <Button label="Review" size="md" full={false} onPress={() => openSettings(r.familyId)} testID="family-removal-review" />
+        </SafetyCard>
+      ))}
+      {news.sharing.map((n) => (
+        <SafetyCard
+          key={n.familyId}
+          icon={n.value === 'family' ? 'Users' : 'Lock'}
+          tint={n.value === 'family' ? 'sindoor' : 'almari'}
+          title={`${n.by ?? 'Someone in the family'} ${n.value === 'family' ? 'shared everyone’s personal papers' : 'made personal papers private'}`}
+          text={
+            (n.at ? `Changed on ${when(n.at)}. ` : '') +
+            (n.value === 'family'
+              ? `Everyone in ${n.familyName} now sees everyone’s personal papers, yours too. What is marked Only me stays yours alone.`
+              : `Each person in ${n.familyName} now sees only their own personal papers, and the family’s.`)
+          }
+          testID="family-sharing-news"
+        >
+          <Button
+            label="See the setting"
+            size="md"
+            full={false}
+            onPress={() => {
+              noteSharing(n.familyId);
+              openSettings(n.familyId);
+            }}
+            testID="family-sharing-see"
+          />
+          <Button label="OK" size="md" variant="ghost" full={false} onPress={() => noteSharing(n.familyId)} testID="family-sharing-ok" />
+        </SafetyCard>
+      ))}
+    </>
+  );
+}
+
 /** The first reminder still to act on, unless put off. */
 function useReminder(): HomeReminder | null {
   const ready = useDeviceReady();
@@ -273,6 +341,7 @@ export function SafetyCards() {
     <>
       <RequestCards />
       <NoticeCard />
+      <FamilyNewsCards />
       <ReminderCard />
     </>
   );

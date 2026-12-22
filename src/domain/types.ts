@@ -266,6 +266,7 @@ export interface Task {
   doneBy?: ID;
   createdBy: ID;
   createdAt: number;
+  /** Older versions: when "Send a polite reminder" was tapped. It reached nobody (22 Dec 2026), so it is no longer written. */
   lastNudgedAt?: number;
   /** A repeating task, once done: the task made for its next time round (so it is made once). */
   nextTaskId?: ID;

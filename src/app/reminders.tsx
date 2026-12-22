@@ -69,7 +69,7 @@ export default function Reminders() {
         <T variant="small" color="ink3">
           {ctx.family.isSample
             ? 'The sample family never sends notifications.'
-            : 'Quiet hours 10 pm to 8 am. Reminders reach every phone and browser in the family where Almari has notifications on.'}
+            : 'Quiet hours 10 pm to 8 am. A phone or browser reminds you if notifications are on there, from what Almari had when you last opened it.'}
         </T>
       </Section>
       <Row title="Choose what you are reminded about" icon="Settings" onPress={() => router.push('/settings/reminders')} />

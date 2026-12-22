@@ -22,7 +22,7 @@ If you would rather lead with what people search for in India, this one is 72:
 Aadhaar, PAN, passwords and bank details for the whole family, encrypted.
 ```
 
-## Full description (3,218 of 4,000)
+## Full description (3,276 of 4,000)
 
 ```text
 Ghar ke saare kaagaz, ek jagah.
@@ -44,7 +44,7 @@ You choose where it is kept
 Made for the whole family
 • Invite family members. Shared papers reach everyone; "Only me" items stay yours.
 • Add children, grandparents and pets as profiles, no email needed.
-• A family to-do list: give a task to Papa, and his phone reminds him the evening before.
+• A family to-do list: give a task to Papa and remind him on WhatsApp in one tap. Each phone reminds its owner the evening before and that morning.
 • A readiness check shows which essentials are saved and which are missing.
 
 One paper, every copy
@@ -79,7 +79,7 @@ Almari is not affiliated with the Government of India, UIDAI or any bank. Copies
 Privacy policy: https://almari.blackmonkey.in/privacy
 ```
 
-Everything above is true of the Android app from version code 5 (19 Nov 2026: versions, crop, vehicles, bank suggestions, several passwords per account). With version code 4, leave out the "One paper, every copy" block. Reminders are scheduled on the phone, so they work without internet; Android may deliver them a little after the hour. Reading from a photo uses Google ML Kit inside the app: the photo stays on the phone, and ML Kit's diagnostics are declared in the data safety form (see ANDROID.md).
+Everything above is true of the Android app from version code 5 (19 Nov 2026: versions, crop, vehicles, bank suggestions, several passwords per account). With version code 4, leave out the "One paper, every copy" block. The WhatsApp reminder for a task works from version code 20 (22 Dec 2026). Reminders are scheduled on the phone, so they work without internet; Android may deliver them a little after the hour. Reading from a photo uses Google ML Kit inside the app: the photo stays on the phone, and ML Kit's diagnostics are declared in the data safety form (see ANDROID.md).
 
 ## App details
 

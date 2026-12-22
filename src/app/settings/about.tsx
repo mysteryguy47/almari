@@ -31,7 +31,7 @@ const PIN_LIMITS = [
   Platform.OS === 'web'
     ? 'On the website, the 4-digit PIN locks what this browser saves, and wrong tries make you wait. Someone who can run their own code in this browser, such as a harmful extension or a skilled person at this computer, can try every PIN in under an hour. Use the website only on a computer that is yours alone.'
     : 'On the phone, the PIN keeps Almari closed to someone holding your phone, and wrong tries make them wait. It cannot protect a phone that has been rooted or carries harmful apps: the phone’s own screen lock and updates matter as much.',
-  'For a family with an account, anyone who can sign in to that account (its password, its email or its Google account) can choose a new PIN with “Forgot your PIN?”. Your other devices are told, and it works at most five times a day. For a family kept on one phone, the 12 recovery words can do the same, so keep them as safe as the PIN.',
+  'For a family with an account, anyone who can sign in to that account (its password, its email or its Google account) can choose a new PIN with “Forgot your PIN?”. Almari shows this when it next opens on your other devices, and it works at most five times a day. For a family kept on one phone, the 12 recovery words can do the same, so keep them as safe as the PIN.',
 ];
 
 const LIMITS = [
@@ -39,7 +39,8 @@ const LIMITS = [
   'If you lose every device, have no Recovery Kit and nobody in your family can approve you, your Only me items cannot be recovered. That is the price of “even we cannot read it”.',
   'Encryption protects the family from outsiders, not from choices inside it: a member can forward what is shared with them.',
   'Making an item private later removes it from others’ phones at their next sync, but cannot recall a copy already shared.',
-  'Notifications on iPhone, Hindi and an independent security audit are still to come.',
+  'On iPhone, reminders need Almari added to the Home Screen first.',
+  'Hindi and an independent security audit are still to come.',
 ];
 
 export default function About() {

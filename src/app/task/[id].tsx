@@ -6,6 +6,7 @@ import { Button } from '@/components/Button';
 import { Chip } from '@/components/Bits';
 import { ChipChoice, DateField, TextField, ToggleRow } from '@/components/Fields';
 import { Card, goBack, Screen, Section } from '@/components/Layout';
+import { sendOnWhatsApp } from '@/components/InviteShare';
 import { useLeaveGuard } from '@/components/LeaveGuard';
 import { MemberPicker } from '@/components/MemberPicker';
 import { countFilled, More, MoreGroup } from '@/components/More';
@@ -13,6 +14,7 @@ import { T } from '@/components/Text';
 import { DateWheel, TimeWheel, WheelFrame } from '@/components/Wheel';
 import { activeAccountMembers, displayName, findMember, visibleTo } from '@/domain/access';
 import { addDays, dueTimeToday, formatDate, formatDateTime, nowLocalISO, rollPickedDate, toISODate, ymdFromDate } from '@/domain/dates';
+import { taskHint, taskReminderText } from '@/domain/tasks';
 import type { Repeat } from '@/domain/types';
 import { checkTaskTitle, LIMITS } from '@/domain/validation';
 import { REPEATS } from '@/lib/options';
@@ -30,7 +32,6 @@ export default function TaskScreen() {
   const ctx = useCtx();
   const saveTask = useApp((s) => s.saveTask);
   const setTaskDone = useApp((s) => s.setTaskDone);
-  const nudgeTask = useApp((s) => s.nudgeTask);
   const deleteTask = useApp((s) => s.deleteTask);
   const restoreTask = useApp((s) => s.restoreTask);
   const task = ctx && id !== 'new' ? ctx.family.tasks.find((t) => t.id === id && !t.deletedAt) : undefined;
@@ -104,11 +105,7 @@ export default function TaskScreen() {
         <MemberPicker members={people} value={assignees} onChange={setAssignees} multiple allowFamily familyLabel="Anyone" testID="task-who" />
         {/* Said as it happens (18 Dec 2026): nothing is sent the moment a task is given, and reminders need a due date. */}
         <T variant="small" color="ink3" testID="task-who-hint">
-          {!assignees.length
-            ? 'Everyone sees it; anyone can do it.'
-            : hasDue
-              ? 'It shows in their To-do, with a reminder the evening before and the morning it is due.'
-              : 'It shows in their To-do. Set a due date to remind them.'}
+          {taskHint(family, viewerId, assignees, hasDue)}
         </T>
       </Section>
       <Card style={styles.due}>
@@ -186,14 +183,11 @@ export default function TaskScreen() {
           />
           {othersAssigned && !task.done ? (
             <Button
-              label="Send a polite reminder"
-              icon="Bell"
+              label="Remind on WhatsApp"
+              icon="MessageCircle"
               variant="secondary"
               testID="task-nudge"
-              onPress={() => {
-                const r = nudgeTask(task.id);
-                toast(r.ok ? 'Reminder sent. One a day, so nobody is nagged.' : r.error, { tone: r.ok ? 'success' : 'warn' });
-              }}
+              onPress={() => void sendOnWhatsApp(taskReminderText(family, viewerId, task))}
             />
           ) : null}
           <Button

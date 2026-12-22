@@ -164,7 +164,7 @@ export default function DeviceSetup() {
           <T variant="heading">Start fresh</T>
           {fresh && !fresh.ready ? (
             <T variant="small" color="ink2" testID="start-fresh-waiting">
-              You asked to start fresh. To keep your papers safe from someone who only has your password, it waits until {whenText(fresh.ready_at)}. Your other devices have been told, and any of them can stop it. Come back here then.
+              You asked to start fresh. To keep your papers safe from someone who only has your password, it waits until {whenText(fresh.ready_at)}. Come back here then. Until that time, Almari shows this when it opens on your other devices, and any of them can stop it.
             </T>
           ) : (
             <T variant="small" color="ink2">
@@ -173,7 +173,7 @@ export default function DeviceSetup() {
                 : 'No other device, Recovery Kit or family member can let you in. '}
               Starting fresh makes new keys. Papers saved before cannot be opened again, by anyone. That is the price of “even we cannot read it”.
               {s.ownDevices.length
-                ? ` Because ${s.ownDevices.map((d) => d.name).join(', ')} ${s.ownDevices.length > 1 ? 'are' : 'is'} still signed in, it waits seven days and ${s.ownDevices.length > 1 ? 'they are' : 'it is'} told, so nobody with only your password can do it. After that, ${s.ownDevices.length > 1 ? 'they are' : 'it is'} signed out.`
+                ? ` Because ${s.ownDevices.map((d) => d.name).join(', ')} ${s.ownDevices.length > 1 ? 'are' : 'is'} still signed in, it waits seven days, in case someone else has your password. When Almari opens there, it shows this and can stop it. After the seven days, ${s.ownDevices.length > 1 ? 'they are' : 'it is'} signed out.`
                 : ''}
             </T>
           )}
