@@ -96,3 +96,15 @@ Everything above is true of the Android app from version code 5 (19 Nov 2026: ve
 ```text
 First test build of Almari for Android. Please try: sign up, create or join your family, add a few papers with photos, and check they appear on the web app too. Tell us anything that confuses you.
 ```
+
+## Release notes for version code 20 (22 Dec 2026)
+
+Everything since version code 14 (372 of Play's 500 characters):
+
+```text
+• A reminder that came due while your phone was off now shows when you switch it on.
+• Remind someone about their task on WhatsApp in one tap.
+• Home tells you when someone changes who sees personal papers, or asks to remove a member.
+• Private papers are no longer named in the family's Activity.
+• Letting in a new phone, the Recovery Kit and invites work more smoothly.
+```
