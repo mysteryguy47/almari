@@ -120,8 +120,10 @@ export function FamilyArriving() {
     const timer = setTimeout(() => setSlowFor(familyId), 15_000);
     return () => clearTimeout(timer);
   }, [familyId]);
+  // On its way out, not in: this person's papers and card have left it here, and the server has yet to hear.
+  const leaving = useApp((s) => !!familyId && !!s.cloud?.leaving?.includes(familyId));
   const slow = !!familyId && slowFor === familyId;
-  const problem = slow && familyId ? arrivalProblem(familyId) : null;
+  const problem = slow && familyId && !leaving ? arrivalProblem(familyId) : null;
   useEffect(() => {
     if (slow && familyId) console.warn(`Still opening family ${familyId}: ${arrivalProblem(familyId) ?? 'the first sync has not finished'}`);
   }, [slow, familyId]);
@@ -150,7 +152,7 @@ export function FamilyArriving() {
   const retry = async () => {
     if (!familyId) return;
     setBusy(true);
-    await resyncFamily(familyId).catch(() => undefined);
+    await (leaving ? syncNow() : resyncFamily(familyId).catch(() => undefined));
     setBusy(false);
   };
 
@@ -158,13 +160,19 @@ export function FamilyArriving() {
     <Screen back={false} testID="family-arriving">
       <View style={styles.arriving}>
         <AlmariArt size={96} />
-        <T variant="title" align="center">{lockedForGood ? 'This family is locked' : name ? `Opening ${name}` : 'Opening your family'}</T>
+        <T variant="title" align="center" testID="arriving-title">
+          {lockedForGood ? 'This family is locked' : `${leaving ? 'Leaving' : 'Opening'} ${name ?? 'your family'}`}
+        </T>
         {lockedForGood ? null : (
-          <T variant="body" color="ink2" align="center">Bringing in the family’s papers. They travel locked and open only on this device.</T>
+          <T variant="body" color="ink2" align="center">
+            {leaving
+              ? 'Your own papers are leaving it, and then you do. This finishes by itself, as soon as there is internet.'
+              : 'Bringing in the family’s papers. They travel locked and open only on this device.'}
+          </T>
         )}
         {failed ? (
           <T variant="smallStrong" color="sindoor" align="center">{state === 'offline' ? 'No internet. Connect to finish.' : message}</T>
-        ) : slow ? (
+        ) : slow && !leaving ? (
           <T variant="small" color="ink2" align="center" testID="arriving-problem">{problemText(problem, name ?? 'this family', alone)}</T>
         ) : (
           <ActivityIndicator color={palette.accent} />
@@ -178,7 +186,7 @@ export function FamilyArriving() {
         {(failed || slow) && !lockedForGood ? (
           <Button label="Try again" variant="secondary" icon="RefreshCw" loading={busy} onPress={() => void retry()} testID="arriving-retry" />
         ) : null}
-        {slow
+        {slow || leaving
           ? others.map((f) => (
               <Button
                 key={f.id}

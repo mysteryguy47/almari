@@ -1,17 +1,18 @@
 /**
- * Two promises the sync engine keeps, against a stand-in server:
+ * Promises the sync engine keeps, against a stand-in server:
  * - a server whose database predates vehicles refuses them, and everything
  *   else still syncs while vehicles wait on the device;
  * - pages moved from one paper to another (merging duplicates) are never
- *   deleted from the server.
+ *   deleted from the server;
+ * - what is removed here is removed there too, whatever happens in between.
  */
 import { produce } from 'immer';
 
 import type { DocItem, Family, FileRef } from '@/domain/types';
 import { initCrypto, randomKey } from '@/lib/crypto';
 
-import type { CloudApi, PushRow } from '../api';
-import { kindsRefusedByServer, nextRetryAt, push, queueChanges, readyToSend, resealAll, resetRefusedKinds, resetRetries, retryWaitMs, type Replica } from '../engine';
+import { CloudError, type CloudApi, type PushRow } from '../api';
+import { kindsRefusedByServer, nextRetryAt, push, queueChanges, readyToSend, removalsLeft, removeOldFiles, resealAll, resetRefusedKinds, resetRetries, retryWaitMs, type Replica } from '../engine';
 import { diffFamily, emptyFamily } from '../model';
 import { emptySync, type FamilySync } from '../types';
 
@@ -135,6 +136,7 @@ describe('pages that moved to another paper', () => {
       f.documents = f.documents.filter((d) => d.id !== 'dup');
     });
     await push(s.api, device, FAMILY);
+    await removeOldFiles(s.api, device, FAMILY);
     expect(s.removed).toEqual([]);
 
     // A page really removed from the only paper that had it does go.
@@ -143,7 +145,58 @@ describe('pages that moved to another paper', () => {
       keep.files = keep.files.filter((x) => x.id !== 'f3');
     });
     await push(s.api, device, FAMILY);
+    await removeOldFiles(s.api, device, FAMILY);
     expect(s.removed).toEqual(['f3']);
+  });
+});
+
+describe('what is removed here, when the server cannot be told at once (22 Dec 2026)', () => {
+  it('leaves the server with the next sync: the files of a paper stay noted until it has erased them', async () => {
+    const s = server({ knowsVehicles: true });
+    device.edit((f) => {
+      f.documents.push(doc('d1', [file('f1')]));
+    });
+    await push(s.api, device, FAMILY);
+    device.edit((f) => {
+      f.documents = [];
+    });
+    await push(s.api, device, FAMILY);
+    const down = { removeFiles: async () => { throw new CloudError('The storage is busy'); } } as unknown as CloudApi;
+    await expect(removeOldFiles(down, device, FAMILY)).rejects.toThrow('busy');
+    expect(removalsLeft(device, FAMILY)).toBe(1);
+    await removeOldFiles(s.api, device, FAMILY);
+    expect(s.removed).toEqual(['f1']);
+    expect(removalsLeft(device, FAMILY)).toBe(0);
+  });
+
+  it('is asked of the server even when this device no longer knows which version it had', async () => {
+    const s = server({ knowsVehicles: true });
+    device.edit((f) => {
+      f.documents.push(doc('d1', [file('f1')]));
+    });
+    await push(s.api, device, FAMILY);
+    device.edit((f) => {
+      f.documents = [];
+    });
+    device.updateSync(FAMILY, (sync) => {
+      sync.base = {}; // brought down afresh, or a cloud-only family after a restart
+    });
+    await push(s.api, device, FAMILY);
+    expect(s.pushed.at(-1)).toEqual([{ id: 'd1', purge: true, base_seq: null }]);
+  });
+
+  it('takes along the files of a paper removed before it was ever sent', async () => {
+    const s = server({ knowsVehicles: true });
+    device.edit((f) => {
+      f.documents.push(doc('d1', [file('f1')]));
+    });
+    device.edit((f) => {
+      f.documents = [];
+    });
+    expect(device.sync(FAMILY).outbox.d1).toMatchObject({ data: null, files: ['f1'] });
+    await push(s.api, device, FAMILY);
+    await removeOldFiles(s.api, device, FAMILY);
+    expect(s.removed).toEqual(['f1']); // its upload may have got there
   });
 });
 

@@ -1,6 +1,6 @@
 import { Redirect, router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { Avatar, Chip, Nameplate } from '@/components/Bits';
 import { Button } from '@/components/Button';
@@ -33,6 +33,15 @@ export default function FamilySettings() {
   const [name, setName] = useState(ctx?.family.name ?? '');
   const [pendingSharing, setPendingSharing] = useState<PersonalSharing>();
   const [leaving, setLeaving] = useState(false);
+  // While it leaves or is deleted, this page has nothing to show but that: it may be the next family's by then.
+  const [going, setGoing] = useState<string>();
+  if (going) {
+    return (
+      <Screen title={going} back={false} testID="family-going">
+        <ActivityIndicator color={palette.accent} style={styles.going} />
+      </Screen>
+    );
+  }
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
   const sample = !!family.isSample;
@@ -156,10 +165,18 @@ export default function FamilySettings() {
           onConfirm={async () => {
             setLeaving(false);
             if (lastOne && !(await ensureReauth(`Deleting ${family.name} cannot be undone.`, { fresh: true }))) return;
-            const result = await cloudActions.leaveFamily(lastOne);
-            if (!result.ok) return toast(result.error, { tone: 'warn' });
-            const later = result.value === 'later' ? ' here. Our server’s copy goes as soon as there is internet.' : '';
-            toast(lastOne ? `${family.name} was deleted${later}` : 'You left the family');
+            setGoing(`${lastOne ? 'Deleting' : 'Leaving'} ${family.name}`);
+            const result = await cloudActions.leaveFamily(family.id, lastOne);
+            if (!result.ok) {
+              setGoing(undefined);
+              return toast(result.error, { tone: 'warn' });
+            }
+            const later = result.value === 'later';
+            toast(
+              lastOne
+                ? later ? `${family.name} was deleted here. Our server’s copy goes as soon as there is internet.` : `${family.name} was deleted`
+                : later ? `You are leaving ${family.name}. It finishes as soon as there is internet.` : 'You left the family',
+            );
             goHome();
           }}
         />
@@ -171,6 +188,7 @@ export default function FamilySettings() {
 const styles = StyleSheet.create({
   request: { padding: space.lg, gap: 4 },
   row: { flexDirection: 'row', gap: space.md, marginTop: space.sm, alignItems: 'center', flexWrap: 'wrap' },
+  going: { marginTop: space.xxl },
 });
 
 /**

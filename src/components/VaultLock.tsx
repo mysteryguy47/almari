@@ -6,6 +6,7 @@
  * - "Forgot your PIN?": sign in again as the same account (a code by email, or the password),
  *   or the 12 recovery words of a family kept in this browser only; then a new PIN.
  *   Otherwise the only way on is to erase Almari from this browser.
+ * - Removed from its account on another device: wiped here, without waiting for a PIN.
  */
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -18,7 +19,7 @@ import { normaliseKitWords, validRecoveryWords } from '@/lib/crypto';
 import { STATE_KEY, useApp } from '@/store/app-store';
 import { toast } from '@/store/ui-store';
 import * as vault from '@/store/vault';
-import { resetWithCode, resetWithPassword, sendResetCode } from '@/sync/reset-sign-in';
+import { resetWithCode, resetWithPassword, sendResetCode, wasRemoved } from '@/sync/reset-sign-in';
 import { LARGE_TAP, useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 
@@ -29,7 +30,7 @@ import { waitText } from './Security';
 import { SlideToConfirm } from './SlideToConfirm';
 import { T } from './Text';
 
-type Pane = 'pin' | 'forgot' | 'code' | 'password' | 'words' | 'erase' | 'new-pin';
+type Pane = 'pin' | 'forgot' | 'code' | 'password' | 'words' | 'erase' | 'new-pin' | 'removed';
 
 export function VaultLock({ opening, onOpened }: { opening: boolean; onOpened: () => void }) {
   const { palette } = useTheme();
@@ -48,8 +49,26 @@ export function VaultLock({ opening, onOpened }: { opening: boolean; onOpened: (
     }
   }, []);
 
+  useEffect(() => {
+    const device = vault.accountUnlock()?.deviceId;
+    if (!device) return;
+    let live = true;
+    const ask = async () => {
+      if (!(await wasRemoved(device)) || !live) return;
+      setPane('removed');
+      await eraseHere();
+    };
+    void ask();
+    window.addEventListener('online', ask);
+    return () => {
+      live = false;
+      window.removeEventListener('online', ask);
+    };
+  }, []);
+
   const refresh = () => setInfo(vault.info());
-  const body = opening ? <Opening />
+  const body = pane === 'removed' ? <RemovedPane />
+    : opening ? <Opening />
     : pane === 'forgot' ? <ForgotPane info={info} onPick={setPane} />
     : pane === 'code' ? <CodePane info={info} onBack={() => setPane('forgot')} onPassword={() => setPane('password')} onOk={() => setPane('new-pin')} />
     : pane === 'password' ? <PasswordPane info={info} onBack={() => setPane('code')} onOk={() => setPane('new-pin')} />
@@ -299,18 +318,31 @@ function WordsPane({ onBack, onOk }: { onBack: () => void; onOk: () => void }) {
   );
 }
 
+async function eraseHere(): Promise<void> {
+  // Reminders stop too: the push address is dropped, so the server's next try finds it gone.
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration('/');
+    await (await reg?.pushManager.getSubscription())?.unsubscribe();
+  } catch {
+    // no push here
+  }
+  await vault.eraseThisBrowser();
+}
+
+const startAgain = () => window.location.replace('/welcome');
+
+function RemovedPane() {
+  return (
+    <View style={styles.pane}>
+      <View />
+      <LockHead title="Removed" line="This device was removed from your account, so Almari’s data has left it." />
+      <Button label="Continue" onPress={startAgain} testID="removed-continue" />
+    </View>
+  );
+}
+
 function ErasePane({ info, onBack }: { info: vault.VaultInfo; onBack: () => void }) {
-  const erase = async () => {
-    // Reminders stop too: the push address is dropped, so the server's next try finds it gone.
-    try {
-      const reg = await navigator.serviceWorker?.getRegistration('/');
-      await (await reg?.pushManager.getSubscription())?.unsubscribe();
-    } catch {
-      // no push here
-    }
-    await vault.eraseThisBrowser();
-    window.location.replace('/welcome');
-  };
+  const erase = () => eraseHere().then(startAgain);
   return (
     <ScrollView contentContainerStyle={styles.scroll}>
       <LockHead title="Erase Almari here?" line="This removes every paper, number and key Almari keeps in this browser." />

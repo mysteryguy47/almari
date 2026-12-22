@@ -1,7 +1,7 @@
 /** Device set-up and recovery against the local server. */
 import { encryptJson, entropyFromKitQr, fromB64, keyPairFromMaster, newKitWords, openSealed, randomKey, seal, toB64 } from '@/lib/crypto';
 import { CloudApi } from '@/sync/api';
-import { eraseFilesIfAlone } from '@/sync/erase';
+import { aloneForGood, eraseFilesIfAlone } from '@/sync/erase';
 import {
   approveRequest, checkApproval, checkDevice, keyringContext, makeKit, requestApproval, setUpNewAccount, startFresh, symbolsFor, openWithKit,
 } from '@/sync/vault';
@@ -28,6 +28,21 @@ describe('erasing the files of a family', () => {
     await mine.removeFiles(familyId, ['f-1']); // the server itself does not stop her
     expect(await theirs.listFiles(familyId)).toEqual(['f-2']);
     await theirs.leaveFamily(familyId);
+    expect(await eraseFilesIfAlone(mine, riya.id, familyId)).toBe(true);
+    expect(await mine.listFiles(familyId)).toEqual([]);
+  });
+
+  it('22 Dec 2026: cancels the open invites first, so nobody comes into a family without its files', async () => {
+    const riya = await newUser('erase-door');
+    const papa = await newUser('erase-door-papa');
+    const [mine, his] = [new CloudApi(riya.client), new CloudApi(papa.client)];
+    const { familyId, familyKey } = await createFamily(riya, 'm-riya');
+    await mine.uploadFile(familyId, 'f-1', new Uint8Array([1]));
+    const invite = await mine.createInvite({ family_id: familyId, email: papa.email, member_id: 'm-papa', box: 'x', created_by: riya.id });
+    const cancelled: string[] = [];
+    expect(await aloneForGood(mine, riya.id, familyId, (id) => void cancelled.push(id))).toBe(true);
+    expect(cancelled).toEqual([invite]);
+    await expect(his.acceptInvite(invite, seal(familyKey, papa.pair.publicKey))).rejects.toThrow('This invite was cancelled. Ask for a new one.');
     expect(await eraseFilesIfAlone(mine, riya.id, familyId)).toBe(true);
     expect(await mine.listFiles(familyId)).toEqual([]);
   });

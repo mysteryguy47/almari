@@ -52,6 +52,25 @@ Any app that can read a record and sees its visibility is out of date re-seals i
 - Realtime tells open apps to pull when their family changes. Apps also pull on start, on focus, when back online and every minute.
 - A device whose account has left or been removed from a family drops that family at the next sync.
 
+### When the connection drops
+
+A request can be lost on its way there, or the answer on its way back, and the app cannot tell which. So nothing may depend on hearing how a request ended. The rule, everywhere: **the device does it first and saves it, remembers what the server has not confirmed, and every sync finishes it.**
+
+| What | Remembered in | Finished by |
+| --- | --- | --- |
+| Changes to records | `outbox` | `push`: sent again, the server answers with what it has |
+| New files | `pendingUploads` | `uploadFiles` |
+| Files taken out of a paper | `files` on the change, then `pendingRemovals` once the server has it | `removeOldFiles`; only the device that took a file out erases it, since someone else may have moved it to a paper only they can see |
+| Families started here, or moved to the cloud | `cloud.starting` | `startFamilies` in `runtime.ts`; if the server cannot take it, it stays on this phone |
+| Families being left, deleted or kept on this phone only | `cloud.leaving` | `finishLeaving`: their own papers first, then the place |
+| A new account's keys | the keyring, before the server is told | `setUpNewAccount`: the same key again |
+| Deleting the account | `cloud.deleting`, just before the last step | if the account is gone, the next sync finds out (`device_gone`) and clears the device; if not, the person does it again, and each step can be repeated |
+
+- Work on the list of families runs one piece at a time (`inTurn`): a list read just before a new family reached the server would take that family off the device.
+- What is about to be sent is saved on the device first, so an app closed halfway sends it again.
+- `src/sync/fetch.ts` turns two more endings into plain failed requests: a connection that goes silent (Android sets no time limit), and an answer cut off halfway (Android's fetch hands over what came as if it were all, and supabase-js takes an empty answer for "nothing").
+- `npm run test:dropped` runs the app's own store, sync and actions against the local server and loses every single call in turn (`tests/backend/dropped.ts`).
+
 ## Joining a family
 
 - An invite is made for an email. It holds the family key and name, encrypted with a secret that exists only in the invite link's `#fragment` (browsers never send it to a server).
@@ -66,7 +85,7 @@ Any app that can read a record and sees its visibility is out of date re-seals i
 3. **Recovery Kit**: 24 words (BIP39) and a QR code, printed and kept in the almari. They open `recovery_box`, which holds the whole keyring.
 4. None of these: shared papers come back when a family member approves; Only-me items cannot be recovered, by design.
 
-A removed device wipes its data the next time it connects. Only the person who uses a device can remove it (`revoke_device`); family members cannot remove each other's.
+A removed device wipes its data the next time it connects, even after a password change has ended its sign-in: it asks `device_gone` with its own random number, which takes no sign-in, and a locked browser asks at its lock screen. The other devices of a deleted account clear themselves the same way, except for a family kept on one of them only. They act on the server's word alone (`devices.revoked_at`, or `gone_devices`, filled by a trigger when an account's devices are deleted), never because the server does not know them: after a restored backup, the copy on that device may be the only one. Only the person who uses a device can remove it (`revoke_device`); family members cannot remove each other's.
 
 ## Recently deleted
 
@@ -131,9 +150,11 @@ Until both Vault entries exist the five-minute job does nothing. Keep the privat
 | Encryption | `src/lib/crypto/` | `src/lib/crypto/__tests__/` |
 | Records, merging, the sync engine | `src/sync/model.ts`, `merge.ts`, `engine.ts` | `src/sync/__tests__/` and `tests/backend/sync.test.ts`: two family members' devices against the server |
 | Leaving, deleting an account, removing someone, erasing a family's files | `src/sync/actions.ts`, `erase.ts` | `src/sync/__tests__/leaving.test.ts`, and `tests/backend/vault.test.ts` against the server |
+| Removed devices, and other devices of a deleted account | `src/sync/runtime.ts` (`letGo`), `account.ts`, `supabase/migrations/20261222200000_gone_devices.sql` | `tests/backend/gone-device.test.ts` |
+| Dropped connections | `src/sync/runtime.ts`, `engine.ts`, `fetch.ts` | `tests/backend/dropped-*.test.ts`: eleven stories, each with every one of its calls lost in turn; `src/sync/__tests__/memberships.test.ts`, `fetch.test.ts` |
 | Device set-up, approval, Recovery Kit, starting fresh | `src/sync/vault.ts` | `tests/backend/vault.test.ts` |
 | Key changes, Recently deleted expiry, web push | `supabase/migrations/2026121513*`, `…140000`, `…150000`, `supabase/functions/send-reminders` | `tests/backend/rotation*.test.ts`, `sync.test.ts`, `web-push.test.ts`; browser runs `h5-web-push*.json` (turn on and off, the note, a real push through pg_cron, the function and Google's push service) |
 | Sign-in, invites, removals, devices in the app | `src/sync/account.ts`, `actions.ts`, `runtime.ts` | Scripted browser runs: sign-up with real confirmation emails, invites by link and by email, Only me, file sync, live updates, offline, own-device and family approval, the kit by words and by photo, password reset, PIN lockout, leaving, deleting an account, the production build |
 
-`npx supabase start` runs the local Supabase (Docker); `npm run test:backend` runs the server tests against it.
+`npx supabase start` runs the local Supabase (Docker); `npm run test:backend` runs the server tests against it, and `npm run test:dropped` the dropped-connection stories (minutes, not seconds; `DROPS=all npm run test:dropped` for every kind of trouble).
 

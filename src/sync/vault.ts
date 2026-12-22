@@ -56,6 +56,8 @@ export async function checkDevice(api: CloudApi, userId: string, deviceId: strin
     if (server && server === toB64(keyPairFromMaster(fromB64(entry.amk)).publicKey)) {
       return { status: 'ready', keyring: localKeyring, currentVersion: vault.current_version, kitCreatedAt: vault.kit_created_at };
     }
+    // Made here for an account that another device then set up: it opens nothing.
+    if (server) localKeyring = localKeyring.filter((k) => k !== entry);
   }
   const devices = (await api.devices()).filter((d) => d.user_id === userId && !d.revoked_at && d.id !== deviceId);
   let familyCanHelp = false;
@@ -77,9 +79,20 @@ export async function checkDevice(api: CloudApi, userId: string, deviceId: strin
 
 // ---------------------------------------------------------------- a brand-new account
 
-export async function setUpNewAccount(api: CloudApi, userId: string): Promise<{ keyring: KeyringEntry[]; currentVersion: number }> {
-  const amk = randomKey();
+/**
+ * Makes the account's first key. The device keeps it before the server is told (`keep`), and a try
+ * that did not finish is taken up with the same key (`kept`): when only the server's answer was lost,
+ * the key went with it, and a brand-new account was asked to have this device approved (22 Dec 2026).
+ */
+export async function setUpNewAccount(
+  api: CloudApi,
+  userId: string,
+  kept: KeyringEntry[] = [],
+  keep?: (keyring: KeyringEntry[]) => Promise<void>,
+): Promise<{ keyring: KeyringEntry[]; currentVersion: number }> {
+  const amk = fromB64(currentEntry(kept, 1)?.amk ?? toB64(randomKey()));
   const keyring = [{ version: 1, amk: toB64(amk) }];
+  await keep?.(keyring);
   await api.initVault(toB64(keyPairFromMaster(amk).publicKey), encryptJson(keyring, amk, keyringContext(userId)));
   return { keyring, currentVersion: 1 };
 }

@@ -39,6 +39,7 @@ export default function DeleteAccount() {
           </T>
         ) : null}
         <T variant="body" color="ink2">• Your sign-in, keys and devices are removed from our server.</T>
+        <T variant="body" color="ink2">• Your papers leave your other phones and browsers too, the next time Almari opens there with internet.</T>
         {localOnly.length ? (
           <T variant="bodyStrong" color="sindoor" testID="delete-local">
             • {localOnly.join(', ')} {many ? 'are' : 'is'} kept on this phone only. Deleting your account deletes {many ? 'them' : 'it'} too, for good. To keep {many ? 'them' : 'it'}, save a backup file first.

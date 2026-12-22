@@ -7,14 +7,20 @@ type Row = { user_id: string; member_id: string };
 const mockServer = {
   members: {} as Record<string, Row[]>,
   files: {} as Record<string, string[]>,
+  invites: {} as Record<string, { id: string; accepted_at: null; revoked_at: string | null }[]>,
   /** The server does it, and the answer never arrives. */
   losesAnswer: false,
   refuses: false,
+  /** Another account has a family by that name there already. */
+  taken: false,
 };
 const mockMe = 'user-riya';
 
 jest.mock('../api', () => {
   const actual = jest.requireActual('../api');
+  const answered = () => {
+    if (mockServer.losesAnswer) throw new actual.CloudError(actual.NO_INTERNET, 'offline', true);
+  };
   class CloudApi {
     myFamilies = async () => Object.entries(mockServer.members).flatMap(([family_id, rows]) => rows.filter((r) => r.user_id === mockMe).map((r) => ({ family_id, member_id: r.member_id })));
     myFamilyKeys = async () => [];
@@ -24,8 +30,20 @@ jest.mock('../api', () => {
     leaveFamily = async (id: string) => {
       if (mockServer.refuses) throw new actual.CloudError('The server is busy');
       mockServer.members[id] = mockServer.members[id].filter((r) => r.user_id !== mockMe);
-      if (mockServer.losesAnswer) throw new actual.CloudError('No internet', 'offline', true);
+      answered();
       return true;
+    };
+    familyInvites = async (id: string) => mockServer.invites[id] ?? [];
+    revokeInvite = async (id: string) => {
+      for (const i of Object.values(mockServer.invites).flat()) if (i.id === id) i.revoked_at = 'now';
+    };
+    createFamily = async (id: string, memberId: string) => {
+      if (mockServer.refuses) throw new actual.CloudError('The server is busy');
+      if (mockServer.taken || mockServer.members[id]) throw new actual.CloudError('duplicate key value violates unique constraint', '23505');
+      const mine = Object.values(mockServer.members).filter((rows) => rows.some((r) => r.user_id === mockMe)).length;
+      if (mine >= 3) throw new actual.CloudError('You can be in up to 3 families. Leave one to start another.', '22023');
+      mockServer.members[id] = [{ user_id: mockMe, member_id: memberId }];
+      answered();
     };
   }
   return { ...actual, CloudApi };
@@ -49,6 +67,7 @@ jest.mock('@supabase/supabase-js', () => {
 
 /* eslint-disable import/first -- after the mocks above */
 import type { DocItem, Member } from '@/domain/types';
+import { initCrypto } from '@/lib/crypto';
 import { useApp } from '@/store/app-store';
 import { useSaveHealth } from '@/store/persist-storage';
 
@@ -61,16 +80,19 @@ const paper = { id: 'pan', templateId: 'pan', title: 'PAN', scope: 'personal', o
 const store = () => useApp.getState();
 const inCloud = (id: string) => ({ ...emptyFamily(id, id), members: [me], documents: [paper] });
 
-beforeEach(() => {
+const key = `${'BwcH'.repeat(10)}Bwc`; // 32 bytes
+
+beforeEach(async () => {
+  await initCrypto();
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-  Object.assign(mockServer, { members: { home: [{ user_id: mockMe, member_id: 'riya' }], maika: [{ user_id: mockMe, member_id: 'riya' }, { user_id: 'user-mummy', member_id: 'mummy' }] }, files: { home: ['h1'], maika: ['m1'] }, losesAnswer: false, refuses: false });
+  Object.assign(mockServer, { members: { home: [{ user_id: mockMe, member_id: 'riya' }], maika: [{ user_id: mockMe, member_id: 'riya' }, { user_id: 'user-mummy', member_id: 'mummy' }] }, files: { home: ['h1'], maika: ['m1'] }, invites: {}, losesAnswer: false, refuses: false, taken: false });
   mockSaves.fail = false;
   useSaveHealth.setState({ writeFailing: false });
   useApp.setState({
     families: { home: inCloud('home'), maika: inCloud('maika') },
     session: { familyId: 'home' },
     cloud: {
-      userId: mockMe, email: 'riya@example.test', name: 'Riya', google: false, hasPassword: true, keyring: [], currentVersion: 1,
+      userId: mockMe, email: 'riya@example.test', name: 'Riya', google: false, hasPassword: true, keyring: [{ version: 1, amk: key }], currentVersion: 1,
       memberships: { home: { memberId: 'riya' }, maika: { memberId: 'riya' } }, familyKeys: { home: { 1: 'a2V5' }, maika: { 1: 'a2V5' } }, sync: { home: emptySync(), maika: emptySync() },
     },
   } as never);
@@ -100,7 +122,7 @@ describe('a family moved to this phone only', () => {
 
   it('stays here when the answer from the server is lost', async () => {
     mockServer.losesAnswer = true;
-    await syncMemberships();
+    await expect(syncMemberships()).rejects.toThrow('No internet');
     expect(store().cloud?.leaving).toEqual(['home']); // not known to be done
     await syncMemberships();
     expect(store().cloud?.leaving).toEqual([]);
@@ -136,6 +158,58 @@ describe('a family moved to this phone only', () => {
     mockServer.members.home = [];
     await syncMemberships();
     expect(store().families.home.documents).toHaveLength(1);
+    expect(store().cloud?.memberships).toEqual({ maika: { memberId: 'riya' } }); // or every sync would ask for it
+  });
+});
+
+describe('a family started here', () => {
+  /** As createFamily and moveToCloud leave it. */
+  const start = () => useApp.setState((s) => {
+    s.families.nayi = { ...inCloud('nayi'), members: [{ ...me, id: 'riya-n' }] };
+    s.cloud!.memberships.nayi = { memberId: 'riya-n' };
+    s.cloud!.familyKeys.nayi = { 1: key };
+    s.cloud!.sync.nayi = emptySync();
+    s.cloud!.starting = ['nayi'];
+  });
+
+  it('is made on the server, once, even when its answer is lost', async () => {
+    start();
+    mockServer.losesAnswer = true;
+    await expect(syncMemberships()).rejects.toThrow('No internet');
+    expect(store().cloud?.starting).toEqual(['nayi']);
+    mockServer.losesAnswer = false;
+    await syncMemberships();
+    expect(mockServer.members.nayi).toEqual([{ user_id: mockMe, member_id: 'riya-n' }]);
+    expect(store().cloud?.starting).toEqual([]);
+    expect(store().families.nayi.documents).toHaveLength(1);
+  });
+
+  it('stays here while the server cannot make it, and nothing else waits for it', async () => {
+    start();
+    mockServer.refuses = true;
+    await syncMemberships();
+    expect(store().cloud?.starting).toEqual(['nayi']);
+    expect(store().families.nayi.documents).toHaveLength(1);
+    expect(store().cloud?.membershipsAt).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['this account is in three families there already', () => void (mockServer.members.teesri = [{ user_id: mockMe, member_id: 'riya' }])],
+    ['its place there is taken', () => void (mockServer.taken = true)],
+  ])('is kept on this phone only when %s', async (_why, given) => {
+    start();
+    given();
+    await syncMemberships();
+    expect(store().families.nayi).toMatchObject({ storage: 'local', localViewerId: 'riya-n', documents: [{ id: 'pan' }] });
+    expect(store().cloud?.starting).toEqual([]);
+    expect(store().cloud?.memberships.nayi).toBeUndefined();
+  });
+
+  it('is not taken away by a list from just before it was made: a sync and an invite asking together', async () => {
+    start();
+    await Promise.all([syncMemberships(), syncMemberships(), syncMemberships()]);
+    expect(store().families.nayi.documents).toHaveLength(1);
+    expect(Object.keys(store().cloud!.memberships).sort()).toEqual(['home', 'maika', 'nayi']);
   });
 });
 

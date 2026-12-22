@@ -13,7 +13,7 @@ import {
   type KeyPair,
 } from '@/lib/crypto';
 
-import type { CloudApi, PullRow, PushRow } from './api';
+import { CloudError, type CloudApi, type PullRow, type PushRow } from './api';
 import { ikContext, recordContext } from './contexts';
 import { deepEqual, mergeRecords } from './merge';
 import { applyRecord, desiredVisibility, NEWER_KINDS, readRecord, type Change, type RecordKind } from './model';
@@ -56,6 +56,23 @@ export function tick(): number {
 function filesOf(data: unknown): FileRef[] {
   const files = (data as Partial<DocItem> | null)?.files;
   return Array.isArray(files) ? files : [];
+}
+
+/** Files this device takes out of a paper with this data: of what it knew of it, and of an edit still waiting. */
+function takenOut(data: unknown, base: BaseEntry | undefined, pending?: OutboxEntry): string[] {
+  const keep = new Set(filesOf(data).map((f) => f.id));
+  const before = [...filesOf(base?.data), ...filesOf(pending?.data)].map((f) => f.id);
+  return [...new Set([...before, ...(pending?.files ?? [])])].filter((id) => !keep.has(id));
+}
+
+/**
+ * A change waiting to go; a purge has no data. It carries the ids of the files it takes out: they
+ * must leave the server too, even if what this device knew of the paper does not last until then, or
+ * the server's answer to this very change is lost.
+ */
+function change(kind: RecordKind, data: unknown, base: BaseEntry | undefined, pending?: OutboxEntry): OutboxEntry {
+  const files = takenOut(data, base, pending);
+  return { kind, data, at: tick(), ...(files.length ? { files } : {}), ...(data !== null && pending?.fresh ? { fresh: true } : {}) };
 }
 
 /** A file another document of the family still uses (its pages moved there when duplicates were merged). */
@@ -116,6 +133,13 @@ export function readyToSend(replica: Replica, familyId: string, now = Date.now()
   return Object.keys(outbox).filter((id) => !refusedKinds.has(outbox[id].kind) && !waiting(familyId, id, now)).length;
 }
 
+/** How much is still to leave the server for this family: papers, cards and files removed here. */
+export function removalsLeft(replica: Replica, familyId: string): number {
+  const sync = replica.sync(familyId);
+  if (!sync) return 0;
+  return Object.values(sync.outbox).filter((e) => e.data === null && !refusedKinds.has(e.kind)).length + (sync.pendingRemovals?.length ?? 0);
+}
+
 /** For tests: forget the waits. */
 export function resetRetries(): void {
   retries.clear();
@@ -139,11 +163,8 @@ export function queueChanges(replica: Replica, familyId: string, changes: Change
   replica.updateSync(familyId, (s) => {
     for (const c of changes) {
       if (c.kind === 'activity' && (s.base[c.id] || s.outbox[c.id])) continue; // entries never change
-      if (c.data === null && !s.base[c.id] && s.outbox[c.id]) {
-        delete s.outbox[c.id]; // made and removed before it ever reached the server
-        continue;
-      }
-      s.outbox[c.id] = { kind: c.kind, data: c.data, at: tick(), ...(s.outbox[c.id]?.fresh ? { fresh: true } : {}) };
+      // A purge goes even for something just made: the server may have it, and only its answer was lost.
+      s.outbox[c.id] = change(c.kind, c.data, s.base[c.id], s.outbox[c.id]);
       if (c.kind === 'document' && c.data) {
         const known = new Set(filesOf(s.base[c.id]?.data).map((f) => f.id));
         for (const f of filesOf(c.data)) {
@@ -160,8 +181,11 @@ type Encoded = { row: PushRow; ik?: string; visibleTo: string | null } | 'drop' 
 
 function encode(replica: Replica, familyId: string, id: string, entry: OutboxEntry, base: BaseEntry | undefined): Encoded {
   if (entry.data === null) {
-    if (!base || base.data === null) return 'drop';
-    return { row: { id, purge: true, base_seq: base.seq }, visibleTo: null };
+    if (base?.data === null) return 'drop'; // gone there already
+    // The version this device knew may be forgotten by now (a cloud-only family after a restart, a
+    // family brought down afresh). The server then answers with the one it has, and the purge goes
+    // again; it used to be dropped here, and the paper came back (22 Dec 2026).
+    return { row: { id, purge: true, base_seq: base?.seq ?? null }, visibleTo: null };
   }
   // Somebody else's private record is not ours to write.
   if (base && base.visibleTo && base.visibleTo !== replica.userId) return 'drop';
@@ -255,6 +279,14 @@ function receive(replica: Replica, familyId: string, row: PullRow, notices: Sync
   }
 
   const opened = openRow(replica, familyId, row);
+  if (pending?.data === null) {
+    // A purge waiting to go: it still goes, now against the newer version, opened here or not.
+    replica.updateSync(familyId, (s) => {
+      s.base[row.id] = opened === 'locked' ? { seq: row.seq, kind, data: undefined, visibleTo: null } : { seq: row.seq, kind, data: opened.data, ik: opened.ik, visibleTo: opened.visibleTo };
+      delete s.locked[row.id];
+    });
+    return;
+  }
   if (opened === 'locked') {
     replica.updateSync(familyId, (s) => {
       s.locked[row.id] = kind;
@@ -277,14 +309,6 @@ function receive(replica: Replica, familyId: string, row: PullRow, notices: Sync
     return;
   }
 
-  if (pending.data === null) {
-    // A purge waiting to go: it still goes, now against the newer version.
-    replica.updateSync(familyId, (s) => {
-      s.base[row.id] = remote;
-    });
-    return;
-  }
-
   const m = mergeRecords(base?.data, pending.data, opened.data);
   const same = deepEqual(m.merged, opened.data);
   replica.applyRemote(familyId, (d) => applyRecord(d, kind, row.id, m.merged));
@@ -292,8 +316,13 @@ function receive(replica: Replica, familyId: string, row: PullRow, notices: Sync
     s.base[row.id] = remote;
     delete s.locked[row.id];
     const fresh = stale || s.outbox[row.id]?.fresh;
-    if (same && !fresh) delete s.outbox[row.id];
-    else s.outbox[row.id] = { kind, data: m.merged, at: tick(), ...(fresh ? { fresh: true } : {}) };
+    // What this device took out, never what someone else did: they may have moved it to a paper only they see.
+    const kept = new Set(filesOf(m.merged).map((f) => f.id));
+    const files = (pending.files ?? []).filter((id) => !kept.has(id));
+    if (same && !fresh) {
+      delete s.outbox[row.id];
+      noteRemovals(s, files);
+    } else s.outbox[row.id] = { kind, data: m.merged, at: tick(), ...(files.length ? { files } : {}), ...(fresh ? { fresh: true } : {}) };
   });
   if (m.overwritten.length || m.restored) notices.merged?.(familyId, kind, titleOf(kind, m.merged), m.restored);
 }
@@ -389,19 +418,12 @@ export async function push(api: CloudApi, replica: Replica, familyId: string, no
         replica.updateSync(familyId, (s) => {
           s.base[res.id] = { seq, kind: item.entry.kind, data: item.entry.data, ik: item.ik, visibleTo: item.visibleTo };
           if (s.outbox[res.id]?.at === item.at) delete s.outbox[res.id];
+          noteRemovals(s, takenOut(item.entry.data, before, item.entry));
         });
-        // Files no longer referenced leave the server too.
-        if (item.entry.kind === 'document') {
-          const keep = new Set(filesOf(item.entry.data).map((f) => f.id));
-          const family = replica.family(familyId);
-          const removed = filesOf(before?.data).map((f) => f.id).filter((id) => !keep.has(id) && !usedElsewhere(family, id, res.id));
-          if (removed.length) {
-            await api.removeFiles(familyId, removed).catch(() => undefined);
-            if (files) for (const id of removed) await files.forget(id).catch(() => undefined);
-          }
-        }
       } else if (res.status === 'conflict' && res.current) {
         conflicts++;
+        // Purged already: by this device, whose answer was lost, or by someone else.
+        if (item.entry.data === null && res.current.purged) replica.updateSync(familyId, (s) => noteRemovals(s, takenOut(null, before, item.entry)));
         receive(replica, familyId, { ...res.current, visible: true }, notices, files);
       } else if (res.status === 'forbidden' || res.status === 'gone') {
         // It is no longer ours to have.
@@ -409,6 +431,7 @@ export async function push(api: CloudApi, replica: Replica, familyId: string, no
         replica.updateSync(familyId, (s) => {
           delete s.outbox[res.id];
           delete s.base[res.id];
+          if (res.status === 'gone' && item.entry.data === null) noteRemovals(s, takenOut(null, before, item.entry));
         });
       } else {
         // Anything else (a newer server's answer, or one missing its parts) must never cost the item:
@@ -426,6 +449,29 @@ export async function push(api: CloudApi, replica: Replica, familyId: string, no
     const attempted = new Set(ids);
     if (conflicts === 0 && !left.some((id) => sent.has(id) || !attempted.has(id))) return;
   }
+}
+
+/** Files this device took out of a paper, once the server has that change: to be erased there (removeOldFiles). */
+function noteRemovals(sync: FamilySync, files: string[]): void {
+  if (files.length) sync.pendingRemovals = [...new Set([...(sync.pendingRemovals ?? []), ...files])];
+}
+
+/**
+ * Files no longer in any paper leave the server too, and this device. What the server could not do
+ * yet waits for the next sync: it was tried once and forgotten, and a dropped connection left the
+ * file of a paper deleted for good on the server (22 Dec 2026).
+ */
+export async function removeOldFiles(api: CloudApi, replica: Replica, familyId: string, files?: CipherStore): Promise<void> {
+  const waiting = replica.sync(familyId)?.pendingRemovals ?? [];
+  if (waiting.length === 0) return;
+  // In a paper again by now (undone, or its pages moved when duplicates were merged): it stays.
+  const inUse = new Set(replica.family(familyId)?.documents.flatMap((d) => d.files.map((f) => f.id)));
+  const old = waiting.filter((id) => !inUse.has(id));
+  for (let i = 0; i < old.length; i += 500) await api.removeFiles(familyId, old.slice(i, i + 500));
+  if (files) for (const id of old) await files.forget(id).catch(() => undefined);
+  replica.updateSync(familyId, (s) => {
+    s.pendingRemovals = (s.pendingRemovals ?? []).filter((id) => !waiting.includes(id));
+  });
 }
 
 export async function pull(api: CloudApi, replica: Replica, familyId: string, notices: SyncNotices = {}, files?: CipherStore): Promise<number> {
@@ -512,7 +558,7 @@ export function purgeExpired(replica: Replica, familyId: string, now = Date.now(
     for (const [id, b] of expired) applyRecord(d, b.kind, id, null);
   });
   replica.updateSync(familyId, (s) => {
-    for (const [id, b] of expired) s.outbox[id] = { kind: b.kind, data: null, at: tick() };
+    for (const [id, b] of expired) s.outbox[id] = change(b.kind, null, b, s.outbox[id]);
   });
   return expired.length;
 }
@@ -572,6 +618,10 @@ export async function syncFamily(
     await push(api, replica, familyId, notices, opts.files);
     await pull(api, replica, familyId, notices, opts.files);
   }
+  await removeOldFiles(api, replica, familyId, opts.files).catch((e) => {
+    if (e instanceof CloudError && e.offline) throw e;
+    console.warn('Could not erase old files yet; the next sync tries again', e);
+  });
   if ((await completeJoins(api, replica, familyId)) > 0) await refreshMembers(api, replica, familyId);
   await removeExpiredFiles(api, familyId, opts.files).catch((e) => console.warn('Could not remove expired files yet', e));
   if (opts.files && opts.prefetch) await prefetchFiles(api, replica, familyId, opts.files);

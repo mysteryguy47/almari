@@ -12,7 +12,7 @@ import { CONTACT_EMAIL } from '@/lib/contact';
 import { space } from '@/theme/tokens';
 
 const CONTACT = CONTACT_EMAIL ? `write to ${CONTACT_EMAIL}` : 'write to the contact email on Almari’s Google Play page';
-const UPDATED = '17 December 2026';
+const UPDATED = '22 December 2026';
 
 const PARTS: { title: string; points: string[] }[] = [
   {
@@ -67,7 +67,7 @@ const PARTS: { title: string; points: string[] }[] = [
     title: 'Your choices and rights',
     points: [
       'See, change, share or delete any item at any time. Deleted items wait 30 days in Recently deleted, then are removed.',
-      'Delete your account in the app: Settings → Delete account. Your personal items, sign-in, keys and devices are removed from our server. Items shared with the family stay with the family; a family with nobody else in it is deleted completely, files and all. Server backups expire on their own within a few days.',
+      'Delete your account in the app: Settings → Delete account. Your personal items, sign-in, keys and devices are removed from our server, and your papers leave your other devices the next time Almari opens there with internet. Items shared with the family stay with the family; a family with nobody else in it is deleted completely, files and all. Server backups expire on their own within a few days. For a year we keep the random number of each device you used, with nothing to say whose it was, so that Almari there knows to clear itself.',
       `Cannot open the app? ${CONTACT[0].toUpperCase()}${CONTACT.slice(1)} from the email on your account and we will delete it.`,
       'Under India’s Digital Personal Data Protection Act, 2023 you may ask what we hold about you, correct it, or have it erased, and raise a grievance.',
     ],

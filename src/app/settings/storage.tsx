@@ -61,16 +61,20 @@ export default function Storage() {
   const apply = async (choice: StorageChoice) => {
     setPending(undefined);
     setBusy(true);
+    const moved = current === 'local' && choice !== 'local' ? await moveToCloud(familyId) : undefined;
     const result =
       choice === 'local' ? await keepOnThisPhoneOnly(familyId)
-        : current === 'local' ? await moveToCloud(familyId).then(async (r) => (r.ok && choice === 'cloud' ? setCloudOnly(familyId, true) : r))
+        // The copies stay on this phone until the cloud has them.
+        : moved && (!moved.ok || moved.value === 'later' || choice === 'both') ? moved
           : await setCloudOnly(familyId, choice === 'cloud');
     setBusy(false);
     if (!result.ok) return toast(result.error, { tone: 'warn' });
+    const later = result.value === 'later';
     toast(
-      choice === 'local' ? `${ctx.family.name} is now on this phone only. ${result.value === 'later' ? 'Its cloud copy goes as soon as there is internet.' : 'Nothing of it is left on our server.'}`
-        : choice === 'cloud' ? 'Cloud only. Copies have left this phone.'
-          : 'Kept on this phone and in the cloud.',
+      choice === 'local' ? `${ctx.family.name} is now on this phone only. ${later ? 'Its cloud copy goes as soon as there is internet.' : 'Nothing of it is left on our server.'}`
+        : later ? `${ctx.family.name} goes to the cloud as soon as there is internet.`
+          : choice === 'cloud' ? 'Cloud only. Copies have left this phone.'
+            : 'Kept on this phone and in the cloud.',
       { tone: 'success' },
     );
   };

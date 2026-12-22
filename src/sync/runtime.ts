@@ -18,9 +18,10 @@ import * as vault from '@/store/vault';
 import { flushSaves, useSaveHealth } from '@/store/persist-storage';
 import { toast } from '@/store/ui-store';
 
-import { CloudApi, CloudError, type DeviceRequest } from './api';
-import { nextRetryAt, queueChanges, readyToSend, resealAll, retryWaitMs, syncFamily, type Replica, type SyncNotices } from './engine';
-import { tellServer } from './erase';
+import { CloudApi, CloudError, type DeviceRequest, type GoneReason } from './api';
+import { nextRetryAt, queueChanges, readyToSend, removalsLeft, resealAll, retryWaitMs, syncFamily, type Replica, type SyncNotices } from './engine';
+import { giveUpPlace } from './erase';
+import { serverFetch } from './fetch';
 import { diffFamily, emptyFamily } from './model';
 import { emptySync } from './types';
 import { currentEntry } from './vault';
@@ -50,7 +51,7 @@ function guardedFetch(input: Parameters<typeof fetch>[0], init?: Parameters<type
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (!url.includes('/auth/v1/')) return Promise.reject(new TypeError('Network request failed: a sign-in is being checked'));
   }
-  return fetch(input, init);
+  return serverFetch(input, init);
 }
 
 /** Runs work that may give the app's client another account's sign-in for a moment (see above). */
@@ -74,6 +75,7 @@ export function separateClient(): SupabaseClient {
   if (!SUPABASE_URL || !SUPABASE_KEY) throw new CloudError('Almari is not connected to its server.');
   return createClient(SUPABASE_URL, SUPABASE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: `almari-check-${++separateClients}` },
+    global: { fetch: serverFetch },
   });
 }
 
@@ -219,9 +221,7 @@ function bookRetry(at: number | undefined) {
     requestSync(0);
   }, Math.max(0, at - Date.now()) + 50);
 }
-let onRevoked: (() => void) | null = null;
-
-/** What to do when this device was removed from the account (set by the account module). */
+let onGone: ((why: GoneReason) => void) | null = null;
 let onKeyChanged: ((familyId: string) => Promise<void>) | null = null;
 
 /** Told after this device changed a family's key: open invites were cancelled and need new links. */
@@ -229,8 +229,9 @@ export function setKeyChangedHandler(fn: (familyId: string) => Promise<void>) {
   onKeyChanged = fn;
 }
 
-export function setRevokedHandler(fn: () => void) {
-  onRevoked = fn;
+/** What to do when this device was removed from its account, or the account was deleted (set by the account module). */
+export function setGoneHandler(fn: (why: GoneReason) => void) {
+  onGone = fn;
 }
 
 export function deviceName(): string {
@@ -249,30 +250,121 @@ export function deviceName(): string {
 }
 
 /**
- * The families this person is out of on this device, told to the server. The device goes first and the
- * server second, so a dropped connection leaves nobody half way, and an answer that never comes takes
- * nothing away: a family moved to this phone only used to be lost with it, here and there (22 Dec 2026).
+ * What this device has done with its families, told to the server: the ones started here, and the ones
+ * this person is leaving. The device goes first and remembers it, the server is told until it has
+ * heard, and nothing hangs on its answer arriving. When only that answer was lost, a family moved to
+ * this phone only was gone from both, a new one opened as an empty family for ever, and someone who
+ * had left was still in it without their card (22 Dec 2026). Returns the server's list afterwards.
  */
-async function finishLeaving(userId: string, listed: string[]): Promise<void> {
+async function tellAboutFamilies(userId: string): Promise<{ family_id: string; member_id: string }[]> {
+  const listed = await api().myFamilies(userId);
+  const ids = listed.map((f) => f.family_id);
+  // Leaving first: the server allows three families, and one left makes room for one started.
+  const left = await finishLeaving(userId, ids);
+  const started = await startFamilies(userId, ids);
+  return left || started ? api().myFamilies(userId) : listed;
+}
+
+/** Makes on the server the families made here. Says whether its list has changed. */
+async function startFamilies(userId: string, listed: string[]): Promise<boolean> {
+  let changed = false;
+  for (const id of useApp.getState().cloud?.starting ?? []) {
+    const { cloud, families } = useApp.getState();
+    const memberId = cloud?.memberships[id]?.memberId;
+    const key = appReplica.familyKey(id, 1);
+    const mine = cloud && appReplica.keyPair(cloud.currentVersion);
+    // Listed: it was made at an earlier try, and only the answer was lost.
+    if (!listed.includes(id) && memberId && key && mine) {
+      await flushSaves(); // this device knows it, even after a restart, before the server does
+      try {
+        await api().createFamily(id, memberId, seal(key, mine.publicKey));
+      } catch (e) {
+        if (!(e instanceof CloudError) || e.offline) throw e;
+        const full = /up to 3 families/i.test(e.message) && !useApp.getState().cloud?.leaving?.length;
+        const there = e.code === '23505' && (await api().myFamilies(userId)).some((f) => f.family_id === id);
+        if (full || (e.code === '23505' && !there)) {
+          // It cannot go there (this account joined other families on another device meanwhile): nothing is lost, it stays here.
+          useApp.getState().keepOnPhone(id);
+          toast(`${families[id]?.name || 'This family'} is kept on this phone only. ${full ? 'You are in 3 families in the cloud already: leave one to move it there.' : 'It could not be moved to the cloud.'}`, { tone: 'warn' });
+          continue;
+        }
+        if (!there) {
+          console.warn('Could not start a family on the server yet; the next sync tries again', e);
+          continue;
+        }
+      }
+      changed = true;
+    }
+    useApp.setState((s) => {
+      if (s.cloud?.starting) s.cloud.starting = s.cloud.starting.filter((x) => x !== id);
+    });
+  }
+  return changed;
+}
+
+/**
+ * The families this person is leaving. Their papers go first, with the family's own sync. Once
+ * nothing of theirs is left in it the family leaves this device, and then the server is told. One
+ * that is off this device already (deleted, or kept on this phone only) only needs telling.
+ * At the start of a sync (`listed`) an edit still to be sent is waited for too; at its end, one that
+ * could not go waits for something that is not coming. Says whether the server's list has changed.
+ */
+async function finishLeaving(userId: string, listed?: string[]): Promise<boolean> {
   const leaving = useApp.getState().cloud?.leaving ?? [];
-  if (!leaving.length) return;
+  for (const id of leaving) {
+    if (!useApp.getState().cloud?.memberships[id] || removalsLeft(appReplica, id) > 0) continue;
+    if (!listed || readyToSend(appReplica, id) === 0) useApp.getState().forgetFamily(id);
+  }
+  const out = leaving.filter((id) => !useApp.getState().cloud?.memberships[id]);
+  if (out.length === 0) return false;
   // What this device keeps is saved before the server's copy goes.
   await flushSaves();
-  if (useSaveHealth.getState().writeFailing) return;
-  const told = await tellServer(api(), userId, leaving, listed);
-  useApp.setState((s) => {
-    if (s.cloud?.leaving) s.cloud.leaving = s.cloud.leaving.filter((id) => !told.includes(id));
-  });
+  if (useSaveHealth.getState().writeFailing) return false;
+  const there = listed ?? (await api().myFamilies(userId)).map((f) => f.family_id);
+  let changed = false;
+  for (const id of out) {
+    // Not listed: the server had heard already, and only its answer was lost.
+    if (there.includes(id)) {
+      try {
+        await giveUpPlace(api(), userId, id);
+        changed = true;
+      } catch (e) {
+        if (e instanceof CloudError && e.offline) throw e;
+        console.warn('Could not tell the server about a family that was left; the next sync tries again', e);
+        continue;
+      }
+    }
+    useApp.setState((s) => {
+      if (s.cloud?.leaving) s.cloud.leaving = s.cloud.leaving.filter((x) => x !== id);
+    });
+  }
+  return changed;
+}
+
+let familyList: Promise<unknown> = Promise.resolve();
+
+/**
+ * Work on the list of families, one at a time. A sync and an invite can ask for it together, and a
+ * list read just before a new family reached the server would take that family off this device.
+ */
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const mine = familyList.then(work);
+  familyList = mine.catch(() => undefined);
+  return mine;
 }
 
 /** Families and family keys from the server: new ones arrive, ones this account left or was removed from go. */
-export async function syncMemberships(): Promise<void> {
+export function syncMemberships(): Promise<void> {
+  return inTurn(readMemberships);
+}
+
+async function readMemberships(): Promise<void> {
   const cloud = useApp.getState().cloud;
   if (!cloud) return;
-  const listed = await api().myFamilies(cloud.userId);
-  await finishLeaving(cloud.userId, listed.map((f) => f.family_id));
-  // Not the ones this person is out of here, told or not yet: they must not come back.
-  const server = listed.filter((f) => !cloud.leaving?.includes(f.family_id));
+  const listed = await tellAboutFamilies(cloud.userId);
+  // Not the ones this person is out of here already: they must not come back, though the server may not have heard yet.
+  const { leaving = [], memberships = {} } = useApp.getState().cloud ?? {};
+  const server = listed.filter((f) => !leaving.includes(f.family_id) || memberships[f.family_id]);
   const keys = await api().myFamilyKeys(cloud.userId);
   const opened: Record<string, Record<string, string>> = {};
   for (const k of keys) {
@@ -285,11 +377,16 @@ export async function syncMemberships(): Promise<void> {
     }
   }
   const serverIds = new Set(server.map((f) => f.family_id));
-  const now = useApp.getState();
-  // A family moved to this phone only meanwhile is not the server's to take away: this is its one copy (22 Dec 2026).
-  const gone = Object.keys(now.cloud?.memberships ?? {}).filter((id) => cloud.memberships[id] && !serverIds.has(id) && now.families[id]?.storage !== 'local');
+  const now = useApp.getState().cloud;
+  const gone = Object.keys(now?.memberships ?? {}).filter((id) => cloud.memberships[id] && !serverIds.has(id) && !now?.starting?.includes(id));
   for (const id of gone) {
-    const name = useApp.getState().families[id]?.name;
+    const family = useApp.getState().families[id];
+    // Kept on this phone only: the server takes back the place there, never this copy.
+    if (family?.storage === 'local') {
+      useApp.getState().keepOnPhone(id);
+      continue;
+    }
+    const name = family?.name;
     useApp.getState().forgetFamily(id);
     if (name) toast(`You are no longer in ${name}. Its papers have left this device.`, { tone: 'info' });
   }
@@ -297,7 +394,7 @@ export async function syncMemberships(): Promise<void> {
     if (!s.cloud) return;
     for (const f of server) {
       // Left, or moved to this phone only, while the server was answering.
-      if (s.cloud.leaving?.includes(f.family_id) || s.families[f.family_id]?.storage === 'local') continue;
+      if (s.cloud.leaving?.includes(f.family_id) && !s.cloud.memberships[f.family_id]) continue;
       // Left and joined again: a new member card, so the old copy and place in the sync are stale.
       // Bring the family down again from the start (re-test N36).
       const before = s.cloud.memberships[f.family_id]?.memberId;
@@ -319,7 +416,9 @@ export async function syncMemberships(): Promise<void> {
       if (!s.families[f.family_id]) s.families[f.family_id] = emptyFamily(f.family_id);
     }
     if (!s.session.familyId || !s.families[s.session.familyId]) {
-      const first = familyToOpen(server, s.cloud.familyKeys);
+      const here = server.filter((f) => s.cloud?.memberships[f.family_id]);
+      const staying = here.filter((f) => !s.cloud?.leaving?.includes(f.family_id));
+      const first = familyToOpen(staying.length ? staying : here, s.cloud.familyKeys);
       if (first) s.session = { familyId: first };
     }
     s.cloud.membershipsAt = Date.now();
@@ -417,6 +516,17 @@ function claimMyMember(familyId: string) {
   });
 }
 
+/**
+ * Was this device removed from its account, or the account deleted? Then its data leaves it, and there
+ * is nothing to sync. Only on the server's word: one that merely does not know this device (a restored
+ * backup, say) must never cost anyone the copy that is here.
+ */
+async function letGo(deviceId: string): Promise<boolean> {
+  const why = await api().deviceGone(deviceId).catch(() => null);
+  if (why) onGone?.(why);
+  return !!why;
+}
+
 async function round(): Promise<void> {
   const s0 = useApp.getState();
   if (!s0.cloud || !deviceReady()) return;
@@ -424,14 +534,21 @@ async function round(): Promise<void> {
   const { data: auth, error: authError } = await supabase().auth.getSession();
   if (!auth.session) {
     if (authError && /fetch|network/i.test(authError.message)) throw new CloudError('No internet', undefined, true);
+    // Its sign-in was ended, perhaps by a password change. Someone who lost this phone may have removed it too.
+    if (await letGo(s0.device.deviceId)) return;
     throw new SessionGone();
   }
   // This device's papers and keys belong to its own account: never sync them with another's sign-in.
   if (auth.session.user.id !== s0.cloud.userId) throw new OtherAccountSignedIn();
   await initCrypto();
-  const touch = await api().touchDevice(s0.device.deviceId, deviceName());
+  const touch = await api().touchDevice(s0.device.deviceId, deviceName()).catch(async (e) => {
+    // A sign-in outlives its deleted account by up to an hour: the server finds nobody to list this device under.
+    if (e instanceof CloudError && e.code === '23503' && (await letGo(s0.device.deviceId))) return null;
+    throw e;
+  });
+  if (!touch) return;
   if (touch.revoked) {
-    onRevoked?.();
+    onGone?.('removed');
     return;
   }
   await saveUnlockSecret().catch((e) => console.warn('Could not save the way back in for a forgotten PIN', e));
@@ -440,22 +557,27 @@ async function round(): Promise<void> {
   await changeKeysIfDue().catch((e) => console.warn('Could not check the family keys', e));
   const cloud = useApp.getState().cloud;
   if (!cloud) return;
+  // What is about to be sent is saved here first: closed halfway, the app then sends it again instead of forgetting it.
+  await flushSaves();
+  const notThereYet = (familyId: string) => !!useApp.getState().cloud?.starting?.includes(familyId);
   for (const familyId of Object.keys(cloud.memberships)) {
+    if (notThereYet(familyId)) continue; // the server could not make it yet
     if (!appReplica.currentFamilyKey(familyId)) {
       console.warn(`Sync: no key on this device yet for family ${familyId}; it waits`);
       continue;
     }
     const cloudOnly = !!useApp.getState().device.cloudOnly?.[familyId];
-    await syncFamily(api(), appReplica, familyId, { files: cipherStore, notices, prefetch: !cloudOnly });
+    await syncFamily(api(), appReplica, familyId, { files: cipherStore, notices, prefetch: !cloudOnly && !cloud.leaving?.includes(familyId) });
     claimMyMember(familyId);
     if (cloudOnly) await sweepLocalCopies(familyId);
   }
   // A claim queues one more change: send it now.
   for (const familyId of Object.keys(useApp.getState().cloud?.memberships ?? {})) {
-    if (readyToSend(appReplica, familyId) > 0 && appReplica.currentFamilyKey(familyId)) {
+    if (readyToSend(appReplica, familyId) > 0 && appReplica.currentFamilyKey(familyId) && !notThereYet(familyId)) {
       await syncFamily(api(), appReplica, familyId, { files: cipherStore, notices });
     }
   }
+  await inTurn(() => finishLeaving(cloud.userId));
   await flushSaves();
   watchRealtime();
 }

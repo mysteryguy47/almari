@@ -7,7 +7,8 @@
  */
 import { CloudError, type CloudApi } from './api';
 
-type FilesApi = Pick<CloudApi, 'familyMembers' | 'listFiles' | 'removeFiles'>;
+type DoorApi = Pick<CloudApi, 'familyMembers' | 'familyInvites' | 'revokeInvite'>;
+type FilesApi = DoorApi & Pick<CloudApi, 'listFiles' | 'removeFiles'>;
 
 /** Is this account the only one in the family, by the server's word now? */
 export async function aloneIn(api: Pick<CloudApi, 'familyMembers'>, userId: string, familyId: string): Promise<boolean> {
@@ -15,9 +16,26 @@ export async function aloneIn(api: Pick<CloudApi, 'familyMembers'>, userId: stri
   return rows.length > 0 && rows.every((r) => r.user_id === userId);
 }
 
+/**
+ * Alone in the family, and nobody can come in any more: its open invites are cancelled first. Asked
+ * before the last one in a family deletes it, or keeps it on their phone only. Someone who joined
+ * just then would find a family without its files, or keep papers its owner believed gone.
+ * `cancelled` hears of each invite that stopped, for whoever still shows its link.
+ */
+export async function aloneForGood(api: DoorApi, userId: string, familyId: string, cancelled?: (inviteId: string) => void): Promise<boolean> {
+  if (!(await aloneIn(api, userId, familyId))) return false;
+  const open = (await api.familyInvites(familyId)).filter((i) => !i.accepted_at && !i.revoked_at);
+  if (open.length === 0) return true;
+  for (const invite of open) {
+    await api.revokeInvite(invite.id);
+    cancelled?.(invite.id);
+  }
+  return aloneIn(api, userId, familyId); // one of them may have been used a moment before
+}
+
 /** Erases the stored files of a family only this account is in, and leaves any other family's alone. Says whether it was alone. */
 export async function eraseFilesIfAlone(api: FilesApi, userId: string, familyId: string): Promise<boolean> {
-  if (!(await aloneIn(api, userId, familyId))) return false;
+  if (!(await aloneForGood(api, userId, familyId))) return false;
   let before: string | undefined;
   // The server lists at most 1,000 at a time: again, until none is left.
   for (;;) {
@@ -30,24 +48,8 @@ export async function eraseFilesIfAlone(api: FilesApi, userId: string, familyId:
   }
 }
 
-/**
- * Tells the server about families this person is already out of on this device: the files first if
- * nobody else is in one, then their place, which ends a family with nobody left. `listed` is where
- * the server still has them; a family missing there was told before and only the answer was lost.
- * Says which ones the server knows about now. The others wait for the next sync, and stop nothing.
- */
-export async function tellServer(api: FilesApi & Pick<CloudApi, 'leaveFamily'>, userId: string, leaving: string[], listed: string[]): Promise<string[]> {
-  const told: string[] = [];
-  for (const id of leaving) {
-    try {
-      if (listed.includes(id)) {
-        await eraseFilesIfAlone(api, userId, id);
-        await api.leaveFamily(id);
-      }
-      told.push(id);
-    } catch (e) {
-      console.warn('Could not tell the server about a family that was left; the next sync tries again', e);
-    }
-  }
-  return told;
+/** Gives up this account's place in a family, which ends a family nobody else is in: its files go first. */
+export async function giveUpPlace(api: FilesApi & Pick<CloudApi, 'leaveFamily'>, userId: string, familyId: string): Promise<void> {
+  await eraseFilesIfAlone(api, userId, familyId);
+  await api.leaveFamily(familyId);
 }

@@ -12,15 +12,14 @@ import { Card, goOn, Screen } from '@/components/Layout';
 import { useSignOut } from '@/components/SignOut';
 import { Symbols } from '@/components/Symbols';
 import { T } from '@/components/Text';
-import { initCrypto } from '@/lib/crypto';
 import { useApp } from '@/store/app-store';
 import { useDeviceReady } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
-import { nextRoute, useDeviceSetup } from '@/sync/account';
+import { nextRoute, setUpKeys, useDeviceSetup } from '@/sync/account';
 import type { FreshStart } from '@/sync/api';
 import { approvalMessage, beginApproval, pollApproval, startFreshAccount } from '@/sync/actions';
 import { api, requestSync } from '@/sync/runtime';
-import { checkDevice, pendingPublicKey, type DeviceState } from '@/sync/vault';
+import { pendingPublicKey, type DeviceState } from '@/sync/vault';
 import { space } from '@/theme/tokens';
 
 export default function DeviceSetup() {
@@ -33,15 +32,29 @@ export default function DeviceSetup() {
   const [confirmFresh, setConfirmFresh] = useState(false);
   const [fresh, setFresh] = useState<FreshStart | null>(null);
   const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const signOut = useSignOut();
 
+  // A new account whose keys were being made when the connection dropped or the app was closed gets
+  // them here, and one that needs nothing more goes on. Only the rest needs letting in.
+  const signedIn = !!cloud;
+  const needsLettingIn = state?.status === 'needs-approval';
   useEffect(() => {
-    if (!cloud || state) return;
-    initCrypto()
-      .then(() => checkDevice(api(), cloud.userId, deviceId, cloud.keyring))
-      .then(setState)
-      .catch((e) => setError((e as Error).message));
-  }, [cloud, deviceId, state]);
+    if (!signedIn || ready || needsLettingIn) return;
+    let alive = true;
+    setUpKeys()
+      .then(() => {
+        if (!alive) return;
+        setError(undefined);
+        setState(useDeviceSetup.get());
+      })
+      .catch((e) => {
+        if (alive) setError((e as Error).message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [signedIn, ready, needsLettingIn, attempt]);
 
   // Re-test N37: a Start fresh asked for earlier from this device, still waiting or now ready.
   const canStartFresh = state?.status === 'needs-approval' && !state.familyCanHelp;
@@ -137,10 +150,23 @@ export default function DeviceSetup() {
   return (
     <Screen title="Set up this device" back={false} testID="device-setup">
       <T variant="body" color="ink2" style={styles.lead}>
-        Your family’s papers are locked with keys that live on your devices, never on our server. This device needs letting in.
+        Your family’s papers are locked with keys that live on your devices, never on our server.{s ? ' This device needs letting in.' : ''}
       </T>
-      {error ? <T variant="smallStrong" color="sindoor" style={styles.lead}>{error}</T> : null}
-      {!s ? <T variant="small" color="ink3">Checking…</T> : null}
+      {error ? <T variant="smallStrong" color="sindoor" style={styles.lead} testID="device-error">{error}</T> : null}
+      {!s && !error ? <T variant="small" color="ink3">Checking…</T> : null}
+      {!s && error ? (
+        <View style={styles.again}>
+          <Button
+            label="Try again"
+            variant="secondary"
+            onPress={() => {
+              setError(undefined);
+              setAttempt((n) => n + 1);
+            }}
+            testID="device-try-again"
+          />
+        </View>
+      ) : null}
       {s && (s.ownDevices.length > 0 || s.familyCanHelp) ? (
         <Card style={styles.card}>
           <T variant="heading">Ask to be let in</T>
@@ -216,5 +242,6 @@ function whenText(iso: string): string {
 const styles = StyleSheet.create({
   lead: { marginBottom: space.lg },
   card: { gap: space.sm, marginBottom: space.lg },
+  again: { marginBottom: space.lg },
   actions: { gap: space.md, marginTop: space.xxl },
 });

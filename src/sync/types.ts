@@ -24,6 +24,8 @@ export interface OutboxEntry {
   data: unknown | null;
   /** When it was queued; also tells a newer edit from the one being sent. */
   at: number;
+  /** Files this change takes out of the paper (all of them, for a purge): they leave the server once it has the change. */
+  files?: string[];
   /** Seal it with a new record key: the family key changed, and the old record key went with whoever left. */
   fresh?: boolean;
 }
@@ -40,6 +42,8 @@ export interface FamilySync {
   publicKeys: Record<string, { version: number; key: string }>;
   /** Files saved here that still need uploading. */
   pendingUploads: string[];
+  /** Files no paper uses any more, to erase from the server: kept until it has said yes. */
+  pendingRemovals?: string[];
   lastSyncedAt?: number;
   lastError?: string;
 }
@@ -68,10 +72,20 @@ export interface CloudState {
   memberships: Record<string, { memberId: string }>;
   sync: Record<string, FamilySync>;
   /**
-   * Families this person is out of on this device (left, deleted, or kept on this phone only now) that
-   * the server has not been told about yet. The next sync tells it (runtime, syncMemberships).
+   * What this device has done with its families and the server has not confirmed yet. The device goes
+   * first and remembers it here, and each sync tells the server again until it has heard (runtime,
+   * tellAboutFamilies): a dropped connection leaves nobody half way.
+   * `starting`: made here, or moved to the cloud from this phone only.
+   * `leaving`: this person's papers are on their way out of it, or it has left this device already
+   * (left, deleted, or kept on this phone only now).
    */
+  starting?: string[];
   leaving?: string[];
+  /**
+   * Its person has asked here for the account to be deleted, and was told that these families, kept on
+   * this phone only, go with it. If the server's answer is lost, the next sync finds the account gone.
+   */
+  deleting?: string[];
   /** When the account's Recovery Kit was made, as the server says; kept current by each sync (runtime). */
   kitCreatedAt?: string;
   pendingApproval?: PendingApproval;

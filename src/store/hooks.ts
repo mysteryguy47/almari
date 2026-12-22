@@ -39,7 +39,8 @@ export function useMyFamilies(): Family[] {
   const cloud = useApp((s) => s.cloud);
   const families = useApp((s) => s.families);
   return useMemo(() => {
-    const ids = Object.keys(cloud?.memberships ?? {});
+    // Not one this person is leaving: their papers are on their way out of it.
+    const ids = Object.keys(cloud?.memberships ?? {}).filter((id) => !cloud?.leaving?.includes(id));
     const fromAccount = ids.map((id) => families[id]).filter((f): f is Family => !!f && !f.isSample);
     const local = Object.values(families).filter((f) => f.storage === 'local' && !f.isSample && !ids.includes(f.id));
     return [...fromAccount, ...local];

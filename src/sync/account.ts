@@ -16,7 +16,7 @@ import { toast, useUi } from '@/store/ui-store';
 
 import { CloudError } from './api';
 import { setGoogleSignInPending } from './oauth-flag';
-import { api, deviceReady, separateClient, setRevokedHandler, stopRealtime, supabase, syncNow, whileCheckingSignIn } from './runtime';
+import { api, deviceReady, separateClient, setGoneHandler, stopRealtime, supabase, syncNow, whileCheckingSignIn } from './runtime';
 import type { CloudState } from './types';
 import { checkDevice, setUpNewAccount, type DeviceState } from './vault';
 
@@ -96,10 +96,11 @@ export const useDeviceSetup = (() => {
 })();
 
 let settingUp: Promise<void> | null = null;
+let settingKeys: Promise<void> | null = null;
 
 /**
  * Sets up the cloud state for whoever just signed in, and this device's keys.
- * Calls that overlap share one run, so a new account never gets two sets of keys.
+ * Calls that overlap share one run.
  */
 export function afterSignIn(): Promise<void> {
   settingUp ??= setUpAfterSignIn().finally(() => {
@@ -139,24 +140,48 @@ async function setUpAfterSignIn(): Promise<void> {
     d.device.noAccount = false;
   });
 
-  const cloud = useApp.getState().cloud as CloudState;
-  const state = await checkDevice(api(), user.id, useApp.getState().device.deviceId, cloud.keyring);
+  await settingKeys?.catch(() => undefined); // one from before this sign-in may not have been allowed yet
+  await setUpKeys();
+}
+
+/**
+ * This device's keys for the account that is signed in on it. It also takes up a set-up that stopped
+ * half way (the connection dropped, or the app was closed), when Almari opens again and on "Set up
+ * this device", which said "Checking…" for ever then (22 Dec 2026). It is not a sign-in: a forgotten
+ * PIN waits for a real one (setUpAfterSignIn). Calls that overlap share one run, so a new account
+ * never gets two sets of keys.
+ */
+export function setUpKeys(): Promise<void> {
+  settingKeys ??= makeOrCheckKeys().finally(() => {
+    settingKeys = null;
+  });
+  return settingKeys;
+}
+
+async function makeOrCheckKeys(): Promise<void> {
+  await initCrypto();
+  const { cloud, device } = useApp.getState();
+  if (!cloud) return;
+  const state = await checkDevice(api(), cloud.userId, device.deviceId, cloud.keyring);
   useDeviceSetup.set(state);
+  // Let in meanwhile (the waiting screen asks at the same time): the keys that brought stay as they are.
+  const untouched = () => useApp.getState().cloud?.keyring === cloud.keyring;
   if (state.status === 'new-account') {
-    const keys = await setUpNewAccount(api(), user.id);
+    const keys = await setUpNewAccount(api(), cloud.userId, cloud.keyring, async (keyring) => {
+      useApp.setState((d) => {
+        if (d.cloud && !d.cloud.keyring.length) d.cloud.keyring = keyring;
+      });
+      await flushSaves();
+    });
     useApp.setState((d) => {
       if (d.cloud) Object.assign(d.cloud, keys);
     });
-  } else if (state.status === 'ready') {
+  } else if (untouched()) {
     useApp.setState((d) => {
       if (!d.cloud) return;
-      d.cloud.keyring = state.keyring;
+      d.cloud.keyring = state.status === 'ready' ? state.keyring : state.partialKeyring;
       d.cloud.currentVersion = state.currentVersion;
-      d.cloud.kitCreatedAt = state.kitCreatedAt ?? undefined;
-    });
-  } else {
-    useApp.setState((d) => {
-      if (d.cloud) d.cloud.currentVersion = state.currentVersion;
+      if (state.status === 'ready') d.cloud.kitCreatedAt = state.kitCreatedAt ?? undefined;
     });
   }
   if (deviceReady()) await syncNow();
@@ -437,32 +462,60 @@ export async function changePassword(next: string, current?: string): Promise<st
 
 let signingOut: Promise<void> | null = null;
 
-/** Signs out and removes everything Almari keeps on this device. The family's copy on the server is untouched. */
-export function signOutAndForget(): Promise<void> {
+/**
+ * Signs out and removes everything Almari keeps on this device. The family's copy on the server is
+ * untouched. `gone`: the server has let this device go already (removed, or its account deleted).
+ */
+export function signOutAndForget(gone = false): Promise<void> {
   // One at a time: retiring this device can make a sync notice it was removed and ask again.
-  signingOut ??= forgetThisDevice().finally(() => {
+  signingOut ??= forgetThisDevice(gone).finally(() => {
     signingOut = null;
   });
   return signingOut;
 }
 
-async function forgetThisDevice(): Promise<void> {
+async function forgetThisDevice(gone: boolean): Promise<void> {
   stopRealtime();
+  // Cleared before anything else is asked of the server: if the app is closed now, nobody can sign in
+  // here again to finish (22 Dec 2026).
+  if (gone) await clearThisDevice();
   // This device's keys are about to be wiped, so it can no longer approve anyone: take it off
   // the account's device list. Best effort, and never long enough to hold up signing out offline.
-  if (useApp.getState().cloud && deviceReady()) {
+  else if (useApp.getState().cloud && deviceReady()) {
     const retire = api().revokeDevice(useApp.getState().device.deviceId).catch(() => undefined);
     await Promise.race([retire, new Promise((r) => setTimeout(r, 4000))]);
   }
   await supabase().auth.signOut({ scope: 'local' }).catch(() => undefined);
+  if (!gone) await clearThisDevice();
+}
+
+async function clearThisDevice(): Promise<void> {
   useApp.getState().clearLocal();
   useUi.getState().setSetupAbout(undefined); // and the setup answers kept through a reload (re-test N18)
   useUi.getState().lock();
   await flushSaves();
 }
 
-setRevokedHandler(() => {
-  void signOutAndForget().then(() => toast('This device was removed from your account, so Almari’s data has left it.', { tone: 'warn' }));
+/**
+ * The account was deleted: on another of its devices, or here with the server's answer lost. A family
+ * kept on this phone only stays, unless its person was told here that it goes too: this is its only copy.
+ */
+async function leaveDeletedAccount(): Promise<void> {
+  useApp.getState().forgetAccount();
+  const staying = Object.values(useApp.getState().families).map((f) => f.name);
+  if (staying.length) {
+    stopRealtime();
+    await flushSaves();
+    await supabase().auth.signOut({ scope: 'local' }).catch(() => undefined);
+  } else await signOutAndForget(true);
+  const kept = staying.length ? ` ${staying.join(' and ')} ${staying.length > 1 ? 'stay: they are' : 'stays: it is'} kept on this phone only.` : '';
+  toast(`Your Almari account was deleted, so its papers have left this device.${kept}`, { tone: 'info' });
+}
+
+setGoneHandler((why) => {
+  if (signingOut) return; // this device's own sign-out, which takes it off the account first
+  if (why === 'deleted') void leaveDeletedAccount();
+  else void signOutAndForget(true).then(() => toast('This device was removed from your account, so Almari’s data has left it.', { tone: 'warn' }));
 });
 
 /** On start-up: is the saved session still good, and for the same account? */
@@ -484,4 +537,6 @@ export async function resumeSession(): Promise<void> {
     if (d.cloud) d.cloud = cloudFor(user, d.cloud);
   });
   if (deviceReady()) void syncNow();
+  // Signed in, but its set-up did not finish (the connection dropped, or the app was closed): go on with it.
+  else if (!useApp.getState().cloud?.pendingApproval) await setUpKeys().catch(() => undefined);
 }

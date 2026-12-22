@@ -27,6 +27,18 @@ function client(): SupabaseClient {
   return resetClient;
 }
 
+/**
+ * Whether this browser was removed from its account. It takes no sign-in and no PIN, so a lost
+ * laptop is wiped at its lock screen (22 Dec 2026).
+ */
+export async function wasRemoved(deviceId: string): Promise<boolean> {
+  try {
+    return (await new CloudApi(client()).deviceGone(deviceId)) === 'removed';
+  } catch {
+    return false; // no internet: asked again when Almari next opens, and once it is unlocked
+  }
+}
+
 export type ResetResult = { status: 'ok'; secret: string } | { status: 'wrong' | 'other-account' | 'removed' | 'error'; message: string };
 
 /** Emails a one-time code (6 to 10 digits, the project's setting) to the account. Never makes an account. */

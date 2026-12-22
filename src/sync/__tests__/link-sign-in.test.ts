@@ -22,7 +22,7 @@ const mockSeparate = {
 jest.mock('../runtime', () => ({
   api: jest.fn(),
   deviceReady: () => false,
-  setRevokedHandler: jest.fn(),
+  setGoneHandler: jest.fn(),
   stopRealtime: jest.fn(),
   syncNow: jest.fn(async () => undefined),
   separateClient: () => ({ auth: { verifyOtp: mockSeparate.verify, signOut: mockSeparate.signOut } }),

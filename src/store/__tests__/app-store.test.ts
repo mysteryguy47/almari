@@ -496,6 +496,22 @@ describe('saving on this device', () => {
     expect(store().device.textSize).toBe('large');
     expect(store().device.deviceId).not.toBe(before);
   });
+
+  it('a deleted account takes its families; one kept on this phone only stays, unless its person was told', () => {
+    signedInFamily();
+    const dukaan = store().createLocalFamily('Dukaan', { fullName: 'Ayush Khurana' });
+    if (!dukaan.ok) throw new Error(dukaan.error);
+    const [before, asked] = [store().device.deviceId, store()];
+    store().forgetAccount();
+    expect(Object.keys(store().families)).toEqual([dukaan.value]);
+    expect(store()).toMatchObject({ cloud: undefined, session: { familyId: dukaan.value }, device: { noAccount: true } });
+    expect(store().device.deviceId).not.toBe(before);
+    // Asked for here, with the warning that Dukaan goes too: everything goes.
+    useApp.setState({ families: asked.families, session: asked.session, device: asked.device, cloud: { ...asked.cloud!, deleting: [dukaan.value] } });
+    store().forgetAccount();
+    expect(store()).toMatchObject({ families: {}, session: {}, cloud: undefined });
+    expect(store().device.noAccount).toBeUndefined();
+  });
 });
 
 describe('version labels in the activity log', () => {

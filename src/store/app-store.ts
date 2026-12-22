@@ -179,6 +179,11 @@ export interface AppState extends PersistedState {
 
   /** Forgets everything this device holds for the account (sign-out, a removed device). Keeps the theme. */
   clearLocal(): void;
+  /**
+   * The account was deleted: its families leave this device. One kept on this phone only stays, unless
+   * its person was told here that it goes too (cloud.deleting). With none staying, everything goes.
+   */
+  forgetAccount(): void;
 
   // ---- families
   /** Starts using Almari on this phone only, without an account. */
@@ -191,6 +196,12 @@ export interface AppState extends PersistedState {
   addFamily(family: Family, open: boolean): void;
   /** Takes a family off this device (left it, removed, or deleted). */
   forgetFamily(familyId: ID): void;
+  /** This person is leaving one of the account's families: remembered until the server has heard (runtime, finishLeaving). */
+  startLeaving(familyId: ID): void;
+  /** Opens a family this person stays in, instead of the one they are leaving. */
+  openAnother(): void;
+  /** One of the account's families is kept on this phone only from now on, by the person whose device this is. */
+  keepOnPhone(familyId: ID): void;
   switchFamily(familyId: ID): void;
   renameFamily(name: string): void;
   /** The nameplate's year; undefined takes the year off the nameplate. */
@@ -365,6 +376,22 @@ function upsert<T extends { id: ID; createdAt: number; updatedAt: number; create
   return { id, created: true };
 }
 
+/** This account's place in a family leaves this device: its membership, place in the sync and keys. */
+function dropPlace(cloud: CloudState, familyId: ID) {
+  delete cloud.memberships[familyId];
+  delete cloud.sync[familyId];
+  delete cloud.familyKeys[familyId];
+  if (cloud.starting) cloud.starting = cloud.starting.filter((id) => id !== familyId);
+}
+
+/** The family to show when the open one goes: one this person stays in comes before one they are leaving. */
+function anotherFamily(s: PersistedState): ID | undefined {
+  const cloud = Object.keys(s.cloud?.memberships ?? {}).filter((id) => s.families[id]);
+  return cloud.find((id) => !s.cloud?.leaving?.includes(id))
+    ?? Object.values(s.families).find((f) => f.storage === 'local' && !f.isSample)?.id
+    ?? cloud[0];
+}
+
 /** Removes a member's own items from a family (on leaving or removal); files are deleted too. */
 function dropPersonalItems(family: Family, memberId: ID) {
   for (const doc of family.documents) {
@@ -456,6 +483,20 @@ export const useApp = create<AppState>()(
           });
         },
 
+        forgetAccount() {
+          const { cloud, families } = get();
+          const stays = (f: Family) => f.storage === 'local' && !f.isSample && !cloud?.deleting?.includes(f.id);
+          const [staying, going] = [Object.values(families).filter(stays), Object.values(families).filter((f) => !stays(f))];
+          if (!staying.length) return get().clearLocal();
+          for (const f of going) get().forgetFamily(f.id);
+          set((s) => {
+            s.cloud = undefined;
+            // As if it had never had an account: a new number too, since the server still knows the old one.
+            s.device.noAccount = true;
+            s.device.deviceId = newId();
+          });
+        },
+
         // ---------------------------------------------------------- families
         useWithoutAccount() {
           set((s) => {
@@ -508,14 +549,9 @@ export const useApp = create<AppState>()(
             for (const doc of family?.documents ?? []) doc.files.forEach((f) => void removeFile(f).catch(() => undefined));
             delete s.families[familyId];
             if (s.device.sharingKnown) delete s.device.sharingKnown[familyId];
-            if (s.cloud) {
-              delete s.cloud.memberships[familyId];
-              delete s.cloud.sync[familyId];
-              delete s.cloud.familyKeys[familyId];
-            }
+            if (s.cloud) dropPlace(s.cloud, familyId);
             if (s.session.familyId === familyId) {
-              const next = Object.keys(s.cloud?.memberships ?? {}).find((id) => s.families[id])
-                ?? Object.values(s.families).find((f) => f.storage === 'local' && !f.isSample)?.id;
+              const next = anotherFamily(s);
               s.session = next ? { familyId: next } : {};
             }
           });
@@ -554,6 +590,36 @@ export const useApp = create<AppState>()(
             // Personal papers now stay with their owners, so do their numbers.
             if (value === 'private') takeBackPrivateNumbers(family);
             log(family, viewer, 'privacy', SHARING_ACTIVITY[value]);
+          });
+        },
+
+        startLeaving(familyId) {
+          set((s) => {
+            if (s.cloud) s.cloud.leaving = [...(s.cloud.leaving ?? []).filter((id) => id !== familyId), familyId];
+          });
+        },
+
+        openAnother() {
+          set((s) => {
+            const next = anotherFamily(s);
+            if (next) s.session = { familyId: next };
+          });
+        },
+
+        keepOnPhone(familyId) {
+          set((s) => {
+            const family = s.families[familyId];
+            const memberId = s.cloud?.memberships[familyId]?.memberId;
+            if (!s.cloud || !family || !memberId) return;
+            family.storage = 'local';
+            family.localViewerId = memberId;
+            // The invites are the cloud copy's: a link still shown would open nothing (22 Dec 2026).
+            for (const m of family.members) {
+              m.inviteLink = undefined;
+              m.inviteId = undefined;
+            }
+            dropPlace(s.cloud, familyId);
+            if (s.device.cloudOnly) delete s.device.cloudOnly[familyId];
           });
         },
 

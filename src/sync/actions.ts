@@ -12,17 +12,18 @@ import {
 } from '@/lib/crypto';
 import { useApp, type Result } from '@/store/app-store';
 import { cipherStore } from '@/store/files';
+import { flushSaves } from '@/store/persist-storage';
 import { newId } from '@/store/secrets';
 import { toast, useUi } from '@/store/ui-store';
 
-import { CloudError, type DeviceRequest, type DeviceRow, type FreshStart, type InviteRow } from './api';
+import { CloudError, NO_INTERNET, type DeviceRequest, type DeviceRow, type FreshStart, type InviteRow } from './api';
 import { appOrigin, signOutAndForget } from './account';
 import { inviteContext } from './contexts';
 import { queueChanges } from './engine';
-import { aloneIn, eraseFilesIfAlone } from './erase';
+import { aloneForGood, aloneIn, eraseFilesIfAlone } from './erase';
 import { allRecords, emptyFamily } from './model';
-import { api, appReplica, deviceName, deviceReady, requestSync, setKeyChangedHandler, syncMemberships, syncNow, useSyncStatus } from './runtime';
-import { emptySync, type CloudState, type FamilySync } from './types';
+import { api, appReplica, deviceName, deviceReady, requestSync, setKeyChangedHandler, sweepLocalCopies, syncMemberships, syncNow, useSyncStatus } from './runtime';
+import { emptySync, type CloudState } from './types';
 import { approveRequest, checkApproval, makeKit, requestApproval, startFresh, openWithKit, type ApprovalCheck } from './vault';
 
 const ok = <T,>(value: T): Result<T> => ({ ok: true, value });
@@ -58,6 +59,12 @@ function localFamilyOpen(): Family | undefined {
 
 // ---------------------------------------------------------------- families
 
+/**
+ * Starts a family. With an account it is made here first, and the next sync makes it on the server
+ * (runtime, startFamilies), so it works without internet too. The server used to come first: when
+ * its answer was lost, a second try made a second family, and the first one opened as "Opening your
+ * family" for ever, taking one of the three places (22 Dec 2026).
+ */
 export async function createFamily(name: string, you: Pick<Member, 'fullName' | 'dob' | 'gender' | 'phone'>): Promise<Result<ID>> {
   // Without an account, the family lives on this phone only.
   if (!useApp.getState().cloud) return useApp.getState().createLocalFamily(name, you);
@@ -69,8 +76,6 @@ export async function createFamily(name: string, you: Pick<Member, 'fullName' | 
     }
     const familyId = newId();
     const memberId = newId();
-    const familyKey = randomKey();
-    await api().createFamily(familyId, memberId, seal(familyKey, myPublicKey()));
     const now = Date.now();
     const family: Family = {
       ...emptyFamily(familyId, name.trim(), memberId),
@@ -82,9 +87,7 @@ export async function createFamily(name: string, you: Pick<Member, 'fullName' | 
     };
     useApp.setState((d) => {
       if (!d.cloud) return;
-      d.cloud.memberships[familyId] = { memberId };
-      d.cloud.familyKeys[familyId] = { '1': toB64(familyKey) };
-      d.cloud.sync[familyId] = emptySync();
+      startsInCloud(d.cloud, familyId, memberId);
       d.cloud.name = you.fullName.trim();
       d.families[familyId] = family;
       d.session = { familyId };
@@ -95,6 +98,14 @@ export async function createFamily(name: string, you: Pick<Member, 'fullName' | 
   } catch (e) {
     return fail(e);
   }
+}
+
+/** The account is in this family from now on, with a new key; the next sync makes it on the server. */
+function startsInCloud(cloud: CloudState, familyId: ID, memberId: ID): void {
+  cloud.memberships[familyId] = { memberId };
+  cloud.familyKeys[familyId] = { '1': toB64(randomKey()) };
+  cloud.sync[familyId] = emptySync();
+  cloud.starting = [...(cloud.starting ?? []).filter((id) => id !== familyId), familyId];
 }
 
 // ---------------------------------------------------------------- invites
@@ -112,11 +123,15 @@ export async function inviteMember(memberId: ID, familyId?: ID): Promise<Result<
     await initCrypto();
     const cloud = cloudOrThrow();
     // The newest family key goes in the invite: one from before someone left would open nothing new.
-    await syncMemberships().catch(() => undefined);
+    let problem: unknown;
+    await syncMemberships().catch((e: unknown) => {
+      problem = e;
+    });
     const s = useApp.getState();
     const family = familyId ? s.families[familyId] : currentFamily().family;
     const me = family && s.cloud?.memberships[family.id]?.memberId;
     if (!family || !me) return fail('No family open');
+    if (s.cloud?.starting?.includes(family.id)) return fail(problem ?? 'Almari could not reach the server. Try again.');
     const member = findMember(family, memberId);
     if (!member?.email || member.kind !== 'account') return fail('Add their email first');
     const fk = appReplica.currentFamilyKey(family.id);
@@ -202,9 +217,15 @@ export async function readInvite(
       return fail(`This invite is for another email, or has run out. Sign in with the email it was sent to${cloud ? ` (you are signed in as ${cloud.email})` : ''}, or ask for a new one.`);
     }
     if (invite.revoked_at) return fail('This invite was cancelled. Ask for a new one.');
-    const inFamily = !!cloud?.memberships[invite.family_id];
+    let inFamily = !!cloud?.memberships[invite.family_id];
     // Only the invite's own email can accept it (the server checks), so used + in the family + that email is this account.
-    const joined = !!invite.accepted_at && inFamily && invite.email.toLowerCase() === cloud?.email.toLowerCase();
+    const mine = invite.email.toLowerCase() === cloud?.email.toLowerCase();
+    if (invite.accepted_at && mine && !inFamily) {
+      // Used by this account, but the device does not know the family: perhaps only the server's answer was lost.
+      await syncNow();
+      inFamily = !!useApp.getState().cloud?.memberships[invite.family_id];
+    }
+    const joined = !!invite.accepted_at && inFamily && mine;
     if (invite.accepted_at && !inFamily) return fail('This invite has already been used.');
     let box: InviteBox;
     try {
@@ -229,7 +250,8 @@ export async function acceptInvite(inviteId: string, secret: string): Promise<Re
   try {
     const { invite, box } = read.value;
     const familyKey = fromB64(box.familyKey);
-    await told(invite.family_id); // left just before, and the server has not heard yet: that first
+    // Left just before, and the server has not heard yet: that comes first.
+    if ((await told([invite.family_id])) === 'later') throw notThrough();
     await api().acceptInvite(inviteId, seal(familyKey, myPublicKey()));
     useApp.setState((d) => {
       if (!d.cloud) return;
@@ -271,88 +293,96 @@ export async function askToJoin(inviteId: string): Promise<Result> {
 
 // ---------------------------------------------------------------- leaving, removing
 
-/**
- * A sync the next step depends on. syncNow never says that it failed, so this looks whether each of
- * these families got through, and stops if one did not.
- */
-async function syncOrStop(familyIds: ID[], through: (sync: FamilySync) => boolean = () => true): Promise<void> {
+/** Why the last sync did not get through: syncNow itself never says that it failed. */
+function notThrough(): CloudError {
+  const { state, message } = useSyncStatus.getState();
+  if (state === 'signed-out') return new CloudError('You are signed out on this device. Sign in again first.');
+  if (state === 'offline') return new CloudError(NO_INTERNET, 'offline', true);
+  return new CloudError(message ?? 'Almari could not reach the server. Try again.');
+}
+
+/** A sync the next step depends on. Stops unless these families got through (with none named, all of it). */
+async function syncOrStop(familyIds: ID[]): Promise<void> {
   const from = Date.now();
   await syncNow();
   const { sync } = cloudOrThrow();
-  if (familyIds.every((id) => (sync[id]?.lastSyncedAt ?? 0) >= from && through(sync[id]))) return;
-  const { state, message } = useSyncStatus.getState();
-  if (state === 'signed-out') throw new CloudError('You are signed out on this device. Sign in again first.');
-  if (state === 'offline') throw new CloudError('No internet. Connect to the internet, then try again.', 'offline', true);
-  throw new CloudError(message ?? 'Almari could not reach the server. Try again.');
+  const last = familyIds.length ? familyIds.map((id) => sync[id]?.lastSyncedAt) : [useSyncStatus.getState().lastSyncedAt];
+  if (!last.every((at) => (at ?? 0) >= from)) throw notThrough();
 }
-
-const nothingLeftToRemove = (sync: FamilySync) => !Object.values(sync.outbox).some((entry) => entry.data === null);
 
 /**
- * The viewer's own papers and member card leave these families, here and on the server. `syncOrStop`
- * comes first, so that without internet nothing changes: leaving used to begin on the device anyway,
- * and left the person's own family stuck on "Opening…" (22 Dec 2026). Should the connection drop in
- * between, the families come down again as the server has them.
+ * This person's papers and member card leave these families, and with the next sync so does the person
+ * (runtime, finishLeaving). `syncOrStop` comes first, so that without internet nothing changes. From
+ * here on it only goes forward: each sync takes it up again until the server has heard all of it,
+ * even after a restart. It used to be undone when the connection dropped, which left the person in
+ * the family without their card if only the server's answer was lost (22 Dec 2026).
  */
-async function takeMineOut(familyIds: ID[]): Promise<void> {
+function takeMineOut(familyIds: ID[]): void {
   const open = useApp.getState().session.familyId;
   for (const id of familyIds) {
-    useApp.getState().switchFamily(id);
+    const { startLeaving, switchFamily } = useApp.getState();
+    startLeaving(id);
+    switchFamily(id);
     if (useApp.getState().session.familyId === id) useApp.getState().leaveLocally();
   }
-  try {
-    await syncOrStop(familyIds, nothingLeftToRemove);
-  } catch (e) {
-    for (const id of familyIds) {
-      appReplica.updateSync(id, (sync) => void Object.assign(sync, emptySync(), { lastSyncedAt: undefined }));
-      appReplica.applyRemote(id, (family) => void Object.assign(family, emptyFamily(id, family.name)));
-    }
-    if (open) useApp.getState().switchFamily(open);
-    requestSync();
-    throw e;
-  }
+  if (open) useApp.getState().switchFamily(open);
 }
 
-/** This person is out of the family on this device. The next sync tells the server (runtime, finishLeaving). */
+/** Alone in the family for good (erase.ts). A link that was cancelled leaves its card: if the family stays after all, a new one can be made. */
+function aloneInItForGood(familyId: ID): Promise<boolean> {
+  return aloneForGood(api(), cloudOrThrow().userId, familyId, (inviteId) =>
+    useApp.setState((d) => {
+      const m = d.families[familyId]?.members.find((x) => x.inviteId === inviteId);
+      if (m) Object.assign(m, { inviteLink: undefined, inviteId: undefined });
+    }),
+  );
+}
+
+/** This family leaves this device at once; the next sync tells the server (runtime, finishLeaving). */
 function outOf(familyId: ID): void {
-  useApp.setState((s) => {
-    if (s.cloud) s.cloud.leaving = [...(s.cloud.leaving ?? []).filter((id) => id !== familyId), familyId];
-  });
+  useApp.getState().startLeaving(familyId);
   useApp.getState().forgetFamily(familyId);
 }
 
-/** 'later': the server could not be told yet, so its copy goes with the next sync. */
+/** 'later': the server has not heard all of it yet. It hears the rest with the next sync that reaches it. */
 export type Told = 'done' | 'later';
 
-/** Whether the server has heard that this person is out of the family. It is asked again first if not. */
-async function told(familyId: ID): Promise<Told> {
-  const waiting = () => !!useApp.getState().cloud?.leaving?.includes(familyId);
-  if (waiting()) await syncNow();
+/** Whether the server has heard that this person is out of these families. It is told now if not. */
+async function told(familyIds: ID[]): Promise<Told> {
+  const waiting = () => familyIds.some((id) => useApp.getState().cloud?.leaving?.includes(id));
+  if (waiting()) {
+    await flushSaves(); // this device knows it, even after a restart, before the server does
+    await syncNow();
+  }
   return waiting() ? 'later' : 'done';
 }
 
 /**
- * Leaves the open family. For the last one signed in to it that deletes it, papers and files and all,
- * and so it does for one kept on this phone only. The screen says which of the two it will be
- * (`deletesIt`); if the server now says otherwise, nothing happens. Leaving used to tell someone who
- * was alone in the family that it would keep going without them (22 Dec 2026).
+ * Leaves a family. For the last one signed in to it that deletes it, papers and files and all, and so
+ * it does for one kept on this phone only. The screen says which of the two it will be (`deletesIt`);
+ * if that is no longer so, nothing happens. Leaving used to tell someone who was alone in the family
+ * that it would keep going without them (22 Dec 2026). The family is named: the one open may be
+ * another by the time the PIN is typed.
  */
-export async function leaveFamily(deletesIt: boolean): Promise<Result<Told>> {
-  const local = localFamilyOpen();
-  if (local) {
-    useApp.getState().forgetFamily(local.id);
+export async function leaveFamily(familyId: ID, deletesIt: boolean): Promise<Result<Told>> {
+  const family = useApp.getState().families[familyId];
+  if (!family) return fail('This family is not on this device any more.');
+  const changed = (why: string) => fail(`${why} Nothing was changed: read this page again, then choose.`);
+  if (family.storage === 'local') {
+    if (!deletesIt) return changed(`${family.name} is on this phone only now, so leaving would delete it.`);
+    useApp.getState().forgetFamily(familyId);
     return ok('done');
   }
   try {
-    const { family } = currentFamily();
-    await syncOrStop([family.id]);
-    const alone = await aloneIn(api(), cloudOrThrow().userId, family.id);
-    if (alone !== deletesIt) {
-      return fail(`${alone ? `Only you are in ${family.name} now, so leaving would delete it.` : `Someone else is in ${family.name} now, so it would not be deleted.`} Nothing was changed: read this page again, then choose.`);
-    }
-    if (!alone) await takeMineOut([family.id]);
-    outOf(family.id);
-    return ok(await told(family.id));
+    await syncOrStop([familyId]);
+    const alone = deletesIt ? await aloneInItForGood(familyId) : await aloneIn(api(), cloudOrThrow().userId, familyId);
+    if (alone && !deletesIt) return changed(`Only you are in ${family.name} now, so leaving would delete it.`);
+    if (!alone && deletesIt) return changed(`Someone else is in ${family.name} now, so it would not be deleted.`);
+    if (alone) outOf(familyId);
+    else takeMineOut([familyId]);
+    const heard = await told([familyId]);
+    if (heard === 'later') useApp.getState().openAnother();
+    return ok(heard);
   } catch (e) {
     return fail(e);
   }
@@ -423,11 +453,11 @@ export async function cancelRemoval(memberId: ID): Promise<Result> {
  */
 export async function deleteLockedFamily(familyId: ID): Promise<Result> {
   try {
-    if (!(await aloneIn(api(), cloudOrThrow().userId, familyId))) {
+    if (!(await aloneInItForGood(familyId))) {
       return fail('Someone else is in this family now. When they open Almari, its key comes to this device.');
     }
     outOf(familyId);
-    await told(familyId);
+    await told([familyId]);
     return ok(undefined);
   } catch (e) {
     return fail(e);
@@ -446,6 +476,7 @@ export async function deleteAccount(): Promise<Result> {
   try {
     const { userId } = cloudOrThrow();
     await syncNow(); // families joined on another device, and keys that have just arrived
+    if (useSyncStatus.getState().state === 'signed-out') throw notThrough();
     const families = (await api().myFamilies(userId)).map((f) => f.family_id);
     const shared: ID[] = [];
     for (const id of families) if (!(await aloneIn(api(), userId, id))) shared.push(id);
@@ -454,16 +485,24 @@ export async function deleteAccount(): Promise<Result> {
     const open = shared.filter((id) => appReplica.currentFamilyKey(id));
     if (open.length) {
       await syncOrStop(open);
-      await takeMineOut(open);
-      open.forEach(outOf);
+      begun = true;
+      takeMineOut(open);
+      await told(open);
+      // Their papers are out before the account goes: afterwards nobody could take them out.
+      if (open.some((id) => useApp.getState().cloud?.memberships[id])) throw notThrough();
     }
     begun = true;
     for (const id of families) await eraseFilesIfAlone(api(), userId, id);
+    useApp.setState((d) => {
+      if (d.cloud) d.cloud.deleting = Object.values(d.families).filter((f) => f.storage === 'local').map((f) => f.id);
+    });
+    await flushSaves();
     await api().deleteMyAccount();
-    await signOutAndForget();
+    await signOutAndForget(true);
     return ok(undefined);
   } catch (e) {
     if (e instanceof CloudError && e.offline) {
+      requestSync(0); // if only the last answer was lost, it finds the account gone and clears this device
       return fail(begun ? 'The internet dropped before everything was deleted. Connect to the internet, then do this again to finish.' : 'No internet, so your account was not deleted. Connect to the internet, then try again.');
     }
     return fail(e);
@@ -686,7 +725,6 @@ export async function setCloudOnly(familyId: ID, on: boolean): Promise<Result> {
     if (on) await syncNow(); // send anything waiting before the copies go
     useApp.getState().setCloudOnly(familyId, on);
     if (on) {
-      const { sweepLocalCopies } = await import('./runtime');
       await sweepLocalCopies(familyId);
     } else {
       void syncNow(); // brings the files down again
@@ -695,6 +733,21 @@ export async function setCloudOnly(familyId: ID, on: boolean): Promise<Result> {
   } catch (e) {
     return fail(e);
   }
+}
+
+/** Brings down the files of a family that are not on this phone yet. Says how many; stops at one it cannot bring. */
+async function bringFiles(familyId: ID): Promise<number> {
+  let brought = 0;
+  for (const doc of useApp.getState().families[familyId]?.documents ?? []) {
+    for (const f of doc.files) {
+      if (!f.key || (await cipherStore.has(f.id))) continue;
+      const bytes = await api().downloadFile(familyId, f.id);
+      if (bytes) await cipherStore.write(f.id, bytes);
+      if (!(await cipherStore.has(f.id))) throw new CloudError(`${doc.title} could not be brought to this phone. Nothing was changed. Try again with internet.`);
+      brought++;
+    }
+  }
+  return brought;
 }
 
 /**
@@ -708,73 +761,55 @@ export async function keepOnThisPhoneOnly(familyId: ID): Promise<Result<Told>> {
   try {
     await initCrypto();
     const s0 = useApp.getState();
-    const memberId = s0.cloud?.memberships[familyId]?.memberId;
-    if (!s0.cloud || !memberId) return fail('This family is not in the cloud');
+    if (!s0.cloud?.memberships[familyId]) return fail('This family is not in the cloud');
     const lockedHere = `Some of ${s0.families[familyId]?.name || 'this family'}’s papers are still locked on this phone and would be lost. Nothing was changed.`;
     if (!appReplica.currentFamilyKey(familyId)) return fail(lockedHere);
-    await syncOrStop([familyId]);
-    // The cloud copy is the only one of what this phone cannot open.
-    if (Object.keys(cloudOrThrow().sync[familyId]?.locked ?? {}).length) return fail(lockedHere);
-    const still = canKeepOnPhoneOnly(familyId); // someone may have joined since
-    if (!still.ok) return fail(still.reason);
-    // Every file must be on this phone before the cloud copy goes.
-    for (const doc of useApp.getState().families[familyId]?.documents ?? []) {
-      for (const f of doc.files) {
-        if (!f.key || (await cipherStore.has(f.id))) continue;
-        const bytes = await api().downloadFile(familyId, f.id);
-        if (!bytes) return fail(`${doc.title} could not be brought to this phone. Nothing was changed. Try again with internet.`);
-        await cipherStore.write(f.id, bytes);
-      }
-    }
-    if (!(await aloneIn(api(), s0.cloud.userId, familyId))) {
+    // The newest of every paper and file must be here before the cloud copy goes. Files take a while
+    // to come, and another device may change something meanwhile: it looks again after any came.
+    do {
+      await syncOrStop([familyId]);
+      // The cloud copy is the only one of what this phone cannot open.
+      if (Object.keys(cloudOrThrow().sync[familyId]?.locked ?? {}).length) return fail(lockedHere);
+      const still = canKeepOnPhoneOnly(familyId); // someone may have joined since
+      if (!still.ok) return fail(still.reason);
+    } while ((await bringFiles(familyId)) > 0);
+    if (!(await aloneInItForGood(familyId))) {
       return fail('Someone else is in this family now, so its cloud copy stays. Nothing was changed.');
     }
-    useApp.setState((d) => {
-      const family = d.families[familyId];
-      if (!family) return;
-      family.storage = 'local';
-      family.localViewerId = memberId;
-      // The invites went with the cloud copy: a link still shown would open nothing (22 Dec 2026).
-      for (const m of family.members) {
-        m.inviteLink = undefined;
-        m.inviteId = undefined;
-      }
-      if (d.cloud) {
-        delete d.cloud.memberships[familyId];
-        delete d.cloud.familyKeys[familyId];
-        delete d.cloud.sync[familyId];
-        // The last member leaving deletes the family there, with all its records.
-        d.cloud.leaving = [...(d.cloud.leaving ?? []).filter((id) => id !== familyId), familyId];
-      }
-      if (d.device.cloudOnly) delete d.device.cloudOnly[familyId];
-    });
-    return ok(await told(familyId));
+    // The last member leaving deletes the family there, with all its records.
+    useApp.getState().startLeaving(familyId);
+    useApp.getState().keepOnPhone(familyId);
+    return ok(await told([familyId]));
   } catch (e) {
     return fail(e);
   }
 }
 
 /** Puts a phone-only family in the cloud: encrypted on this phone, then uploaded. */
-export async function moveToCloud(familyId: ID): Promise<Result> {
+export async function moveToCloud(familyId: ID): Promise<Result<Told>> {
+  const full = 'You can be in up to 3 families in the cloud. Leave one first.';
+  const problem = () => {
+    const { cloud, families } = useApp.getState();
+    const family = families[familyId];
+    if (!family || family.storage !== 'local' || !family.localViewerId) return 'This family is already in the cloud';
+    if (!cloud || !deviceReady()) return 'Create an account or sign in first';
+    return canJoinAnotherFamily({ familyIds: Object.keys(cloud.memberships) }) ? undefined : full;
+  };
   try {
     await initCrypto();
-    const s0 = useApp.getState();
-    const family = s0.families[familyId];
-    const cloud = s0.cloud;
-    if (!family || family.storage !== 'local' || !family.localViewerId) return fail('This family is already in the cloud');
-    if (!cloud || !deviceReady()) return fail('Create an account or sign in first');
-    if (!canJoinAnotherFamily({ familyIds: Object.keys(cloud.memberships) })) return fail('You can be in up to 3 families in the cloud. Leave one first.');
-    // Taken off the cloud just before, and the server has not heard yet: it still has the old copy.
-    if ((await told(familyId)) === 'later') return fail('No internet. Connect to the internet, then try again.');
-    const memberId = family.localViewerId;
-    const familyKey = randomKey();
-    await api().createFamily(familyId, memberId, seal(familyKey, myPublicKey()));
+    const before = problem();
+    if (before) return fail(before);
+    // The server is reached first, so that without internet nothing changes. It hears here too that
+    // this family was taken off it, if it had not yet: it still has the old copy then.
+    await syncOrStop([]);
+    if ((await told([familyId])) === 'later') throw notThrough();
+    const now = problem();
+    if (now) return fail(now);
     useApp.setState((d) => {
       const f = d.families[familyId];
-      if (!f || !d.cloud) return;
-      d.cloud.memberships[familyId] = { memberId };
-      d.cloud.familyKeys[familyId] = { '1': toB64(familyKey) };
-      d.cloud.sync[familyId] = emptySync();
+      const memberId = f?.localViewerId;
+      if (!d.cloud || !memberId) return;
+      startsInCloud(d.cloud, familyId, memberId);
       delete f.storage;
       delete f.localViewerId;
       const me = f.members.find((m) => m.id === memberId);
@@ -787,9 +822,11 @@ export async function moveToCloud(familyId: ID): Promise<Result> {
     });
     queueChanges(appReplica, familyId, allRecords(useApp.getState().families[familyId]));
     await syncNow();
-    return ok(undefined);
+    const after = useApp.getState();
+    // The server said no (runtime, startFamilies): it is this phone's again, as it was.
+    if (after.families[familyId]?.storage === 'local') return fail(problem() ?? 'It could not be moved to the cloud. Nothing was changed.');
+    return ok(after.cloud?.sync[familyId]?.lastSyncedAt ? 'done' : 'later');
   } catch (e) {
     return fail(e);
   }
 }
-

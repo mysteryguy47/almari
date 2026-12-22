@@ -5,7 +5,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Platform } from 'react-native';
 
+import { fetchFile } from './fetch';
+
 export const FILES_BUCKET = 'family-files';
+
+/** Only shown for what needs the server there and then. Edits just wait: the sync line says how many (CloudStatus). */
+export const NO_INTERNET = 'No internet. Connect to the internet, then try again.';
 
 export class CloudError extends Error {
   constructor(
@@ -17,6 +22,9 @@ export class CloudError extends Error {
     this.name = 'CloudError';
   }
 }
+
+/** Why a device is no longer one of its account's. */
+export type GoneReason = 'removed' | 'deleted';
 
 export interface PullRow {
   id: string;
@@ -112,7 +120,7 @@ function isOffline(error: unknown): boolean {
 }
 
 function fail(error: { message?: string; code?: string } | null | undefined): never {
-  if (isOffline(error)) throw new CloudError('No internet. Your changes are saved on this phone and will sync later.', 'offline', true);
+  if (isOffline(error)) throw new CloudError(NO_INTERNET, 'offline', true);
   throw new CloudError(error?.message ?? 'Something went wrong on the server', error?.code);
 }
 
@@ -125,6 +133,16 @@ async function call<T>(work: PromiseLike<{ data: T | null; error: { message?: st
   }
   if (result.error) fail(result.error);
   return result.data as T;
+}
+
+/**
+ * A list. The server always sends one, if only an empty one: none at all is an answer that went
+ * missing on the way (fetch.ts), and must never be taken for "you are in no family".
+ */
+async function list<T>(work: Parameters<typeof call<T[]>>[0]): Promise<T[]> {
+  const rows = await call(work);
+  if (!Array.isArray(rows)) throw new CloudError(NO_INTERNET, 'offline', true);
+  return rows;
 }
 
 /** The server has no such function (it predates this app version). */
@@ -141,25 +159,25 @@ export class CloudApi {
   }
 
   async pull(familyId: string, since: number, limit = 500): Promise<PullRow[]> {
-    return (await call<PullRow[]>(this.client.rpc('pull_records', { p_family_id: familyId, p_since: since, p_limit: limit }))) ?? [];
+    return list<PullRow>(this.client.rpc('pull_records', { p_family_id: familyId, p_since: since, p_limit: limit }));
   }
 
   // ---------------------------------------------------------------- families
   async myFamilies(userId: string): Promise<{ family_id: string; member_id: string }[]> {
-    return (await call(this.client.from('family_members').select('family_id, member_id').eq('user_id', userId))) ?? [];
+    return list(this.client.from('family_members').select('family_id, member_id').eq('user_id', userId));
   }
 
   async familyMembers(familyId: string): Promise<{ user_id: string; member_id: string }[]> {
-    return (await call(this.client.from('family_members').select('user_id, member_id').eq('family_id', familyId))) ?? [];
+    return list(this.client.from('family_members').select('user_id, member_id').eq('family_id', familyId));
   }
 
   async publicKeys(userIds: string[]): Promise<{ user_id: string; version: number; public_key: string }[]> {
     if (userIds.length === 0) return [];
-    return (await call(this.client.from('user_keys').select('user_id, version, public_key').in('user_id', userIds))) ?? [];
+    return list(this.client.from('user_keys').select('user_id, version, public_key').in('user_id', userIds));
   }
 
   async myFamilyKeys(userId: string): Promise<{ family_id: string; key_version: number; user_key_version: number; box: string }[]> {
-    return (await call(this.client.from('family_keys').select('family_id, key_version, user_key_version, box').eq('user_id', userId))) ?? [];
+    return list(this.client.from('family_keys').select('family_id, key_version, user_key_version, box').eq('user_id', userId));
   }
 
   createFamily(familyId: string, memberId: string, keyBox: string): Promise<void> {
@@ -189,20 +207,17 @@ export class CloudApi {
   }
 
   async invite(inviteId: string): Promise<InviteRow | null> {
-    const rows = await call<InviteRow[]>(this.client.from('invites').select('*').eq('id', inviteId));
-    return rows?.[0] ?? null;
+    return (await list<InviteRow>(this.client.from('invites').select('*').eq('id', inviteId)))[0] ?? null;
   }
 
   async invitesFor(email: string): Promise<InviteRow[]> {
-    return (
-      (await call<InviteRow[]>(
-        this.client.from('invites').select('*').eq('email', email).is('accepted_at', null).is('revoked_at', null).gt('expires_at', new Date().toISOString()),
-      )) ?? []
+    return list<InviteRow>(
+      this.client.from('invites').select('*').eq('email', email).is('accepted_at', null).is('revoked_at', null).gt('expires_at', new Date().toISOString()),
     );
   }
 
   async familyInvites(familyId: string): Promise<InviteRow[]> {
-    return (await call<InviteRow[]>(this.client.from('invites').select('*').eq('family_id', familyId))) ?? [];
+    return list<InviteRow>(this.client.from('invites').select('*').eq('family_id', familyId));
   }
 
   revokeInvite(inviteId: string): Promise<void> {
@@ -218,7 +233,7 @@ export class CloudApi {
   }
 
   async pendingJoins(familyId: string): Promise<{ invite_id: string; email: string; member_id: string; user_id: string; user_key_version: number; public_key: string }[]> {
-    return (await call(this.client.rpc('pending_joins', { p_family_id: familyId }))) ?? [];
+    return list(this.client.rpc('pending_joins', { p_family_id: familyId }));
   }
 
   /** keyVersion: the family key version sealed in keyBox; the server refuses an out-of-date one. */
@@ -238,7 +253,7 @@ export class CloudApi {
   async familyKeyStatus(familyIds: string[]): Promise<{ id: string; key_version: number; key_rotation_due: boolean }[]> {
     if (familyIds.length === 0) return [];
     try {
-      return (await call(this.client.from('families').select('id, key_version, key_rotation_due').in('id', familyIds))) ?? [];
+      return await list(this.client.from('families').select('id, key_version, key_rotation_due').in('id', familyIds));
     } catch (e) {
       if (e instanceof CloudError && e.code === '42703') return []; // no such column yet
       throw e;
@@ -246,7 +261,7 @@ export class CloudApi {
   }
 
   async rotationTargets(familyId: string): Promise<{ user_id: string; user_key_version: number; public_key: string }[]> {
-    return (await call(this.client.rpc('rotation_targets', { p_family_id: familyId }))) ?? [];
+    return list(this.client.rpc('rotation_targets', { p_family_id: familyId }));
   }
 
   rotateFamilyKey(familyId: string, fromVersion: number, boxes: { user_id: string; user_key_version: number; box: string }[]): Promise<number> {
@@ -255,10 +270,10 @@ export class CloudApi {
 
   // ---------------------------------------------------------------- the account's keys
   async vault(userId: string): Promise<{ current_version: number; keyring_box: string; recovery_box: string | null; kit_created_at: string | null } | null> {
-    const rows = await call<{ current_version: number; keyring_box: string; recovery_box: string | null; kit_created_at: string | null }[]>(
+    const rows = await list<{ current_version: number; keyring_box: string; recovery_box: string | null; kit_created_at: string | null }>(
       this.client.from('user_vaults').select('current_version, keyring_box, recovery_box, kit_created_at').eq('user_id', userId),
     );
-    return rows?.[0] ?? null;
+    return rows[0] ?? null;
   }
 
   initVault(publicKey: string, keyringBox: string): Promise<void> {
@@ -278,8 +293,16 @@ export class CloudApi {
     return call(this.client.rpc('touch_device', { p_device_id: deviceId, p_name: name }));
   }
 
+  /**
+   * Whether this device was removed from its account, or the account was deleted. The one thing it can
+   * ask without a sign-in, which a password change elsewhere ends (22 Dec 2026).
+   */
+  deviceGone(deviceId: string): Promise<GoneReason | null> {
+    return call(this.client.rpc('device_gone', { p_device_id: deviceId }));
+  }
+
   async devices(): Promise<DeviceRow[]> {
-    return (await call<DeviceRow[]>(this.client.from('devices').select('*').order('last_seen_at', { ascending: false }))) ?? [];
+    return list<DeviceRow>(this.client.from('devices').select('*').order('last_seen_at', { ascending: false }));
   }
 
   revokeDevice(deviceId: string): Promise<void> {
@@ -314,15 +337,12 @@ export class CloudApi {
   }
 
   async deviceRequest(id: string): Promise<DeviceRequest | null> {
-    const rows = await call<DeviceRequest[]>(this.client.from('device_requests').select('*').eq('id', id));
-    return rows?.[0] ?? null;
+    return (await list<DeviceRequest>(this.client.from('device_requests').select('*').eq('id', id)))[0] ?? null;
   }
 
   async openDeviceRequests(): Promise<DeviceRequest[]> {
-    return (
-      (await call<DeviceRequest[]>(
-        this.client.from('device_requests').select('*').eq('status', 'pending').gt('expires_at', new Date().toISOString()).order('created_at'),
-      )) ?? []
+    return list<DeviceRequest>(
+      this.client.from('device_requests').select('*').eq('status', 'pending').gt('expires_at', new Date().toISOString()).order('created_at'),
     );
   }
 
@@ -358,7 +378,7 @@ export class CloudApi {
 
   /** PIN resets and Start fresh requests on this account, newest first (the last 30 days). */
   async accountNotices(since?: number): Promise<AccountNotice[]> {
-    return (await call<AccountNotice[]>(this.client.rpc('my_account_notices', { p_since: since ? new Date(since).toISOString() : null }))) ?? [];
+    return list<AccountNotice>(this.client.rpc('my_account_notices', { p_since: since ? new Date(since).toISOString() : null }));
   }
 
   /** Re-test N37: Start fresh waits seven days while the account's other devices can stop it. */
@@ -409,15 +429,15 @@ export class CloudApi {
       if (/not found/i.test(signed.error?.message ?? '')) return null;
       fail(signed.error);
     }
-    let response: Response;
+    let file;
     try {
-      response = await fetch(signed.data.signedUrl);
+      file = await fetchFile(signed.data.signedUrl);
     } catch (e) {
       fail(e as { message?: string });
     }
-    if (response.status === 404 || response.status === 400) return null;
-    if (!response.ok) fail({ message: `Download failed (${response.status})` });
-    return new Uint8Array(await response.arrayBuffer());
+    if (file.status === 404 || file.status === 400) return null;
+    if (file.status !== 200) fail({ message: `Download failed (${file.status})` });
+    return file.bytes;
   }
 
   async removeFiles(familyId: string, fileIds: string[]): Promise<void> {
@@ -428,8 +448,8 @@ export class CloudApi {
   /** Files of papers the server expired, waiting for a device to remove them. Empty on an older server. */
   async expiredFiles(familyId: string): Promise<string[]> {
     try {
-      const rows = await call<{ file_id: string }[]>(this.client.from('expired_files').select('file_id').eq('family_id', familyId).limit(200));
-      return (rows ?? []).map((r) => r.file_id);
+      const rows = await list<{ file_id: string }>(this.client.from('expired_files').select('file_id').eq('family_id', familyId).limit(200));
+      return rows.map((r) => r.file_id);
     } catch (e) {
       if (e instanceof CloudError && (e.code === '42P01' || e.code === 'PGRST205')) return [];
       throw e;
@@ -441,7 +461,7 @@ export class CloudApi {
   }
 
   async listFiles(familyId: string): Promise<string[]> {
-    const rows = await call<{ name: string }[]>(this.client.storage.from(FILES_BUCKET).list(familyId, { limit: 1000 }));
-    return (rows ?? []).map((r) => r.name);
+    const rows = await list<{ name: string }>(this.client.storage.from(FILES_BUCKET).list(familyId, { limit: 1000 }));
+    return rows.map((r) => r.name);
   }
 }

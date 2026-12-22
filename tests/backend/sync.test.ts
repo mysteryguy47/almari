@@ -225,6 +225,38 @@ describe('two devices, one family', () => {
     expect(await papa.api.listFiles(familyId)).toEqual([]);
   });
 
+  it('22 Dec 2026: only who takes a page out erases it, also when both change the paper at once', async () => {
+    const { papa, mummy, familyId } = await family();
+    const page = (id: string) => ({ id, name: `${id}.jpg`, mime: 'image/jpeg', size: 3, kind: 'image' as const, key: toB64(randomKey()) });
+    const pages = [page('p-1'), page('p-2'), page('p-3')];
+    for (const p of pages) papa.files.set(p.id, new Uint8Array([1, 2, 3]));
+    papa.edit(familyId, (d) => void d.documents.push(doc('scan', { scope: 'common', files: pages })));
+    await papa.run(familyId);
+    await mummy.run(familyId);
+    const scan = (d: Family) => d.documents.find((x) => x.id === 'scan') as DocItem;
+
+    // Papa moves a page to a paper only he can see; Mummy, who cannot know that, renames the old one.
+    papa.edit(familyId, (d) => {
+      scan(d).files = [pages[0], pages[1]];
+      d.documents.push(doc('mine', { onlyMe: true, ownerId: 'm-papa', files: [pages[2]] }));
+    });
+    mummy.edit(familyId, (d) => void (scan(d).title = 'Flat papers'));
+    await papa.run(familyId);
+    await mummy.run(familyId);
+    expect(scan(mummy.families[familyId])).toMatchObject({ title: 'Flat papers', files: [{ id: 'p-1' }, { id: 'p-2' }] });
+    expect((await papa.api.listFiles(familyId)).sort()).toEqual(['p-1', 'p-2', 'p-3']);
+
+    // Mummy takes one out while Papa renames it again: hers goes from the server.
+    await papa.run(familyId);
+    papa.edit(familyId, (d) => void (scan(d).original = 'Steel almari'));
+    mummy.edit(familyId, (d) => void (scan(d).files = [pages[0]]));
+    await papa.run(familyId);
+    await mummy.run(familyId);
+    await papa.run(familyId);
+    expect(scan(papa.families[familyId])).toMatchObject({ title: 'Flat papers', original: 'Steel almari', files: [{ id: 'p-1' }] });
+    expect((await papa.api.listFiles(familyId)).sort()).toEqual(['p-1', 'p-3']);
+  });
+
   it('keeps working through many changes in one go', async () => {
     const { papa, mummy, familyId } = await family();
     papa.edit(familyId, (d) => {
