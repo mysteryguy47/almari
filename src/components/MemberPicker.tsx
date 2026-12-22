@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { displayName } from '@/domain/access';
@@ -25,10 +26,16 @@ export function MemberPicker({
   testID?: string;
 }) {
   const { palette } = useTheme();
+  // Two people tapped while the page is still opening come together, before the faces are drawn again: both count.
+  const latest = useRef(value);
+  useEffect(() => {
+    latest.current = value;
+  }, [value]);
   const toggle = (id: ID) => {
     if (!multiple) return onChange([id]);
-    if (id === FAMILY) return onChange([]);
-    onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value.filter((v) => v !== FAMILY), id]);
+    const now = latest.current;
+    latest.current = id === FAMILY ? [] : now.includes(id) ? now.filter((v) => v !== id) : [...now.filter((v) => v !== FAMILY), id];
+    onChange(latest.current);
   };
   const isOn = (id: ID) => (multiple && id === FAMILY ? value.length === 0 : value.includes(id));
   return (

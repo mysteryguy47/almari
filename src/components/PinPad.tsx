@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 
@@ -25,44 +25,37 @@ export function PinPad({ onSubmit, onBiometric, message, disabled = false, testI
 }) {
   const { palette } = useTheme();
   const [pin, setPin] = useState('');
-  const [busy, setBusy] = useState(false);
+  // The same digits, known at once. Taps made while the phone is busy (Almari just came back) are
+  // handed over together, before the pad is drawn again: each must add to the one before it, not to
+  // what was last drawn. A quickly typed PIN lost a digit that way (23 Dec 2026).
+  const typed = useRef('');
+  const checking = useRef(false);
   const shake = useSharedValue(0);
   const dotsStyle = useAnimatedStyle(() => ({ transform: [{ translateX: shake.get() }] }));
 
-  const press = async (digit: string) => {
-    if (busy || disabled || pin.length >= PIN_LENGTH) return;
-    haptic.tap();
-    const next = pin + digit;
-    setPin(next);
-    if (next.length === PIN_LENGTH) {
-      setBusy(true);
-      const accepted = await onSubmit(next);
-      setBusy(false);
-      if (!accepted) {
-        haptic.warn();
-        shake.set(withSequence(
-          withTiming(-12, { duration: 50 }), withTiming(12, { duration: 50 }), withTiming(-8, { duration: 50 }),
-          withTiming(8, { duration: 50 }), withTiming(0, { duration: 50 }),
-        ));
-        setPin('');
-      }
-    }
+  const show = (digits: string) => {
+    typed.current = digits;
+    setPin(digits);
   };
 
-  const key = (label: string, onPress: () => void, a11y: string, content?: ReactNode, off = false) => (
-    <Pressable
-      key={a11y}
-      testID={testID ? `${testID}-${a11y}` : undefined}
-      onPress={onPress}
-      disabled={off}
-      accessibilityRole="button"
-      accessibilityLabel={a11y}
-      accessibilityState={{ disabled: off }}
-      style={({ pressed }) => [styles.key, { backgroundColor: pressed ? palette.surfaceAlt : palette.surface, borderColor: palette.line, opacity: off ? 0.4 : 1 }]}
-    >
-      {content ?? <T variant="numberLarge">{label}</T>}
-    </Pressable>
-  );
+  const press = async (digit: string) => {
+    if (checking.current || disabled || typed.current.length >= PIN_LENGTH) return;
+    haptic.tap();
+    show(typed.current + digit);
+    if (typed.current.length < PIN_LENGTH) return;
+    checking.current = true;
+    const accepted = await onSubmit(typed.current);
+    checking.current = false;
+    if (accepted) return;
+    haptic.warn();
+    shake.set(withSequence(
+      withTiming(-12, { duration: 50 }), withTiming(12, { duration: 50 }), withTiming(-8, { duration: 50 }),
+      withTiming(8, { duration: 50 }), withTiming(0, { duration: 50 }),
+    ));
+    show('');
+  };
+
+  const id = (name: string) => (testID ? `${testID}-${name}` : undefined);
 
   return (
     <View style={styles.wrap}>
@@ -75,14 +68,32 @@ export function PinPad({ onSubmit, onBiometric, message, disabled = false, testI
         {message ?? ' '}
       </T>
       <View style={styles.grid}>
-        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => key(d, () => press(d), d, undefined, disabled))}
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <Key key={d} name={d} onPress={() => press(d)} off={disabled} testID={id(d)} />)}
         {onBiometric
-          ? key('', onBiometric, 'Use fingerprint', <Icon name="FingerprintPattern" size={28} color="accent" />)
+          ? <Key name="Use fingerprint" onPress={onBiometric} testID={id('Use fingerprint')}><Icon name="FingerprintPattern" size={28} color="accent" /></Key>
           : <View style={styles.keySpacer} />}
-        {key('0', () => press('0'), '0', undefined, disabled)}
-        {key('', () => setPin((p) => p.slice(0, -1)), 'Delete', <Icon name="ChevronLeft" size={26} color="ink2" />, disabled)}
+        <Key name="0" onPress={() => press('0')} off={disabled} testID={id('0')} />
+        <Key name="Delete" onPress={() => show(typed.current.slice(0, -1))} off={disabled} testID={id('Delete')}><Icon name="ChevronLeft" size={26} color="ink2" /></Key>
       </View>
     </View>
+  );
+}
+
+/** One round key: its digit, or a picture. */
+function Key({ name, onPress, off = false, testID, children }: { name: string; onPress: () => void; off?: boolean; testID?: string; children?: ReactNode }) {
+  const { palette } = useTheme();
+  return (
+    <Pressable
+      testID={testID}
+      onPress={onPress}
+      disabled={off}
+      accessibilityRole="button"
+      accessibilityLabel={name}
+      accessibilityState={{ disabled: off }}
+      style={({ pressed }) => [styles.key, { backgroundColor: pressed ? palette.surfaceAlt : palette.surface, borderColor: palette.line, opacity: off ? 0.4 : 1 }]}
+    >
+      {children ?? <T variant="numberLarge">{name}</T>}
+    </Pressable>
   );
 }
 
