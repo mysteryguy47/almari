@@ -11,7 +11,7 @@ import { useLeaveGuard } from '@/components/LeaveGuard';
 import { MemberPicker } from '@/components/MemberPicker';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { T } from '@/components/Text';
-import { DateWheel, TimeWheel, WheelFrame } from '@/components/Wheel';
+import { DateWheel, TimeWheel, useTurning, WheelFrame, WheelSave } from '@/components/Wheel';
 import { activeAccountMembers, displayName, findMember, visibleTo } from '@/domain/access';
 import { addDays, dueTimeToday, formatDate, formatDateTime, nowLocalISO, rollPickedDate, toISODate, ymdFromDate } from '@/domain/dates';
 import { taskHint, taskReminderText } from '@/domain/tasks';
@@ -47,6 +47,7 @@ export default function TaskScreen() {
   const [tried, setTried] = useState(false);
   // Wheels, or the date typed into day / month / year boxes (easier with a keyboard, a screen reader, or for elders).
   const [typing, setTyping] = useState(false);
+  const turning = useTurning();
   const leave = useLeaveGuard({ title, note, assignees, hasDue, date, time, repeat, linkedDocId });
 
   if (!ctx) return <Redirect href="/" />;
@@ -99,7 +100,7 @@ export default function TaskScreen() {
   const duePassed = hasDue && `${date}T${time}` < nowLocalISO() && `${date}T${time}` !== task?.dueAt;
 
   return (
-    <Screen title={task ? 'Task' : 'New task'} footer={<Button label="Save" onPress={save} testID="task-save" />} testID="task">
+    <Screen title={task ? 'Task' : 'New task'} footer={<WheelSave label="Save" turning={turning} onPress={save} testID="task-save" />} testID="task">
       <TextField label="What needs doing?" value={title} onChangeText={setTitle} max={LIMITS.taskTitle} required check={check} showCheck={tried} placeholder="Renew car insurance" testID="task-title" />
       <Section title="For whom">
         <MemberPicker members={people} value={assignees} onChange={setAssignees} multiple allowFamily familyLabel="Anyone" testID="task-who" />
@@ -134,14 +135,14 @@ export default function TaskScreen() {
               <DateField key="typed" label="Due date" value={date} onChange={(v) => v && setDate(v)} testID="task-date-typed" />
             ) : (
               <WheelFrame>
-                <DateWheel value={date} onChange={pickDate} fromYear={Math.min(thisYear, Number(date.slice(0, 4)))} toYear={thisYear + 5} testID="task-date" />
+                <DateWheel value={date} onChange={pickDate} onTurning={turning.tell} fromYear={Math.min(thisYear, Number(date.slice(0, 4)))} toYear={thisYear + 5} testID="task-date" />
               </WheelFrame>
             )}
             <Pressable onPress={() => setTyping((t) => !t)} accessibilityRole="button" hitSlop={8} style={[styles.typeIt, tap]} testID="task-date-type">
               <T variant="smallStrong" color="accent">{typing ? 'Use the wheels instead' : 'Type the date instead'}</T>
             </Pressable>
             <WheelFrame>
-              <TimeWheel value={time} onChange={setTime} testID="task-time" />
+              <TimeWheel value={time} onChange={setTime} onTurning={turning.tell} testID="task-time" />
             </WheelFrame>
             <Section title="Repeat" style={styles.repeat}>
               <ChipChoice options={REPEATS} value={repeat} onChange={setRepeat} testID="task-repeat" />

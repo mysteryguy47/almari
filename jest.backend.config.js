@@ -7,6 +7,8 @@ const dropped = '**/tests/backend/dropped-*.test.ts';
 
 module.exports = {
   testEnvironment: 'node',
+  // Only these are searched: the browser tests leave tens of thousands of files next door.
+  roots: ['<rootDir>/tests/backend', '<rootDir>/src'],
   testMatch: process.env.STORIES ? [dropped] : ['<rootDir>/tests/backend/**/*.test.ts', `!${dropped}`],
   transform: { '^.+\\.[jt]sx?$': ['babel-jest', { presets: ['babel-preset-expo'] }] },
   transformIgnorePatterns: ['node_modules/(?!(@scure|@noble)/)'],

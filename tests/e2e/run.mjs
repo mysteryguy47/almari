@@ -161,6 +161,8 @@ for (const rawStep of scenario.steps) {
   else if (kind === 'reload') { await send('Page.reload', { ignoreCache: false }); await sleep(arg ?? 3000); }
   else if (kind === 'goUrl') { await send('Page.navigate', { url: arg }); await sleep(arg2 ?? 3500); result = String(arg).slice(0, 80); }
   else if (kind === 'offline') { await send('Network.enable'); await send('Network.emulateNetworkConditions', { offline: !!arg, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); result = arg ? 'now offline' : 'back online'; }
+  // ['cpu', 6]: a phone six times slower than this computer; ['cpu', 1] ends it.
+  else if (kind === 'cpu') { await send('Emulation.setCPUThrottlingRate', { rate: Number(arg) || 1 }); result = `${arg}x slower`; }
   else if (kind === 'installable') {
     const m = await send('Page.getAppManifest');
     const inst = await send('Page.getInstallabilityErrors');

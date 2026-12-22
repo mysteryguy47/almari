@@ -4,7 +4,7 @@
  */
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { ACCEPTED_MIME_TYPES, extensionOf } from '@/domain/validation';
 import type { PickedFile } from '@/store/files';
@@ -33,26 +33,45 @@ function fromImageAsset(asset: ImagePicker.ImagePickerAsset, fallbackName: strin
 /** One or more files (Photos and Files allow several at once), permission refused, or cancelled. */
 export type PickResult = { files: PickedFile[] } | { denied: true } | null;
 
-export async function pickFromCamera(): Promise<PickResult> {
+/**
+ * Android answers only once the photo has been made smaller, or the file has come down from Drive:
+ * seconds after the picker has closed. `onBack` hears when the person is back in Almari, with the answer
+ * still to come. (A browser answers as soon as something is chosen.)
+ */
+async function opened<T>(launch: () => Promise<T>, onBack?: () => void): Promise<T> {
+  const back = AppState.addEventListener('change', (state) => {
+    if (state === 'active' && Platform.OS === 'android') onBack?.();
+  });
+  try {
+    return await launch();
+  } finally {
+    back.remove();
+  }
+}
+
+export async function pickFromCamera(_limit?: number, onBack?: () => void): Promise<PickResult> {
   if (Platform.OS !== 'web') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) return { denied: true };
   }
-  const result = await ImagePicker.launchCameraAsync({ mediaTypes: 'images', quality: 0.7 });
+  const result = await opened(() => ImagePicker.launchCameraAsync({ mediaTypes: 'images', quality: 0.7 }), onBack);
   if (result.canceled || !result.assets?.[0]) return null;
   return { files: [fromImageAsset(result.assets[0], `photo-${stamp()}`, { fromCamera: true })] };
 }
 
 /** Up to `limit` photos at once (a browser may hand back more: all are returned, so the caller can say what was left out). */
-export async function pickFromPhotos(limit = 1): Promise<PickResult> {
-  const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: 'images', quality: 0.8, allowsMultipleSelection: limit > 1, selectionLimit: limit, orderedSelection: true });
+export async function pickFromPhotos(limit = 1, onBack?: () => void): Promise<PickResult> {
+  const result = await opened(
+    () => ImagePicker.launchImageLibraryAsync({ mediaTypes: 'images', quality: 0.8, allowsMultipleSelection: limit > 1, selectionLimit: limit, orderedSelection: true }),
+    onBack,
+  );
   if (result.canceled || !result.assets?.length) return null;
   return { files: result.assets.map((a, i) => fromImageAsset(a, `photo-${stamp()}-${i + 1}`)) };
 }
 
 /** Files at once (PDF, Word, Excel, photos): several when `limit` is over 1, all returned. */
-export async function pickFromFiles(limit = 1): Promise<PickResult> {
-  const result = await DocumentPicker.getDocumentAsync({ type: ACCEPTED_MIME_TYPES, copyToCacheDirectory: true, multiple: limit > 1 });
+export async function pickFromFiles(limit = 1, onBack?: () => void): Promise<PickResult> {
+  const result = await opened(() => DocumentPicker.getDocumentAsync({ type: ACCEPTED_MIME_TYPES, copyToCacheDirectory: true, multiple: limit > 1 }), onBack);
   if (result.canceled || !result.assets?.length) return null;
   return {
     files: result.assets.map((asset) => ({ uri: asset.uri, name: asset.name, mime: asset.mimeType, size: asset.size ?? asset.file?.size, blob: asset.file })),

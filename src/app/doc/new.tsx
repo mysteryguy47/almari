@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
 import { useSaveAnyway } from '@/components/SaveAnyway';
@@ -39,6 +39,7 @@ import { haptic } from '@/lib/device';
 import { askOnceForReminders } from '@/lib/notify';
 import { OCR_AVAILABLE, OCR_UNAVAILABLE_REASON, recognize } from '@/lib/ocr';
 import { ORIGINAL_PLACES } from '@/lib/options';
+import { usePagesComing } from '@/lib/pages-coming';
 import { pickFromCamera, pickFromFiles, pickFromPhotos, type PickResult } from '@/lib/pick';
 import { prepareFile } from '@/lib/prepare-file';
 import { useApp } from '@/store/app-store';
@@ -65,6 +66,7 @@ function numberCheck(template: Template, value: string): Check {
   }
 }
 
+const slotId = (slot: Slot) => (slot.kind === 'saved' ? slot.ref.id : slot.id);
 const isImageSlot = (slot: Slot) => (slot.kind === 'new' ? fileKindOf(slot.picked.name, slot.picked.mime) === 'image' : slot.ref.kind === 'image');
 
 function SlotImage({ slot }: { slot: Slot }) {
@@ -102,6 +104,26 @@ function FileTile({ slot, onRemove, onCrop, label, testID }: { slot: Slot; onRem
         </Pressable>
       ) : null}
       <Pressable onPress={onRemove} accessibilityRole="button" accessibilityLabel={`Remove ${label}`} hitSlop={10} style={styles.remove}>
+        <Icon name="X" size={20} color="ink2" />
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+/** A page that has been chosen and is not here yet: the phone is making it smaller, or fetching it. */
+function ComingTile({ onStop }: { onStop: () => void }) {
+  const motion = useMotion();
+  const { palette } = useTheme();
+  return (
+    <Animated.View entering={motion ? FadeIn.duration(180) : undefined} accessibilityLiveRegion="polite" style={[styles.fileTile, { borderColor: palette.line, backgroundColor: palette.surface }]} testID="file-coming">
+      <View style={[styles.fileImage, styles.fileIcon, { backgroundColor: palette.surfaceAlt }]}>
+        <ActivityIndicator color={palette.accent} />
+      </View>
+      <View style={styles.flex}>
+        <T variant="smallStrong">Getting it ready</T>
+        <T variant="small" color="ink2">Big photos and files from Drive take a few seconds.</T>
+      </View>
+      <Pressable onPress={onStop} accessibilityRole="button" accessibilityLabel="Stop waiting for it" hitSlop={10} style={styles.remove} testID="file-coming-stop">
         <Icon name="X" size={20} color="ink2" />
       </Pressable>
     </Animated.View>
@@ -170,7 +192,8 @@ export default function AddDocument() {
   const saveAnyway = useSaveAnyway();
   const [saving, setSaving] = useState(false);
   const [fileError, setFileError] = useState<string>();
-  const [cropping, setCropping] = useState<{ index: number; uri: string; name: string }>();
+  const [cropping, setCropping] = useState<{ slot: string; uri: string; name: string }>();
+  const coming = usePagesComing();
   const [vehicleSheet, setVehicleSheet] = useState(false);
   const [moreOpen, setMoreOpen] = useState(!!existing && countFilled(existing.number, existing.issueDate, existing.expiryDate, existing.nominee, existing.original) > 0);
   // What Back would lose (re-test N27). Choices the screen makes itself are not counted: the kind of
@@ -178,6 +201,7 @@ export default function AddDocument() {
   const autoNumber = template?.profileId && ctx && ownerId !== FAMILY ? findMember(ctx.family, ownerId)?.ids[template.profileId] ?? '' : '';
   const leave = useLeaveGuard({
     files: slots.map((s) => (s.kind === 'saved' ? s.ref : s.id)),
+    coming: coming.waiting || undefined,
     title: titleEdited ? title : '',
     number: number.trim() === initialNumber.trim() || number.trim() === autoNumber.trim() ? '' : number,
     issueDate, expiryDate, original, nominee, description, onlyMe, versionLabel,
@@ -271,17 +295,22 @@ export default function AddDocument() {
     if (!slot || !isImageSlot(slot)) return;
     const uri = slot.kind === 'new' ? slot.picked.uri : await fileUrl(slot.ref);
     if (!uri) return toast('Could not open this photo', { tone: 'warn' });
-    setCropping({ index, uri, name: slot.kind === 'new' ? slot.picked.name : slot.ref.name });
+    setCropping({ slot: slotId(slot), uri, name: slot.kind === 'new' ? slot.picked.name : slot.ref.name });
   };
 
-  const addFile = async (pick: (limit: number) => Promise<PickResult>, fromCamera = false) => {
+  const addFile = async (pick: (limit: number, onBack: () => void) => Promise<PickResult>, fromCamera = false) => {
     setFileError(undefined);
     const room = MAX_PAGES - slots.length;
     if (room <= 0) return setFileError(`Up to ${MAX_PAGES} pages or sides per document`);
+    const page = coming.expect();
     try {
-      const result = await pick(room);
+      const result = await pick(room, () => coming.begin(page));
       if (!result) return;
       if ('denied' in result) return setFileError('Camera permission is off. Turn it on in phone settings, or pick a photo instead.');
+      // Nobody waits for it any more: its unlocked copies go.
+      const unwanted = () => forgetCopies(result.files.map((f) => f.uri));
+      if (!coming.wanted(page)) return unwanted();
+      coming.begin(page);
       const good: Slot[] = [];
       let problem: string | undefined;
       const notes: string[] = [];
@@ -298,23 +327,25 @@ export default function AddDocument() {
         if (check.level === 'error') problem = problem ?? `${file.name}: ${check.message}`;
         else good.push({ kind: 'new', id: newId(), picked: file });
       }
+      if (!coming.wanted(page)) return unwanted();
       if (notes.length) toast(notes.length === 1 ? notes[0] : `Made ${notes.length} photos smaller to fit the 10 MB limit`);
       // More picked than there is room for: say so, rather than drop them quietly.
       const left = result.files.length - room;
       const leftOut = left > 0 ? `Only ${MAX_PAGES} pages per document; ${left} not added.` : undefined;
       if (good.length) {
-        const at = slots.length;
         setSlots((s) => [...s, ...good].slice(0, MAX_PAGES));
         // A photo just taken nearly always has the table around it: straight to cropping.
         if (fromCamera && good[0].kind === 'new' && fileKindOf(good[0].picked.name, good[0].picked.mime) === 'image') {
-          setCropping({ index: at, uri: good[0].picked.uri, name: good[0].picked.name });
+          setCropping({ slot: good[0].id, uri: good[0].picked.uri, name: good[0].picked.name });
         }
       }
       const shown = problem ? (result.files.length > 1 ? `${problem.replace(/\.$/, '')}. The others were added.` : problem.replace(/^[^:]+: /, '')) : undefined;
       if (shown || leftOut) setFileError([shown, leftOut].filter(Boolean).join(' '));
     } catch {
       // A tablet or Chromebook may have no camera at all: the camera is optional for installing Almari.
-      setFileError(fromCamera ? 'The camera could not open. Pick a photo or a file instead.' : 'Could not open that file. Try another, or a photo of it.');
+      if (coming.wanted(page)) setFileError(fromCamera ? 'The camera could not open. Pick a photo or a file instead.' : 'Could not open that file. Try another, or a photo of it.');
+    } finally {
+      coming.end(page);
     }
   };
 
@@ -368,6 +399,8 @@ export default function AddDocument() {
   };
 
   const save = async () => {
+    // A page still on its way would be left out of the paper, without a word (23 Dec 2026).
+    if (coming.any()) return toast('A page is still on its way. One moment.', { tone: 'info' });
     if (versionMode) return saveVersion();
     setTried(true);
     if (checks.files.level === 'error') setFileError(undefined);
@@ -442,7 +475,7 @@ export default function AddDocument() {
     <Section title={template.sides === 2 ? 'Photo of the front, then the back' : 'Photo or file'} required>
       {slots.map((slot, i) => (
         <FileTile
-          key={slot.kind === 'saved' ? slot.ref.id : slot.id}
+          key={slotId(slot)}
           slot={slot}
           label={sideLabel(i)}
           testID={`file-${i}`}
@@ -450,11 +483,12 @@ export default function AddDocument() {
           onRemove={() => setSlots((s) => s.filter((_, j) => j !== i))}
         />
       ))}
+      {coming.waiting ? <ComingTile onStop={coming.drop} /> : null}
       {slots.length < MAX_PAGES ? (
         <ButtonRow style={styles.pickRow}>
-          <Button label="Camera" icon="Camera" variant="secondary" size="md" onPress={() => addFile(pickFromCamera, true)} testID="pick-camera" />
-          <Button label="Photos" icon="Image" variant="secondary" size="md" onPress={() => addFile(pickFromPhotos)} testID="pick-photos" />
-          <Button label="Files" icon="Folder" variant="secondary" size="md" onPress={() => addFile(pickFromFiles)} testID="pick-files" />
+          <Button label="Camera" icon="Camera" variant="secondary" size="md" disabled={coming.waiting} onPress={() => addFile(pickFromCamera, true)} testID="pick-camera" />
+          <Button label="Photos" icon="Image" variant="secondary" size="md" disabled={coming.waiting} onPress={() => addFile(pickFromPhotos)} testID="pick-photos" />
+          <Button label="Files" icon="Folder" variant="secondary" size="md" disabled={coming.waiting} onPress={() => addFile(pickFromFiles)} testID="pick-files" />
         </ButtonRow>
       ) : null}
       {fileError ? <T variant="small" color="sindoor">{fileError}</T> : tried && checks.files.level === 'error' ? <T variant="small" color="sindoor">{checks.files.message}</T> : (
@@ -473,11 +507,11 @@ export default function AddDocument() {
       cardShaped={template.shape === 'card'}
       onClose={() => setCropping(undefined)}
       onDone={(result) => {
-        const at = cropping?.index;
+        const at = cropping?.slot;
         setCropping(undefined);
-        if (!result || at === undefined) return;
+        if (!result || !at) return;
         haptic.success();
-        setSlots((s) => s.map((slot, j) => (j === at ? { kind: 'new', id: newId(), picked: result } : slot)));
+        setSlots((s) => s.map((slot) => (slotId(slot) === at ? { kind: 'new', id: newId(), picked: result } : slot)));
       }}
       testID="cropper"
     />
@@ -490,7 +524,7 @@ export default function AddDocument() {
       <Screen
         title={screenTitle}
         subtitle={twin.title}
-        footer={<Button label="Save as a new version" icon="Layers" onPress={save} loading={saving} testID="doc-save" />}
+        footer={<Button label="Save as a new version" icon="Layers" onPress={save} loading={saving || coming.waiting} testID="doc-save" />}
         testID="doc-version"
       >
         {!addingVersion && !common ? (
@@ -542,7 +576,7 @@ export default function AddDocument() {
     <Screen
       title={screenTitle}
       subtitle={category.id === 'other' ? 'Something else' : category.name}
-      footer={<Button label={renew ? 'Save the renewed copy' : 'Save'} onPress={save} loading={saving} testID="doc-save" />}
+      footer={<Button label={renew ? 'Save the renewed copy' : 'Save'} onPress={save} loading={saving || coming.waiting} testID="doc-save" />}
       testID="doc-new"
     >
       {!existing ? (

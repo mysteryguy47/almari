@@ -101,12 +101,14 @@
   "private": true,
   "jest": {
     "preset": "jest-expo",
+    "roots": [
+      "<rootDir>/src"
+    ],
     "testMatch": [
       "**/*.test.ts?(x)"
     ],
     "testPathIgnorePatterns": [
-      "/node_modules/",
-      "<rootDir>/tests/backend/"
+      "/node_modules/"
     ],
     "transformIgnorePatterns": [
       "node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|react-native-svg|lucide-react-native|zustand|immer|@scure/.*|@noble/.*|fontkit|restructure|unicode-trie|unicode-properties|dfa|fflate|brotli))"
