@@ -1,5 +1,5 @@
 import {
-  afterWrongPin, canApproveRemoval, canCancelRemoval, canJoinAnotherFamily, checkRemoval,
+  afterWrongPin, canApproveRemoval, canCancelRemoval, canJoinAnotherFamily, checkRemoval, isAccountGone,
   eAadhaarPasswordGuess, eldestBirthYear, establishedYear, familyNameSuggestions, normaliseIdNumber,
   carryPinWait, pinWaitLeft, pinWaitRemaining, readiness, startPinWait, weakPinReason,
 } from '../family-rules';
@@ -146,6 +146,21 @@ describe('family rules', () => {
     expect(checkRemoval(f, 'ananya', 'papa')).toEqual({ ok: true, needsApproval: true });
     const two = family({ members: [member('a'), member('b')] });
     expect(checkRemoval(two, 'a', 'b').ok).toBe(false);
+    expect(checkRemoval(two, 'a', 'b', true)).toEqual({ ok: true, needsApproval: false }); // their account is gone
+    expect(checkRemoval(two, 'a', 'a', true).ok).toBe(false);
+    expect(checkRemoval({ ...two, storage: 'local' }, 'a', 'b')).toEqual({ ok: true, needsApproval: false }); // nobody else is signed in to it
+    const asked = family({ members: [member('a'), member('b'), member('c', { status: 'invited' })] });
+    expect(checkRemoval(asked, 'a', 'c')).toEqual({ ok: true, needsApproval: false }); // never joined
+  });
+
+  it('knows an account that is gone from one that is only not known yet', () => {
+    const papa = member('papa');
+    expect(isAccountGone(papa, { ananya: 'user-a' })).toBe(true);
+    expect(isAccountGone(papa, { ananya: 'user-a', papa: 'user-p' })).toBe(false);
+    expect(isAccountGone(papa, {})).toBe(false); // the list has not come yet
+    expect(isAccountGone(papa, undefined)).toBe(false); // kept on this phone only
+    expect(isAccountGone({ ...papa, status: 'invited' }, { ananya: 'user-a' })).toBe(false);
+    expect(isAccountGone({ ...papa, kind: 'profile' }, { ananya: 'user-a' })).toBe(false);
   });
 
   it('approval must come from a third member', () => {

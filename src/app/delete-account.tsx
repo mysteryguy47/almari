@@ -22,12 +22,13 @@ const REMOVED = [
   'Your sign-in, email address, keys, devices and Recovery Kit.',
   'Your personal papers, passwords, cards and notes, and their files.',
   'Any family where nobody else has an account: completely, files and all.',
+  'Everything Almari keeps on the phone you do it from, even a family kept on that phone only.',
 ];
 
 const KEPT = [
   'Papers you shared with your family stay with them, so the family does not lose its common papers. Ask a family member to delete any you want gone, before or after.',
   'Server backups expire on their own within a few days.',
-  'A family kept on this phone only was never on our server: uninstalling Almari or clearing its data removes it.',
+  'A family kept only on another phone was never on our server. Uninstalling Almari there, or clearing its data, removes it.',
 ];
 
 export default function DeleteAccountInfo() {

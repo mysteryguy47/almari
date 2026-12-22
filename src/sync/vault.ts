@@ -9,6 +9,7 @@ import {
 } from '@/lib/crypto';
 
 import { CloudError, type CloudApi, type DeviceRequest, type FreshStart } from './api';
+import { eraseFilesIfAlone } from './erase';
 import type { KeyringEntry, PendingApproval } from './types';
 
 export const keyringContext = (userId: string) => `keyring:${userId}`;
@@ -223,8 +224,9 @@ export async function startFresh(api: CloudApi, userId: string, device: { id: st
   const request = await api.askFreshStart(device.id, device.name);
   if (!request.ready) return { status: 'waiting', request };
   for (const f of families) {
-    const files = await api.listFiles(f.family_id);
-    for (let i = 0; i < files.length; i += 500) await api.removeFiles(f.family_id, files.slice(i, i + 500));
+    if (!(await eraseFilesIfAlone(api, userId, f.family_id))) {
+      throw new CloudError('Someone in your family can let you back in. Ask them to approve this device.');
+    }
   }
   const vault = await api.vault(userId);
   const next = (vault?.current_version ?? 0) + 1;

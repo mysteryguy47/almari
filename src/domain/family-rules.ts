@@ -84,17 +84,31 @@ export type RemovalCheck =
 /**
  * Removing an account member needs a second member to approve. In a family
  * of two active members nobody can remove the other; either can leave.
- * Profile-only members can be removed by anyone (with the usual 30-day undo).
+ * Profile-only members can be removed by anyone (with the usual 30-day undo). So can someone invited
+ * who never joined (in a small family they stayed for good, 22 Dec 2026), and someone the server no
+ * longer has in the family (`accountGone`): neither can open the family, leave it, or object. Nobody
+ * else is signed in to a family kept on this phone only.
  */
-export function checkRemoval(family: Family, requesterId: ID, memberId: ID): RemovalCheck {
+export function checkRemoval(family: Family, requesterId: ID, memberId: ID, accountGone = false): RemovalCheck {
   if (requesterId === memberId) return { ok: false, reason: 'To remove yourself, choose Leave this family' };
   const target = findMember(family, memberId);
   if (!target) return { ok: false, reason: 'This member is no longer in the family' };
-  if (target.kind === 'profile') return { ok: true, needsApproval: false };
+  if (target.kind === 'profile' || target.status === 'invited' || accountGone || family.storage === 'local') return { ok: true, needsApproval: false };
   if (activeAccountMembers(family).length <= 2) {
     return { ok: false, reason: 'In a family of two, either of you can leave, but neither can remove the other' };
   }
   return { ok: true, needsApproval: true };
+}
+
+/**
+ * A member card the server no longer has anyone for: the account was deleted from a device this
+ * family had not opened on, or by us when asked by email, or the person left or was removed and
+ * their card has not followed yet. In a family of two such a card could never be removed (22 Dec
+ * 2026). `members` is the server's list, by member id.
+ */
+export function isAccountGone(member: Pick<Member, 'id' | 'kind' | 'status'> | undefined, members: Record<ID, string> | undefined): boolean {
+  if (member?.kind !== 'account' || member.status !== 'active') return false;
+  return !!members && Object.keys(members).length > 0 && !members[member.id];
 }
 
 /** A pending removal may be approved by anyone except the requester and the person being removed. */

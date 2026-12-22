@@ -12,9 +12,10 @@ import { SlideToConfirm } from '@/components/SlideToConfirm';
 import { T } from '@/components/Text';
 import { WheelColumn, WheelFrame } from '@/components/Wheel';
 import { activeAccountMembers, displayName, familyRow, findMember } from '@/domain/access';
-import { canApproveRemoval, canCancelRemoval, eldestBirthYear, establishedYear } from '@/domain/family-rules';
+import { canApproveRemoval, canCancelRemoval, eldestBirthYear, establishedYear, isAccountGone } from '@/domain/family-rules';
 import type { PersonalSharing } from '@/domain/types';
 import { checkFamilyName, LIMITS } from '@/domain/validation';
+import { ensureReauth } from '@/lib/reauth';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
 import * as cloudActions from '@/sync/actions';
@@ -27,6 +28,7 @@ export default function FamilySettings() {
   const ctx = useCtx();
   const renameFamily = useApp((s) => s.renameFamily);
   const setPersonalSharing = useApp((s) => s.setPersonalSharing);
+  const serverMembers = useApp((s) => (ctx ? s.cloud?.sync[ctx.family.id]?.members : undefined));
   const { palette } = useTheme();
   const [name, setName] = useState(ctx?.family.name ?? '');
   const [pendingSharing, setPendingSharing] = useState<PersonalSharing>();
@@ -34,6 +36,9 @@ export default function FamilySettings() {
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
   const sample = !!family.isSample;
+  const local = family.storage === 'local';
+  // Nobody else is signed in to it, so leaving is deleting it, and the page says so.
+  const lastOne = local || (!!serverMembers?.[viewerId] && Object.keys(serverMembers).length === 1);
   const approveRemoval = (memberId: string) => (sample ? Promise.resolve(useApp.getState().approveRemoval(memberId)) : cloudActions.approveRemoval(memberId));
   const cancelRemoval = (memberId: string) => (sample ? Promise.resolve(useApp.getState().cancelRemoval(memberId)) : cloudActions.cancelRemoval(memberId));
 
@@ -96,7 +101,7 @@ export default function FamilySettings() {
             <Row
               key={m.id}
               title={m.id === viewerId ? `${m.fullName} (you)` : m.fullName}
-              subtitle={m.status === 'memorial' ? 'In loving memory' : m.status === 'invited' ? `Invited: ${m.email}` : m.kind === 'account' ? m.email : m.isPet ? 'Pet' : 'Profile only'}
+              subtitle={m.status === 'memorial' ? 'In loving memory' : m.status === 'invited' ? `Invited: ${m.email}` : isAccountGone(m, serverMembers) ? 'No longer in this family' : m.kind === 'account' ? m.email : m.isPet ? 'Pet' : 'Profile only'}
               left={<Avatar member={m} size={40} />}
               divider={i > 0}
               onPress={() => router.push(`/member/${m.id}`)}
@@ -107,9 +112,16 @@ export default function FamilySettings() {
       </Section>
 
       {!family.isSample ? (
-        <Section title="Leave">
-          <T variant="small" color="ink2">You keep nothing of the family’s common papers; your own personal papers leave with you. The family keeps going without you.</T>
-          <Button label={`Leave ${family.name}`} icon="LogOut" variant="danger" onPress={() => setLeaving(true)} testID="leave-family" />
+        <Section title={lastOne ? 'Delete' : 'Leave'}>
+          <T variant="small" color="ink2">
+            {local
+              ? `${family.name} is kept on this phone only. Deleting it takes every paper in it off this phone, for good. To keep them, save a backup file first.`
+              : lastOne
+              ? `Only you are signed in to ${family.name}. Deleting it takes every paper in it off your devices and our server, for good. Need any of them? Share or save them first.`
+              : 'You keep nothing of the family’s common papers; your own personal papers leave with you. The family keeps going without you.'}
+          </T>
+          {local ? <Button label="Save a backup file" icon="Download" variant="secondary" onPress={() => router.push('/settings/backup')} testID="family-backup" /> : null}
+          <Button label={`${lastOne ? 'Delete' : 'Leave'} ${family.name}`} icon={lastOne ? 'Trash' : 'LogOut'} variant="danger" onPress={() => setLeaving(true)} testID="leave-family" />
         </Section>
       ) : null}
 
@@ -131,16 +143,22 @@ export default function FamilySettings() {
           }}
         />
       </Sheet>
-      <Sheet visible={leaving} onClose={() => setLeaving(false)} title={`Leave ${family.name}?`} subtitle="You can be invited back any time.">
+      <Sheet
+        visible={leaving}
+        onClose={() => setLeaving(false)}
+        title={`${lastOne ? 'Delete' : 'Leave'} ${family.name}?`}
+        subtitle={local ? 'It is on this phone only, so this cannot be undone.' : lastOne ? 'Nobody else is signed in to it, so this cannot be undone.' : 'You can be invited back any time.'}
+      >
         <SlideToConfirm
-          label="Slide to leave"
+          label={lastOne ? 'Slide to delete' : 'Slide to leave'}
           tone="sindoor"
           testID="slide-leave"
           onConfirm={async () => {
             setLeaving(false);
-            const result = await cloudActions.leaveFamily();
+            if (lastOne && !(await ensureReauth(`Deleting ${family.name} cannot be undone.`, { fresh: true }))) return;
+            const result = await cloudActions.leaveFamily(lastOne);
             if (!result.ok) return toast(result.error, { tone: 'warn' });
-            toast('You left the family');
+            toast(lastOne ? `${family.name} was deleted` : 'You left the family');
             goHome();
           }}
         />

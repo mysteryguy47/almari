@@ -13,7 +13,7 @@ import { Sheet } from '@/components/Sheet';
 import { SlideToConfirm } from '@/components/SlideToConfirm';
 import { T } from '@/components/Text';
 import { ageFrom } from '@/domain/dates';
-import { checkRemoval } from '@/domain/family-rules';
+import { checkRemoval, isAccountGone } from '@/domain/family-rules';
 import { ID_KINDS, ID_LABELS, type Gender, type IdKind, type MemberKind } from '@/domain/types';
 import { checkAadhaar, checkDrivingLicence, checkEmail, checkPan, checkPassport, checkPersonName, checkPhone, checkVoterId, type Check } from '@/domain/validation';
 import { BLOOD_GROUPS, GENDERS } from '@/lib/options';
@@ -32,6 +32,7 @@ export default function MemberScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const ctx = useCtx();
   const saveMember = useApp((s) => s.saveMember);
+  const serverMembers = useApp((s) => (ctx ? s.cloud?.sync[ctx.family.id]?.members : undefined));
   const setMemorial = useApp((s) => s.setMemorial);
   const m = ctx && id !== 'new' ? ctx.family.members.find((x) => x.id === id) : undefined;
   const isMe = !!m && m.id === ctx?.viewerId;
@@ -108,7 +109,8 @@ export default function MemberScreen() {
     goBack();
   };
 
-  const removal = m ? checkRemoval(family, ctx.viewerId, m.id) : undefined;
+  const accountGone = isAccountGone(m, serverMembers);
+  const removal = m ? checkRemoval(family, ctx.viewerId, m.id, accountGone) : undefined;
   const pending = m ? family.removalRequests.find((r) => r.memberId === m.id) : undefined;
 
   return (
@@ -242,10 +244,13 @@ export default function MemberScreen() {
               testID="member-memorial"
             />
           ) : null}
-          {pending ? (
+          {pending && !accountGone ? (
             <T variant="small" color="haldi">A request to remove {m.fullName} is waiting for a second member to approve it in Settings → Family.</T>
           ) : removal?.ok ? (
-            <Button label={removal.needsApproval ? 'Ask to remove from the family' : 'Remove from the family'} icon="Trash" variant="danger" onPress={() => setConfirmRemove(true)} testID="member-remove" />
+            <>
+              {accountGone ? <T variant="small" color="ink2" testID="member-account-gone">{m.fullName} has left this family, or deleted their Almari account. You can remove their card.</T> : null}
+              <Button label={removal.needsApproval ? 'Ask to remove from the family' : 'Remove from the family'} icon="Trash" variant="danger" onPress={() => setConfirmRemove(true)} testID="member-remove" />
+            </>
           ) : removal ? (
             <T variant="small" color="ink2">{removal.reason}</T>
           ) : null}
@@ -256,7 +261,7 @@ export default function MemberScreen() {
         visible={confirmRemove}
         onClose={() => setConfirmRemove(false)}
         title={`Remove ${m?.fullName ?? ''}?`}
-        subtitle={removal?.ok && removal.needsApproval ? 'Nobody is the boss: a second member must approve before it happens.' : 'Their papers move to Recently deleted.'}
+        subtitle={removal?.ok && removal.needsApproval ? 'Nobody is the boss: a second member must approve before it happens.' : m?.status === 'invited' ? 'Their invite stops working, and papers kept for them move to Recently deleted.' : 'Their papers move to Recently deleted.'}
       >
         <View style={styles.sheet}>
           <SlideToConfirm

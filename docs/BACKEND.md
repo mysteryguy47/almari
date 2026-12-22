@@ -56,6 +56,7 @@ Any app that can read a record and sees its visibility is out of date re-seals i
 
 - An invite is made for an email. It holds the family key and name, encrypted with a secret that exists only in the invite link's `#fragment` (browsers never send it to a server).
 - Opening the link and signing in with that email joins at once.
+- Used, cancelled or run out (30 days), an invite is kept 30 days more so its link can still say what happened, then removed by a nightly job (`purge_old_invites`): the privacy policy promises it.
 - Signing in with an invited email without the link shows the invite; any family member's app completes it at its next sync by sealing the family key to the new member.
 
 ## A new device, and recovery
@@ -103,7 +104,15 @@ Until both Vault entries exist the five-minute job does nothing. Keep the privat
 
 - Supabase Auth: email and password (with email confirmation), Google, reset by email link, a Google user can add a password.
 - Wrong passwords are limited by Supabase Auth's own rate limits. The app's earlier five-tries pause was removed (report H8): anyone could trigger it to lock a person out of their own account, and it held back only the app, not a script calling Supabase directly. A real server-side limit needs Supabase's Password Verification Hook (Teams plan).
-- Deleting an account: the app removes the person's personal records and files, then `delete_my_account` removes their memberships, keys, devices and the auth user. A family with no account member left is deleted with all its records and files.
+- Deleting an account: the app takes the person's own papers and member card out of the families that go on without them, erases the files of families nobody else is in, then `delete_my_account` removes their memberships, keys, devices, the invites they had accepted and the auth user. A family with no account member left is deleted with all its records and files.
+- Any member may remove any file of a family (the server cannot know what a file belongs to). So before the app erases a whole family's files it asks the server who is in it (`src/sync/erase.ts`): a device knows nobody in a family still waiting for its key, and deleting an account there used to erase everyone's files (22 Dec 2026). Nothing else may call `listFiles`.
+- **When someone asks by email to have their account deleted** (the `/delete-account` page promises it), do these in the Supabase dashboard, in this order, once the request has come from the account's own address:
+  1. SQL editor, the families only they are in: `select m.family_id from family_members m join auth.users u on u.id = m.user_id where u.email = '…' and not exists (select 1 from family_members o where o.family_id = m.family_id and o.user_id <> m.user_id);`
+  2. Storage → `family-files`: delete the folder named after each of those ids. Then `delete from families where id in ('…');`
+  3. `delete from invites where accepted_by = (select id from auth.users where email = '…');`
+  4. Authentication → Users: delete the user.
+
+  In families others are in, their card then says "No longer in this family" and anyone there can remove it. What they had shared stays until then.
 
 ## Honest limits
 
@@ -118,10 +127,11 @@ Until both Vault entries exist the five-minute job does nothing. Keep the privat
 
 | Part | Code | Tests |
 | --- | --- | --- |
-| Tables, access rules, server functions, file bucket | `supabase/migrations/` | `tests/backend/rules.test.ts`: 24 rules against a real local Supabase |
-| Encryption | `src/lib/crypto/` | `src/lib/crypto/__tests__/`: 13 |
-| Records, merging, the sync engine | `src/sync/model.ts`, `merge.ts`, `engine.ts` | `src/sync/__tests__/` (16) and `tests/backend/sync.test.ts`: two family members' devices against the server (9) |
-| Device set-up, approval, Recovery Kit, starting fresh | `src/sync/vault.ts` | `tests/backend/vault.test.ts` (5) |
+| Tables, access rules, server functions, file bucket | `supabase/migrations/` | `tests/backend/rules.test.ts`: 27 rules against a real local Supabase |
+| Encryption | `src/lib/crypto/` | `src/lib/crypto/__tests__/` |
+| Records, merging, the sync engine | `src/sync/model.ts`, `merge.ts`, `engine.ts` | `src/sync/__tests__/` and `tests/backend/sync.test.ts`: two family members' devices against the server |
+| Leaving, deleting an account, removing someone, erasing a family's files | `src/sync/actions.ts`, `erase.ts` | `src/sync/__tests__/leaving.test.ts`, and `tests/backend/vault.test.ts` against the server |
+| Device set-up, approval, Recovery Kit, starting fresh | `src/sync/vault.ts` | `tests/backend/vault.test.ts` |
 | Key changes, Recently deleted expiry, web push | `supabase/migrations/2026121513*`, `…140000`, `…150000`, `supabase/functions/send-reminders` | `tests/backend/rotation*.test.ts`, `sync.test.ts`, `web-push.test.ts`; browser runs `h5-web-push*.json` (turn on and off, the note, a real push through pg_cron, the function and Google's push service) |
 | Sign-in, invites, removals, devices in the app | `src/sync/account.ts`, `actions.ts`, `runtime.ts` | Scripted browser runs: sign-up with real confirmation emails, invites by link and by email, Only me, file sync, live updates, offline, own-device and family approval, the kit by words and by photo, password reset, PIN lockout, leaving, deleting an account, the production build |
 

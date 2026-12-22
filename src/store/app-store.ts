@@ -204,7 +204,8 @@ export interface AppState extends PersistedState {
   // ---- members
   saveMember(input: MemberInput): Result<ID>;
   setMemorial(memberId: ID, memorial: boolean): void;
-  requestRemoval(memberId: ID): Result<'removed' | 'requested'>;
+  /** `accountGone`: the server no longer has this member in the family, so nobody needs to approve. */
+  requestRemoval(memberId: ID, accountGone?: boolean): Result<'removed' | 'requested'>;
   approveRemoval(memberId: ID): Result;
   cancelRemoval(memberId: ID): void;
   /** A member who left or was removed elsewhere: their member card goes too. */
@@ -513,7 +514,8 @@ export const useApp = create<AppState>()(
               delete s.cloud.familyKeys[familyId];
             }
             if (s.session.familyId === familyId) {
-              const next = Object.keys(s.cloud?.memberships ?? {}).find((id) => s.families[id]);
+              const next = Object.keys(s.cloud?.memberships ?? {}).find((id) => s.families[id])
+                ?? Object.values(s.families).find((f) => f.storage === 'local' && !f.isSample)?.id;
               s.session = next ? { familyId: next } : {};
             }
           });
@@ -622,20 +624,20 @@ export const useApp = create<AppState>()(
           });
         },
 
-        requestRemoval(memberId) {
+        requestRemoval(memberId, accountGone = false) {
           const s0 = get();
           const family = familyOf(s0);
           const viewer = viewerIdOf(s0);
           if (!family || !viewer) return fail('No family open');
-          const check = checkRemoval(family, viewer, memberId);
+          const check = checkRemoval(family, viewer, memberId, accountGone);
           if (!check.ok) return fail(check.reason);
           if (!check.needsApproval) {
             onFamily((f, by) => {
               const member = findMember(f, memberId);
-              // The family kept these papers for them: they wait in Recently deleted. Anyone with an account takes their own along.
-              if (member?.kind === 'profile') binPersonalItems(f, memberId, by);
-              else dropPersonalItems(f, memberId);
+              // The family kept these papers for them: they wait in Recently deleted. Someone who can open Almari takes their own along (approveRemoval).
+              binPersonalItems(f, memberId, by);
               f.members = f.members.filter((m) => m.id !== memberId);
+              f.removalRequests = f.removalRequests.filter((r) => r.memberId !== memberId);
               log(f, by, 'member', `removed ${member?.fullName ?? 'a member'}`);
             });
             return ok('removed' as const);

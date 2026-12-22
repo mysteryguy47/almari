@@ -1,6 +1,7 @@
 /** Device set-up and recovery against the local server. */
 import { encryptJson, entropyFromKitQr, fromB64, keyPairFromMaster, newKitWords, openSealed, randomKey, seal, toB64 } from '@/lib/crypto';
 import { CloudApi } from '@/sync/api';
+import { eraseFilesIfAlone } from '@/sync/erase';
 import {
   approveRequest, checkApproval, checkDevice, keyringContext, makeKit, requestApproval, setUpNewAccount, startFresh, symbolsFor, openWithKit,
 } from '@/sync/vault';
@@ -10,6 +11,27 @@ import { addToFamily, cleanUp, createFamily, newFamilyId, newUser } from './harn
 afterAll(cleanUp);
 
 const device = () => crypto.randomUUID();
+
+describe('erasing the files of a family', () => {
+  it('happens only when the server says nobody else is in it, though the server lets any member remove files', async () => {
+    const mummy = await newUser('erase-mummy');
+    const riya = await newUser('erase-riya');
+    const theirs = new CloudApi(mummy.client);
+    const mine = new CloudApi(riya.client);
+    const { familyId, familyKey } = await createFamily(mummy, 'm-mummy');
+    await theirs.uploadFile(familyId, 'f-1', new Uint8Array([1, 2, 3]));
+    await theirs.uploadFile(familyId, 'f-2', new Uint8Array([4, 5, 6]));
+    expect(await eraseFilesIfAlone(mine, riya.id, familyId)).toBe(false); // not in it at all
+    await addToFamily(mummy, familyId, familyKey, riya, 'm-riya');
+    expect(await eraseFilesIfAlone(mine, riya.id, familyId)).toBe(false);
+    expect(await theirs.listFiles(familyId)).toEqual(['f-1', 'f-2']);
+    await mine.removeFiles(familyId, ['f-1']); // the server itself does not stop her
+    expect(await theirs.listFiles(familyId)).toEqual(['f-2']);
+    await theirs.leaveFamily(familyId);
+    expect(await eraseFilesIfAlone(mine, riya.id, familyId)).toBe(true);
+    expect(await mine.listFiles(familyId)).toEqual([]);
+  });
+});
 
 describe('setting up and letting devices in', () => {
   it('makes keys for a new account, and knows a device that has them', async () => {

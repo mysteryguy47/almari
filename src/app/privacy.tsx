@@ -38,7 +38,7 @@ const PARTS: { title: string; points: string[] }[] = [
       'Your account: email address, your name, and a password hash, or your Google sign-in (name and email). Sign-in is run by Supabase.',
       'Your family’s items and files, as encrypted boxes we cannot open, with what is needed to deliver them: which family and member they belong to, who may read them, their size and when they changed.',
       'Your devices: a name for each (such as “Chrome on Mac”), its public key, and when it was let in, so your family can approve or remove it.',
-      'Invites: the email address you invited, until they join or you cancel.',
+      'Invites: the email address you invited. It is removed 30 days after they join, you cancel or the invite runs out.',
       'Web reminders, only if you turn them on in the browser: its push address (from the browser’s maker, such as Google for Chrome) and the times reminders are due. Never what they are about.',
       'When a PIN is reset by signing in again, or a fresh start is asked for, the device’s name and the time, so your other devices can tell you. Kept 30 days.',
       'Our hosting providers keep short-lived technical logs (such as IP addresses) to run and protect the service.',

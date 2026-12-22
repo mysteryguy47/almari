@@ -67,7 +67,7 @@ describe('the Recovery Kit date from the server', () => {
 describe('which invite errors offer to sign in with another email', () => {
   // 18 Dec 2026: every invite error offered it, a cancelled or used link too, where signing out does not help.
   it('offers it only when the invite is for another email', () => {
-    expect(wrongAccount('This invite is for another email. Sign in with the email it was sent to.')).toBe(true);
+    expect(wrongAccount('This invite is for another email, or has run out. Sign in with the email it was sent to, or ask for a new one.')).toBe(true);
     expect(wrongAccount('This invite is for riya@example.com. Sign in with that email.')).toBe(true);
     expect(wrongAccount('This invite was cancelled. Ask for a new one.')).toBe(false);
     expect(wrongAccount('This invite has already been used.')).toBe(false);

@@ -426,4 +426,42 @@ describe('deleting an account', () => {
     const family = await admin().from('families').select('id').eq('id', familyId);
     expect(family.data).toEqual([]);
   });
+
+  it('leaves the family to the others, and takes the email address in the invite they had accepted', async () => {
+    const papa = await newUser('papa22');
+    const riya = await newUser('riya22');
+    const { familyId, familyKey } = await createFamily(papa, 'm-papa');
+    await push(papa, familyId, [row('d2')]);
+    await addToFamily(papa, familyId, familyKey, riya, 'm-riya');
+    const waiting = await papa.client.from('invites').insert({ family_id: familyId, email: 'someone.else@example.test', member_id: 'm-else', box: '1.x', created_by: papa.id }).select('id').single();
+    expect(waiting.error).toBeNull();
+    expect((await riya.client.rpc('delete_my_account')).error).toBeNull();
+    const invites = await admin().from('invites').select('email').eq('family_id', familyId);
+    expect(invites.data).toEqual([{ email: 'someone.else@example.test' }]);
+    const members = await admin().from('family_members').select('user_id').eq('family_id', familyId);
+    expect(members.data).toEqual([{ user_id: papa.id }]);
+    expect((await admin().from('records').select('id').eq('family_id', familyId)).data).toHaveLength(1);
+  });
+});
+
+describe('old invites', () => {
+  it('are removed 30 days after they were used, cancelled or ran out, and not before', async () => {
+    const papa = await newUser('papa23');
+    const { familyId } = await createFamily(papa);
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+    const invites = [
+      { email: 'waiting', expires_at: day(20) },
+      { email: 'ran-out-lately', expires_at: day(-5) },
+      { email: 'ran-out-long-ago', expires_at: day(-31) },
+      { email: 'used-lately', expires_at: day(1), accepted_at: day(-29) },
+      { email: 'used-long-ago', expires_at: day(1), accepted_at: day(-31) },
+      { email: 'cancelled-lately', expires_at: day(1), revoked_at: day(-29) },
+      { email: 'cancelled-long-ago', expires_at: day(1), revoked_at: day(-31) },
+    ].map((i) => ({ accepted_at: null, revoked_at: null, ...i, email: `${i.email}@example.test`, family_id: familyId, member_id: i.email, box: '1.x', created_by: papa.id }));
+    expect((await admin().from('invites').insert(invites)).error).toBeNull();
+    expect((await papa.client.rpc('purge_old_invites')).error).not.toBeNull(); // the nightly job only
+    expect((await admin().rpc('purge_old_invites')).error).toBeNull();
+    const left = await admin().from('invites').select('member_id').eq('family_id', familyId).order('member_id');
+    expect(left.data?.map((i) => i.member_id)).toEqual(['cancelled-lately', 'ran-out-lately', 'used-lately', 'waiting']);
+  });
 });
