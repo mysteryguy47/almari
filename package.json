@@ -111,7 +111,7 @@
       "/node_modules/"
     ],
     "transformIgnorePatterns": [
-      "node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|react-native-svg|lucide-react-native|zustand|immer|@scure/.*|@noble/.*|fontkit|restructure|unicode-trie|unicode-properties|dfa|fflate|brotli))"
+      "node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|standard-navigation|react-native-svg|lucide-react-native|zustand|immer|@scure/.*|@noble/.*|fontkit|restructure|unicode-trie|unicode-properties|dfa|fflate|brotli))"
     ],
     "moduleNameMapper": {
       "^@/assets/(.*)$": "<rootDir>/assets/$1",

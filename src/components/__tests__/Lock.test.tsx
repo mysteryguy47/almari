@@ -13,7 +13,7 @@ import { toast, useUi } from '@/store/ui-store';
 import { Cropper } from '../Cropper';
 import { lockIfAwayLong } from '../Security';
 import { Sheet } from '../Sheet';
-import { ToastHost } from '../Toast';
+import { messageTime, ToastHost } from '../Toast';
 import { VehicleSheet } from '../VehicleSheet';
 
 let mockAway = 0;
@@ -80,13 +80,30 @@ it('a message of the sync waits behind the PIN screen, then has its whole time',
     await act(async () => jest.advanceTimersByTime(60_000));
     await unlock();
     expect(screen.getByText(/PAN of Ayush/)).toBeOnTheScreen();
-    await act(async () => jest.advanceTimersByTime(3_400));
+    await act(async () => jest.advanceTimersByTime(6_400)); // 78 letters: 6.7 s
     expect(screen.getByText(/PAN of Ayush/)).toBeOnTheScreen();
-    await act(async () => jest.advanceTimersByTime(200));
+    await act(async () => jest.advanceTimersByTime(600));
     expect(screen.queryByText(/PAN of Ayush/)).toBeNull();
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('a message stays as long as it takes to read it, and a tap closes it', async () => {
+  // Short ones as they always did; what explains a next step in sentences, up to 12 s.
+  expect([messageTime('Saved', false), messageTime('Moved to Recently deleted', true)]).toEqual([3_500, 6_000]);
+  expect(messageTime('Android had closed Almari. Your form is back; add the page again if it is missing.', false)).toBe(6_940);
+  expect(messageTime('x'.repeat(190), true)).toBe(12_000);
+  const undo = jest.fn();
+  await render(<ToastHost />);
+  await act(async () => toast('Moved to Recently deleted', { action: { label: 'Undo', onPress: undo } }));
+  await fireEvent.press(screen.getByText('Moved to Recently deleted'));
+  expect(screen.queryByText('Moved to Recently deleted')).toBeNull();
+  expect(undo).not.toHaveBeenCalled();
+  await act(async () => toast('Moved to Recently deleted', { action: { label: 'Undo', onPress: undo } }));
+  await fireEvent.press(screen.getByText('Undo'));
+  expect(screen.queryByText('Moved to Recently deleted')).toBeNull();
+  expect(undo).toHaveBeenCalledTimes(1);
 });
 
 it('on the sign-in page of a PIN reset, which stands in front of the PIN screen, messages show', async () => {

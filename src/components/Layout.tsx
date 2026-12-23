@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { IconName } from '@/domain/icons';
 import type { Tint } from '@/domain/templates';
+import { useAfterDrawing } from '@/lib/after-drawing';
 import { askBeforeLeaving } from '@/lib/leave-ask';
 import { useFades } from '@/lib/motion';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
@@ -71,6 +72,8 @@ export function Screen({ title, large, heading, subtitle, mark, back = true, rig
   // Once the page scrolls, the header gets a hairline edge so it reads as sitting above the content.
   const [scrolled, setScrolled] = useState(false);
   const fades = useFades();
+  // Whether to ask first ("Discard your changes?") depends on what was typed: the arrow waits for the last letters.
+  const goBackOnce = useAfterDrawing(goBack);
   const body = (
     <Animated.View entering={fades ? FadeIn.duration(240) : undefined} style={styles.column}>
       {large && subtitle ? <T variant="body" color="ink2" style={styles.lead}>{subtitle}</T> : null}
@@ -89,7 +92,7 @@ export function Screen({ title, large, heading, subtitle, mark, back = true, rig
         <View style={styles.headerInner}>
           {back ? (
             <Pressable
-              onPress={goBack}
+              onPress={goBackOnce}
               accessibilityRole="button"
               accessibilityLabel="Back"
               hitSlop={12}

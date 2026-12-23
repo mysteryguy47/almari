@@ -28,6 +28,7 @@ import { resumeSession } from '@/sync/account';
 import '@/sync/actions';
 import { startPaperCache } from '@/lib/paper-cache';
 import { bringDraftBack } from '@/lib/paper-draft';
+import { useRouterKept } from '@/lib/router-kept';
 import { cloudConfigured, startCloud, useSyncStatus } from '@/sync/runtime';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
@@ -85,6 +86,7 @@ function useWaitingForCloud(gate: string): boolean {
 
 export default function RootLayout() {
   useState(lockIfAwayLong);
+  useRouterKept();
   const [fontsLoaded, fontError] = useAppFonts();
   const hydrated = useApp((s) => s.hydrated);
   const { gate, opened } = useVaultGate();

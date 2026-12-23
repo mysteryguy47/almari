@@ -9,9 +9,11 @@
  * unavailable before the first render has finished." and Android closed the
  * app; a tester hit it after setting text to 200%.
  *
- * That one error is caught here instead: the tap is dropped. If the router
- * is still off a moment later, the app reloads itself, which opens it again
- * where the lock screen would (papers are saved; nothing is lost).
+ * Since 23 Dec 2026 the old tree hands the router back to the new one
+ * (lib/router-kept), which leaves only the moment in between. That one error is
+ * caught here: the tap is dropped. If the router is still off a moment later,
+ * the app reloads itself, which opens it again where the lock screen would
+ * (papers are saved; nothing is lost).
  */
 import { reloadAppAsync } from 'expo';
 import { router } from 'expo-router';
