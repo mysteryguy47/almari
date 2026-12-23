@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { useIsFocused } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
@@ -81,6 +82,7 @@ export interface CropperProps {
 export function Cropper({ visible, uri, name, cardShaped, onDone, onClose, testID }: CropperProps) {
   const insets = useSafeAreaInsets();
   const locked = useAppLockShowing();
+  const inFront = useIsFocused();
   const [source, setSource] = useState<{ uri: string; width: number; height: number; turned: boolean }>();
   const [area, setArea] = useState<{ width: number; height: number }>();
   const [aspect, setAspect] = useState<Aspect>('free');
@@ -287,8 +289,8 @@ export function Cropper({ visible, uri, name, cardShaped, onDone, onClose, testI
     if (!area || Math.abs(area.width - next.width) > 1 || Math.abs(area.height - next.height) > 1) setArea(next);
   };
 
-  // A window of its own on Android, in front of the PIN screen too (see Sheet): not drawn while Almari is locked.
-  if (!visible || locked) return null;
+  // A window of its own on Android, in front of everything (see Sheet): not drawn while Almari is locked or another page is in front.
+  if (!visible || locked || !inFront) return null;
   const aspects = ASPECTS.filter((a) => a.value !== 'card' || cardShaped);
 
   return (

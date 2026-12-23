@@ -10,9 +10,8 @@
  * Needs an Almari account on this browser (the server must know whose times they are). On an
  * iPhone, Safari allows web push only once Almari is added to the Home Screen.
  */
-import { router, type Href } from 'expo-router';
-
 import { reminderPlans } from '@/lib/reminder-plan';
+import { followReminderTaps } from '@/lib/reminder-tap.web';
 import { useApp } from '@/store/app-store';
 import { kv } from '@/store/kv';
 import { api, cloudConfigured } from '@/sync/runtime';
@@ -172,17 +171,12 @@ export function startNotifications(): () => void {
     if (document.visibilityState === 'visible') sendSoon(true);
   };
   document.addEventListener('visibilitychange', visible);
-  // A tap on a reminder while Almari is open in a tab (public/sw.js).
-  const message = (e: MessageEvent) => {
-    const data = e.data as { type?: string; path?: string } | null;
-    if (data?.type === 'almari-open' && data.path === '/reminders') router.push(data.path as Href);
-  };
-  navigator.serviceWorker.addEventListener('message', message);
+  const stopFollowing = followReminderTaps();
   sendSoon(true);
   return () => {
     unsubscribe();
     document.removeEventListener('visibilitychange', visible);
-    navigator.serviceWorker.removeEventListener('message', message);
+    stopFollowing();
     if (timer) clearTimeout(timer);
   };
 }

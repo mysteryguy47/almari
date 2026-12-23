@@ -8,9 +8,13 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.View
-import android.view.ViewGroup
+import android.view.Window
+import com.facebook.react.bridge.ReactContext
+import com.facebook.react.interfaces.ExtraWindowEventListener
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.Collections
+import java.util.WeakHashMap
 
 /** If the app has not said "show" by then, its pages come back anyway: never blank for good. */
 private const val SHOW_ANYWAY_AFTER_MS = 10_000L
@@ -47,6 +51,12 @@ class AlmariClockModule : Module() {
   /** Back after a long time, and the app has not said yet what is to be seen. */
   private var undecided = false
   private var timesHidden = 0
+  /**
+   * Almari's sheets: each has a window of its own, and React Native tells of every one. Looked for below the
+   * page in front, the sheet of a page that lay under it was missed: it could be read for a moment before
+   * the PIN screen (seen on film, 23 December 2026).
+   */
+  private val sheets: MutableSet<Window> = Collections.newSetFromMap(WeakHashMap())
   private val main = Handler(Looper.getMainLooper())
   private val showAnyway = Runnable { if (!outOfSight) uncover() }
 
@@ -71,6 +81,18 @@ class AlmariClockModule : Module() {
   }
   private var application: Application? = null
 
+  private val sheetWindows = object : ExtraWindowEventListener {
+    override fun onExtraWindowCreate(window: Window) {
+      sheets.add(window)
+      // Opened while nobody can see it (a request from another phone): blank like the rest.
+      if (undecided || outOfSight && hideAfter != null) cover()
+    }
+
+    override fun onExtraWindowDestroy(window: Window) {
+      sheets.remove(window)
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("AlmariClock")
 
@@ -79,10 +101,12 @@ class AlmariClockModule : Module() {
     OnCreate {
       application = appContext.reactContext?.applicationContext as? Application
       application?.registerActivityLifecycleCallbacks(sight)
+      (appContext.reactContext as? ReactContext)?.addExtraWindowEventListener(sheetWindows)
     }
 
     OnDestroy {
       application?.unregisterActivityLifecycleCallbacks(sight)
+      (appContext.reactContext as? ReactContext)?.removeExtraWindowEventListener(sheetWindows)
       main.post { uncover() }
     }
 
@@ -151,29 +175,23 @@ class AlmariClockModule : Module() {
 
   /** Nothing of Almari's windows is drawn, only their plain background. A field that had the keyboard keeps it. */
   private fun cover() {
-    val page = appContext.currentActivity?.window?.decorView ?: return
-    for (window in windows(page)) {
+    val page = appContext.currentActivity?.window ?: return
+    for (window in sheets + page) {
       val content = window.findViewById<View>(android.R.id.content) ?: continue
       content.alpha = 0f
+      // Not to be touched or read aloud either, until the app has said what is to be seen.
+      if (undecided) content.visibility = View.INVISIBLE
       blank.add(content)
     }
   }
 
-  /** Blank, and not to be touched or read aloud either, until the app has said what is to be seen. */
+  /** Blank until the app has said what is to be seen. */
   private fun hide() {
-    cover()
-    blank.forEach { it.visibility = View.INVISIBLE }
     undecided = true
+    cover()
     timesHidden++
     main.removeCallbacks(showAnyway)
     main.postDelayed(showAnyway, SHOW_ANYWAY_AFTER_MS)
-  }
-
-  /** The page's window and those of its sheets: a sheet hangs below the page, but in a window of its own. */
-  private fun windows(view: View, found: MutableSet<View> = mutableSetOf()): Set<View> {
-    found.add(view.rootView)
-    if (view is ViewGroup) for (i in 0 until view.childCount) view.getChildAt(i)?.let { windows(it, found) }
-    return found
   }
 
   /** Two pictures later, what the app handed over is on the page. Not if Almari was hidden once more meanwhile. */

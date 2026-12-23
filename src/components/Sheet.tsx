@@ -1,3 +1,4 @@
+import { useIsFocused } from 'expo-router';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
@@ -26,17 +27,27 @@ export interface SheetProps {
 /**
  * A bottom sheet that follows the finger: drag the handle down, or tap outside, to close.
  *
- * Android draws it in a window of its own, in front of everything, the PIN screen too: a Share sheet left
- * open could be used without the PIN (23 December 2026). So while Almari is locked no sheet is drawn. It is
- * there again after the PIN, but what is inside starts anew: what someone types is kept outside the sheet.
+ * Android draws it in a window of its own, in front of everything. So an open sheet is not drawn:
+ * - while Almari is locked. A Share sheet left open could be used without the PIN (23 December 2026);
+ * - while another page is in front of its own. Drawn again after the PIN, a sheet left open stood before the
+ *   reminder or the invite just tapped (23 December 2026).
+ * It is there again afterwards, but what is inside starts anew: what someone types is kept outside the sheet.
  */
 export function Sheet({ visible, onClose, title, subtitle, children, testID }: SheetProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const locked = useAppLockShowing();
+  const inFront = useIsFocused();
   const [mounted, setMounted] = useState(visible);
+  const [covered, setCovered] = useState(false);
   // Mount as soon as it should show (derived state, set during render, not in an effect).
   if (visible && !mounted) setMounted(true);
+  // A page came in front of the open sheet. One that is closing already, as its own button opened that page, slides away as ever.
+  if (visible && !inFront && !covered) setCovered(true);
+  if (inFront && covered) setCovered(false);
+  // Closed where nobody sees it: nothing is left to slide away.
+  if (!visible && covered && mounted) setMounted(false);
+  const drawn = mounted && !locked && !covered;
   const translateY = useSharedValue(OFFSCREEN);
   const backdrop = useSharedValue(0);
 
@@ -79,7 +90,7 @@ export function Sheet({ visible, onClose, title, subtitle, children, testID }: S
   // The Modal's content attaches a frame or two after this effect, so it looks again until it finds it.
   const titleId = `sheet-title-${useId().replace(/[^a-zA-Z0-9-]/g, '')}`;
   useEffect(() => {
-    if (Platform.OS !== 'web' || !mounted || locked || !title) return;
+    if (Platform.OS !== 'web' || !drawn || !title) return;
     let frame = 0;
     let tries = 0;
     const look = () => {
@@ -89,9 +100,9 @@ export function Sheet({ visible, onClose, title, subtitle, children, testID }: S
     };
     look();
     return () => cancelAnimationFrame(frame);
-  }, [mounted, locked, title, titleId]);
+  }, [drawn, title, titleId]);
 
-  if (!mounted || locked) return null;
+  if (!drawn) return null;
   return (
     <Modal transparent visible animationType="none" onRequestClose={back} statusBarTranslucent navigationBarTranslucent>
       <GestureHandlerRootView style={styles.fill}>

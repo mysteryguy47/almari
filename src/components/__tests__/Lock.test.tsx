@@ -1,6 +1,7 @@
 /**
  * 23 Dec 2026, on Android: a sheet left open stayed in front of the PIN screen, and could be used without
- * the PIN. Android draws a Modal in a window of its own, above the whole page.
+ * the PIN. Android draws a Modal in a window of its own, above the whole page. For the same reason one left
+ * open, and drawn again after the PIN, stood in front of the reminder or the invite that had been tapped.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,6 +20,8 @@ import { VehicleSheet } from '../VehicleSheet';
 let mockAway = 0;
 let mockReset: { verified: boolean } | undefined;
 let mockPath = '/';
+let mockInFront = true;
+let mockFinish: (() => void) | undefined;
 const mockSave = jest.fn((_: object) => 'v1');
 jest.mock('@/lib/away', () => ({ timeAway: () => mockAway, onBack: () => () => undefined }));
 jest.mock('@/store/hooks', () => {
@@ -33,7 +36,7 @@ jest.mock('@/lib/crypto', () => ({}));
 jest.mock('@/lib/crop', () => ({}));
 jest.mock('@/lib/image-ops', () => ({ imageSize: async () => ({ width: 800, height: 500 }) }));
 jest.mock('@/lib/device', () => ({ haptic: { tap: jest.fn(), success: jest.fn() } }));
-jest.mock('expo-router', () => ({ usePathname: () => mockPath }));
+jest.mock('expo-router', () => ({ usePathname: () => mockPath, useIsFocused: () => mockInFront }));
 jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 jest.mock('react-native-worklets', () => ({ scheduleOnRN: (f: (...a: unknown[]) => void, ...a: unknown[]) => f(...a) }));
@@ -44,7 +47,10 @@ jest.mock('react-native-gesture-handler', () => {
 jest.mock('react-native-reanimated', () => {
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
   const fade: object = { springify: () => fade, damping: () => fade, duration: () => fade };
-  return { __esModule: true, default: { View }, FadeInDown: fade, FadeOutDown: fade, useAnimatedStyle: () => ({}), useReducedMotion: () => false, useSharedValue: (v: unknown) => ({ get: () => v, set: () => undefined }), withSpring: () => 0, withTiming: () => 0 };
+  return { __esModule: true, default: { View }, FadeInDown: fade, FadeOutDown: fade, useAnimatedStyle: () => ({}), useReducedMotion: () => false, useSharedValue: (v: unknown) => ({ get: () => v, set: () => undefined }), withSpring: () => 0, withTiming: (_: number, __: object, done?: (finished: boolean) => void) => {
+    if (done) mockFinish = () => done(true);
+    return 0;
+  } };
 });
 jest.mock('@/theme/ThemeProvider', () => {
   const { light } = jest.requireActual<typeof import('@/theme/tokens')>('@/theme/tokens');
@@ -59,7 +65,10 @@ jest.mock('../MemberPicker', () => ({ FAMILY: 'family', MemberPicker: () => null
 const lock = () => act(async () => useUi.getState().lock());
 const unlock = () => act(async () => useUi.getState().unlock());
 
-beforeEach(unlock);
+beforeEach(async () => {
+  mockInFront = true;
+  await unlock();
+});
 
 it('draws no sheet while Almari is locked, and the same one again after the PIN', async () => {
   await render(<Sheet visible onClose={() => undefined} title="Share"><Text>All 2 pages, one PDF</Text></Sheet>);
@@ -68,6 +77,42 @@ it('draws no sheet while Almari is locked, and the same one again after the PIN'
   expect(screen.queryByText('All 2 pages, one PDF')).toBeNull();
   await unlock();
   expect(screen.getByText('All 2 pages, one PDF')).toBeOnTheScreen();
+});
+
+describe('a sheet left open, when another page comes in front of its own', () => {
+  const sheet = (visible = true) => <Sheet visible={visible} onClose={() => undefined} title="Share"><Text>All 2 pages, one PDF</Text></Sheet>;
+  const words = () => screen.queryByText('All 2 pages, one PDF');
+
+  it('is not drawn, after the PIN either, and is there again on the way back', async () => {
+    const view = await render(sheet());
+    await lock();
+    mockInFront = false; // the page of the reminder just tapped, behind the PIN screen
+    await unlock();
+    expect(words()).toBeNull();
+    mockInFront = true;
+    await view.rerender(sheet());
+    expect(words()).toBeOnTheScreen();
+  });
+
+  it('slides away as ever when its own button opened that page', async () => {
+    const view = await render(sheet());
+    mockInFront = false;
+    await view.rerender(sheet(false));
+    expect(words()).toBeOnTheScreen();
+    await act(async () => mockFinish?.());
+    expect(words()).toBeNull();
+  });
+
+  it('is not drawn once more to slide away when it was closed meanwhile', async () => {
+    const view = await render(sheet());
+    mockInFront = false;
+    await view.rerender(sheet());
+    await view.rerender(sheet(false));
+    expect(words()).toBeNull();
+    mockInFront = true;
+    await view.rerender(sheet(false));
+    expect(words()).toBeNull();
+  });
 });
 
 it('a message of the sync waits behind the PIN screen, then has its whole time', async () => {
@@ -121,12 +166,16 @@ it('on the sign-in page of a PIN reset, which stands in front of the PIN screen,
 });
 
 it('nor the photo being cropped', async () => {
-  await render(<Cropper visible uri="file:///aadhaar.jpg" name="aadhaar.jpg" onDone={() => undefined} onClose={() => undefined} testID="crop" />);
+  const crop = () => <Cropper visible uri="file:///aadhaar.jpg" name="aadhaar.jpg" onDone={() => undefined} onClose={() => undefined} testID="crop" />;
+  const view = await render(crop());
   expect(screen.getByTestId('crop')).toBeOnTheScreen();
   await lock();
   expect(screen.queryByTestId('crop')).toBeNull();
   await unlock();
   expect(screen.getByTestId('crop')).toBeOnTheScreen();
+  mockInFront = false;
+  await view.rerender(crop());
+  expect(screen.queryByTestId('crop')).toBeNull();
 });
 
 it('keeps what was typed in the vehicle sheet, and starts fresh each time it is opened', async () => {
@@ -143,12 +192,12 @@ it('keeps what was typed in the vehicle sheet, and starts fresh each time it is 
   expect(screen.getByTestId('vehicle-name').props.value).toBe('');
 });
 
-it('asks useAppLockShowing in every file that opens a window of its own', () => {
+it('asks for the lock and for the page in front in every file that opens a window of its own', () => {
   const src = join(__dirname, '../..');
   const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith('.tsx') && !f.includes('__tests__'));
   const own = files.map((f) => ({ f, text: readFileSync(join(src, f), 'utf8') })).filter(({ text }) => /<Modal\b|\bAlert\./.test(text));
   expect(own.map(({ f }) => f)).toEqual(expect.arrayContaining(['components/Cropper.tsx', 'components/Sheet.tsx']));
-  expect(own.filter(({ text }) => !text.includes('= useAppLockShowing()')).map(({ f }) => f)).toEqual([]);
+  expect(own.filter(({ text }) => !text.includes('= useAppLockShowing()') || !text.includes('= useIsFocused()')).map(({ f }) => f)).toEqual([]);
 });
 
 describe('a page that Android builds again', () => {
