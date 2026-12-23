@@ -27,7 +27,8 @@ Notes
 
 - The web app must be on HTTPS for offline use, installing to the Home Screen and the share sheet. Vercel gives HTTPS by default.
 - When you change how the service worker caches, bump `VERSION` in `public/sw.js`.
-- The first **Read from the photo** downloads the text-reading engine and its English data from a public CDN. The photo itself never leaves the device. Before launch these files should be served from our own domain (it is on the remaining-work list).
+- The main script can fail to arrive: a weak connection, or the few seconds after a push in which some of Vercel's servers still answer from the old version. `public/boot.js` then asks for it again, opens the release saved in the browser, or says so under the opening picture. It runs before the app and in old browsers too, so it stays plain ES5.
+- The first **Read from the photo** downloads the text-reading engine and its English data from `/ocr/` on our own address (`scripts/copy-ocr.mjs` puts them there). The photo itself never leaves the device.
 - Expo's own EAS Hosting also works. Vercel is suggested because it deploys straight from GitHub with previews per branch.
 
 ## 2. Backend on Supabase (one time, about 15 minutes)

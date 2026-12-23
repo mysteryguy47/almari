@@ -115,10 +115,11 @@
 
   <body>
     <noscript>Almari needs JavaScript to run.</noscript>
-    <div id="boot" aria-hidden="true">
-      <div class="plate">Almari</div>
-      <div class="line">Ghar ke saare kaagaz, ek jagah.</div>
-      <div class="bar"></div>
+    <!-- boot.js adds a line below, read out by screen readers, when the app does not come. -->
+    <div id="boot">
+      <div class="plate" aria-hidden="true">Almari</div>
+      <div class="line" aria-hidden="true">Ghar ke saare kaagaz, ek jagah.</div>
+      <div class="bar" aria-hidden="true"></div>
     </div>
     <div id="root"></div>
   </body>

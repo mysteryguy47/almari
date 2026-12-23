@@ -49,9 +49,10 @@ async function saveShell(cache, response) {
   const html = await response.clone().text();
   if (!isAppPage(response, html)) return false;
   for (const url of assetsOf(html)) {
-    if (await cache.match(url)) continue;
+    const kept = await cache.match(url);
+    if (kept && !isPage(kept)) continue;
     const asset = await fetch(url, { cache: 'no-cache' }).catch(() => null);
-    if (!asset || !asset.ok) return false;
+    if (!asset || !asset.ok || isPage(asset)) return false;
     await cache.put(url, asset);
   }
   await cache.put('/', response);
