@@ -3,6 +3,8 @@
  * and print-ready sheets with cards at their true size (85.6 × 54 mm) so the
  * photocopy shop prints them right first time.
  */
+import { NOT_ARRIVED } from '@/lib/arrive';
+
 import { loadFontkit } from './pdf-fontkit';
 import {
   beginText, endText, PDFDocument, PDFHexString, popGraphicsState, pushGraphicsState, rgb, setFillingRgbColor, setFontAndSize,
@@ -142,6 +144,7 @@ class PdfText {
           await this.fontkitReady;
           return await this.pdf.embedFont(bytes, { subset: true });
         } catch (e) {
+          if (e instanceof Error && e.message === NOT_ARRIVED) throw e;
           console.warn('PDF font for', script, 'could not be used', e);
           return null;
         }

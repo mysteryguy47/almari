@@ -22,9 +22,10 @@ import { inviteContext } from './contexts';
 import { queueChanges } from './engine';
 import { aloneForGood, aloneIn, eraseFilesIfAlone } from './erase';
 import { allRecords, emptyFamily } from './model';
-import { api, appReplica, deviceName, deviceReady, requestSync, setKeyChangedHandler, sweepLocalCopies, syncMemberships, syncNow, useSyncStatus } from './runtime';
+import { api, appReplica, deviceName, deviceReady, forgetKitCheck, requestSync, setKeyChangedHandler, sweepLocalCopies, syncMemberships, syncNow, useSyncStatus } from './runtime';
+import { lacksOlderKey, noteKit } from './kit';
 import { emptySync, type CloudState } from './types';
-import { approveRequest, checkApproval, makeKit, requestApproval, startFresh, openWithKit, type ApprovalCheck } from './vault';
+import { approveRequest, checkApproval, keepKit, makeKit, requestApproval, startFresh, openWithKit, type ApprovalCheck } from './vault';
 
 const ok = <T,>(value: T): Result<T> => ({ ok: true, value });
 const fail = (error: unknown): Result<never> => ({ ok: false, error: error instanceof Error ? error.message : String(error) });
@@ -511,15 +512,38 @@ export async function deleteAccount(): Promise<Result> {
 
 // ---------------------------------------------------------------- the Recovery Kit
 
+function changeAccount(userId: string, change: (cloud: CloudState) => void) {
+  useApp.setState((d) => {
+    if (d.cloud?.userId === userId) change(d.cloud);
+  });
+}
+
+/** Makes the kit and hands over its words, to be shown at once. Every device says "Not made yet" until `keepRecoveryKit`. */
 export async function makeRecoveryKit(): Promise<Result<{ words: string[]; qr: string }>> {
   try {
     await initCrypto();
     const cloud = cloudOrThrow();
     const kit = await makeKit(api(), cloud.userId, cloud.keyring);
-    useApp.setState((d) => {
-      if (d.cloud) d.cloud.kitCreatedAt = kit.createdAt;
+    changeAccount(cloud.userId, (c) => {
+      noteKit(c, { hasKit: true, kitCreatedAt: null });
+      // An older key that is not here was in the older kit only.
+      if (lacksOlderKey(c)) c.olderKeyGone = true;
     });
-    return ok({ words: kit.words, qr: kit.qr });
+    return ok(kit);
+  } catch (e) {
+    // If only the answer was lost, the older page no longer works: the next sync asks, and says "Not made yet".
+    forgetKitCheck();
+    return fail(e);
+  }
+}
+
+/** The kit is on paper, or its PDF is saved: from now on every device says "Made". */
+export async function keepRecoveryKit(): Promise<Result> {
+  try {
+    const cloud = cloudOrThrow();
+    const kitCreatedAt = await keepKit(api(), cloud.userId);
+    changeAccount(cloud.userId, (c) => noteKit(c, { hasKit: true, kitCreatedAt }));
+    return ok(undefined);
   } catch (e) {
     return fail(e);
   }
@@ -538,7 +562,11 @@ export async function restoreWithKit(entropy: Uint8Array): Promise<Result<'ready
       d.cloud.pendingApproval = undefined;
       // The kit just used is the account's kit: without this the device offered to make one, and
       // making it would have cancelled the printed page in the almari.
-      if (result.status === 'ready') d.cloud.kitCreatedAt = result.kitCreatedAt ?? undefined;
+      if (result.status === 'ready') {
+        noteKit(d.cloud, result);
+        // An account has one kit: a key that is missing even now is in none.
+        d.cloud.olderKeyGone = lacksOlderKey(d.cloud) || undefined;
+      }
       // Pull everything again: records locked to older keys can open now.
       for (const sync of Object.values(d.cloud.sync)) sync.cursor = 0;
     });
@@ -577,7 +605,8 @@ export async function pollApproval(): Promise<ApprovalCheck | null> {
       if (!d.cloud) return;
       d.cloud.keyring = result.keyring;
       d.cloud.currentVersion = result.currentVersion;
-      d.cloud.kitCreatedAt = result.kitCreatedAt ?? undefined;
+      noteKit(d.cloud, result);
+      d.cloud.olderKeyGone = undefined;
       d.cloud.pendingApproval = undefined;
       for (const sync of Object.values(d.cloud.sync)) sync.cursor = 0;
     });
@@ -601,8 +630,8 @@ export function approvalMessage(result: ApprovalCheck | null): { text: string; t
   if (result.status !== 'ready') return null;
   if (!result.byFamily) return { text: 'You are in. Welcome back.', tone: 'success' };
   // Let in by the family: the new key opens the family, but Only me items made before are locked
-  // with the older key, which only the Recovery Kit holds now.
-  return result.kitCreatedAt
+  // with the older key, which only the Recovery Kit holds now (Home and the kit's page say it too).
+  return result.hasKit
     ? { text: 'You are in. Your Only me items from before open with your Recovery Kit.', tone: 'success', useKit: true }
     : { text: 'You are in. Only me items from before stay locked: they open only with a Recovery Kit, and none was made.', tone: 'success' };
 }
@@ -620,7 +649,8 @@ export async function startFreshAccount(): Promise<Result<{ waiting?: FreshStart
       d.cloud.keyring = result.keyring;
       d.cloud.currentVersion = result.currentVersion;
       d.cloud.pendingApproval = undefined;
-      d.cloud.kitCreatedAt = undefined;
+      noteKit(d.cloud, { hasKit: false, kitCreatedAt: null });
+      d.cloud.olderKeyGone = true; // with everything it locked
       // Starting fresh left every family: none is known, and that is now certain.
       d.cloud.membershipsAt = Date.now();
     });

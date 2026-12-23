@@ -2,7 +2,7 @@
 // usage: node tests/e2e/run.mjs <scenario.json>
 // Output (screenshots, downloads, browser profiles, shared values) goes to tests/e2e/.out (git-ignored).
 //
-// Steps: tab, closeTab, go, reload, goUrl, wait, expectDialog, grant, push, offline, installable, setVar, mailLink, tap, text, type, eval, save,
+// Steps: tab, closeTab, go, reload, goUrl, wait, dialogs ("cancel" or "accept"), expectDialog, grant, push, offline, installable, setVar, mailLink, tap, text, type, eval, save,
 // slide, file, expect, expectNot, waitFor, expectFile, shot, mailCode (a 6 to 10 digit code from an email), key ("Tab", "ArrowDown"… pressed for real, times), ua ("iphone" or ""),
 // confirmWords (taps "I have written them down" and types back the two recovery words asked for).
 // "{{name}}" in a step is replaced by a
@@ -38,20 +38,30 @@ const assetPath = (p) => {
 };
 
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const port = 9300 + Math.floor(Math.random() * 500);
-const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
+// Chrome picks a free port itself and writes it in the profile. A port picked at random here was once
+// taken by another run's browser, and the two runs drove the same page (23 Dec 2026).
+const portFile = join(profile, 'DevToolsActivePort');
+rmSync(portFile, { force: true });
+const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
+// Cut off by a time limit or stopped: the browser goes too.
+for (const signal of ['SIGALRM', 'SIGTERM', 'SIGINT']) process.on(signal, () => { chrome.kill(); process.exit(signal === 'SIGALRM' ? 142 : 143); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let port;
 let target;
-for (let i = 0; i < 50 && !target; i++) {
+for (let i = 0; i < 75 && !target; i++) {
   await sleep(200);
-  try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page'); } catch {}
+  try {
+    port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
+    target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page');
+  } catch {}
 }
 let id = 0;
 const pending = new Map();
 const errors = [];
 const choosers = [];
-// Dialogs the page opened (and the runner accepted), oldest first: "expectDialog" checks for one.
+// Dialogs the page opened (and the runner answered), oldest first: "expectDialog" checks for one.
 const dialogs = [];
+let acceptDialogs = true; // ["dialogs", "cancel"]: the person presses Cancel from now on
 // Every tab of the browser has its own connection; steps act on the current one ("tab" switches).
 const tabs = new Map();
 const tabIds = new Map();
@@ -65,9 +75,9 @@ async function connect(name, t) {
     // "Leave site?" from a form with unsaved changes (re-test N27): a step that goes elsewhere means
     // it. Any other dialog would hold the page too: accepted, and noted in the log.
     if (msg.method === 'Page.javascriptDialogOpening') {
-      console.log(`   (dialog accepted: ${msg.params.type}${msg.params.message ? ` "${msg.params.message}"` : ''})`);
+      console.log(`   (dialog ${acceptDialogs ? 'accepted' : 'cancelled'}: ${msg.params.type}${msg.params.message ? ` "${msg.params.message}"` : ''})`);
       dialogs.push(msg.params.type);
-      socket.send(JSON.stringify({ id: ++id, method: 'Page.handleJavaScriptDialog', params: { accept: true } }));
+      socket.send(JSON.stringify({ id: ++id, method: 'Page.handleJavaScriptDialog', params: { accept: acceptDialogs } }));
     }
     if (socket !== ws) return;
     if (msg.method === 'Page.fileChooserOpened') choosers.shift()?.(msg.params);
@@ -188,6 +198,7 @@ for (const rawStep of scenario.steps) {
     result = r.error ? 'EXPECTED permission change: ' + JSON.stringify(r.error) : arg === 'reset' ? 'permissions reset' : `granted ${arg}`;
   }
   else if (kind === 'wait') await sleep(arg);
+  else if (kind === 'dialogs') { acceptDialogs = arg !== 'cancel'; result = `dialogs: ${acceptDialogs ? 'accepted' : 'cancelled'} from now on`; }
   else if (kind === 'expectDialog') {
     // ["expectDialog", "beforeunload"]: the page asked before going (and the runner said yes).
     const i = dialogs.indexOf(arg);

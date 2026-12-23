@@ -221,8 +221,9 @@ export function AppLock() {
         if (!since || Date.now() - since <= LOCK_AFTER_BACKGROUND_MS) return;
         // The web with its vault locked by the PIN (report H1): save, then reload, which drops
         // everything decrypted; the PIN opens it again before anything loads.
+        // The PIN screen covers the page first, so nothing shows while that is on its way.
+        lock();
         if (vault.VAULT_LOCK && vault.hasPin() && useApp.getState().device.pinHash) void vault.lockNow(flushSaves);
-        else lock();
       }
     });
     return () => sub.remove();

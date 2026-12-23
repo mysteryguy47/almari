@@ -5,7 +5,9 @@
  */
 import type * as Pdf from '@/domain/pdf';
 
-const load = () => import('@/domain/pdf');
+import { arrive } from './arrive';
+
+const load = () => arrive(() => import('@/domain/pdf'));
 
 /** Cards per printed page; kept here so the print screen need not load the PDF code to count. */
 export const CARDS_PER_PAGE = 4;

@@ -15,6 +15,7 @@ import { flushSaves } from '@/store/persist-storage';
 import { toast, useUi } from '@/store/ui-store';
 
 import { CloudError } from './api';
+import { noteKit } from './kit';
 import { setGoogleSignInPending } from './oauth-flag';
 import { api, deviceReady, separateClient, setGoneHandler, stopRealtime, supabase, syncNow, whileCheckingSignIn } from './runtime';
 import type { CloudState } from './types';
@@ -181,7 +182,7 @@ async function makeOrCheckKeys(): Promise<void> {
       if (!d.cloud) return;
       d.cloud.keyring = state.status === 'ready' ? state.keyring : state.partialKeyring;
       d.cloud.currentVersion = state.currentVersion;
-      if (state.status === 'ready') d.cloud.kitCreatedAt = state.kitCreatedAt ?? undefined;
+      if (state.status === 'ready') noteKit(d.cloud, state);
     });
   }
   if (deviceReady()) await syncNow();

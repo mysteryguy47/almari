@@ -26,9 +26,9 @@ All cryptography is libsodium (`libsodium-wrappers` on the web): XChaCha20-Poly1
 - **Vault key** (web): 32 random bytes. Everything the web app saves on the device (records, keys, the sign-in, sync state) is encrypted with it (AES-GCM). It is kept only in sealed boxes (XChaCha20-Poly1305), in a small header (`src/store/vault.web.ts`):
   - sealed with a key made from the PIN by Argon2id (64 MB, 3 passes; libsodium's sumo build). Opening Almari means typing the PIN; until then nothing is read, decrypted or drawn.
   - sealed with a key made from the 12 recovery words, for families kept in this browser only.
-  - sealed with a random secret that only the server keeps (`device_unlock`), and gives only to the same account, signed in afresh (an emailed code email code or the password), for a device that has not been removed. That is "Forgot your PIN?" for account families.
+  - sealed with a random secret that only the server keeps (`device_unlock`), and gives only to the same account, signed in afresh (an emailed code or the password), for a device that has not been removed. That is "Forgot your PIN?" for account families.
   - before a PIN is set, the key itself, protected by the device key alone.
-  Locking again (a minute in the background) saves and reloads the page, which drops everything decrypted.
+  Locking again (a minute in the background) saves and reloads the page, which drops everything decrypted. Unsaved text in a form cannot hold the page open then (`src/lib/reload.web.ts`).
 - **Device key**: a non-extractable WebCrypto AES-GCM key kept in IndexedDB. It seals the vault header. On Android the saved data is encrypted with a key in Android Keystore instead, in the app's private storage, and the PIN is checked by the app.
 - Every box binds its context as associated data (family id, record id, kind), so the server cannot move a box to another record without the app noticing.
 
@@ -83,8 +83,8 @@ A request can be lost on its way there, or the answer on its way back, and the a
 ## A new device, and recovery
 
 1. **Another of your own devices approves**: both screens show the same six symbols (36 bits; the plan said four, six makes a forged key far harder to pass off); the keyring is sealed to the new device.
-2. **A family member approves**: the new device gets a new AMK version and the family keys; your other devices are signed out. Your Only-me items stay locked until you use the Recovery Kit.
-3. **Recovery Kit**: 24 words (BIP39) and a QR code, printed and kept in the almari. They open `recovery_box`, which holds the whole keyring.
+2. **A family member approves**: the new device gets a new AMK version and the family keys; your other devices are signed out. Your Only-me items stay locked until you use the Recovery Kit: Home and the kit's page say so (`src/sync/kit.ts`). The older AMK version is then in that kit alone, so a new kit made before the old one is used here would lose it for good, and the page asks first (from 23 Dec 2026).
+3. **Recovery Kit**: 24 words (BIP39) and a QR code, printed and kept in the almari. They open `recovery_box`, which holds the whole keyring. A new kit replaces `recovery_box` and clears `kit_created_at`; the date comes only once the person has saved or written down the words (from 23 Dec 2026). So every device says "Made" only of a kit that somebody has, whatever failed in between.
 4. None of these: shared papers come back when a family member approves; Only-me items cannot be recovered, by design.
 
 A removed device wipes its data the next time it connects, even after a password change has ended its sign-in: it asks `device_gone` with its own random number, which takes no sign-in, and a locked browser asks at its lock screen. The other devices of a deleted account clear themselves the same way, except for a family kept on one of them only. They act on the server's word alone (`devices.revoked_at`, or `gone_devices`, filled by a trigger when an account's devices are deleted), never because the server does not know them: after a restored backup, the copy on that device may be the only one. Only the person who uses a device can remove it (`revoke_device`); family members cannot remove each other's.

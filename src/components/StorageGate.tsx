@@ -46,7 +46,7 @@ export function OtherTabPane() {
         }}
         testID="use-here"
       />
-      <T variant="small" color="ink3" align="center">The other tab saves what it has and stops. Nothing is lost.</T>
+      <T variant="small" color="ink3" align="center">The other tab stops. Everything saved there is safe; only a form left half filled is not kept.</T>
     </Pane>
   );
 }

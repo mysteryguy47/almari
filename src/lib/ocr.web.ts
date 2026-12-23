@@ -9,6 +9,8 @@
 import type { Worker } from 'tesseract.js';
 import { version as tesseractVersion } from 'tesseract.js/package.json';
 
+import { arrive } from './arrive';
+
 export interface OcrWord {
   text: string;
   bbox: { x0: number; y0: number; x1: number; y1: number };
@@ -29,7 +31,7 @@ let worker: Promise<Worker> | null = null;
 
 async function getWorker(): Promise<Worker> {
   if (!worker) {
-    worker = import('tesseract.js').then(({ createWorker }) =>
+    worker = arrive(() => import('tesseract.js')).then(({ createWorker }) =>
       createWorker('eng', undefined, {
         workerPath: `${OCR_DIR}/worker.min.js`,
         corePath: OCR_DIR,

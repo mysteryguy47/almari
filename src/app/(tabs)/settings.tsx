@@ -22,6 +22,7 @@ export default function Settings() {
   const textSize = useApp((s) => s.device.textSize ?? 'normal');
   const setTextSize = useApp((s) => s.setTextSize);
   const kitMade = useApp((s) => !!s.cloud?.kitCreatedAt);
+  const kitUnsaid = useApp((s) => !s.cloud?.kitCreatedAt && !!s.cloud?.hasKit);
   const signedIn = useApp((s) => !!s.cloud);
   const hasLocal = useApp((s) => Object.values(s.families).some((f) => f.storage === 'local' && !f.isSample));
   const lastBackupAt = useApp((s) => s.device.lastBackupAt);
@@ -83,7 +84,7 @@ export default function Settings() {
           ) : null}
           {!sample && signedIn ? <Row title="Sign-in" subtitle={account?.google ? (account.hasPassword ? 'Google and password' : 'Google. Add a password too?') : 'Email and password'} icon="Mail" tint="inland" onPress={() => router.push('/settings/sign-in')} testID="settings-sign-in" /> : null}
           {!sample ? <Row title="App lock" subtitle="PIN and fingerprint" icon="Lock" tint="stamp" divider onPress={() => router.push('/settings/lock')} /> : null}
-          {!sample && signedIn ? <Row title="Recovery Kit" subtitle={kitMade ? 'Made. Keep it in the almari.' : 'Not made yet. It lets you back in if you lose every phone.'} icon="QrCode" tint={kitMade ? 'almari' : 'haldi'} divider onPress={() => router.push('/settings/kit')} testID="settings-kit" /> : null}
+          {!sample && signedIn ? <Row title="Recovery Kit" subtitle={kitMade ? 'Made. Keep it in the almari.' : kitUnsaid ? 'Not finished. Are its words on paper?' : 'Not made yet. It lets you back in if you lose every phone.'} icon="QrCode" tint={kitMade ? 'almari' : 'haldi'} divider onPress={() => router.push('/settings/kit')} testID="settings-kit" /> : null}
           {!sample && signedIn ? <Row title="Devices" subtitle="Where your family is signed in. Remove a lost phone." icon="Smartphone" tint="inland" divider onPress={() => router.push('/settings/devices')} testID="settings-devices" /> : null}
           <Row title="About Almari" subtitle="How your papers are locked, what is coming, the fine print" icon="Info" tint="almari" divider={!sample} onPress={() => router.push('/settings/about')} />
           {!sample && signedIn ? <Row title="Delete account" subtitle="In the app, any time" icon="Trash" danger divider onPress={() => router.push('/settings/account')} /> : null}

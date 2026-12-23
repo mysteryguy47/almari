@@ -9,6 +9,13 @@ if ('serviceWorker' in navigator && location.port !== '8081') {
     navigator.serviceWorker.register('/sw.js').catch(function (error) {
       console.warn('Offline support is unavailable', error);
     });
+    // The parts used later (making a PDF), fetched ahead when the app has settled. Not on a metered "data saver" connection.
+    if (navigator.connection && navigator.connection.saveData) return;
+    navigator.serviceWorker.ready.then(function (registration) {
+      setTimeout(function () {
+        if (registration.active) registration.active.postMessage({ type: 'almari-parts' });
+      }, 5000);
+    });
   });
 }
 

@@ -15,6 +15,15 @@ import { Sheet } from './Sheet';
  */
 const GOING_BACK = new Set(['GO_BACK', 'POP', 'POP_TO', 'POP_TO_TOP', 'RESET']);
 
+export interface LeaveWords {
+  title: string;
+  subtitle: string;
+  stay: string;
+  leave: string;
+}
+
+const FORM: LeaveWords = { title: 'Discard your changes?', subtitle: 'What you typed here is not saved yet.', stay: 'Keep editing', leave: 'Discard' };
+
 /**
  * Going back from a form with unsaved changes asks first, "Discard your changes?" (re-test N27:
  * Back on a half-filled form threw the typing away). `values` are the form's fields: it counts as
@@ -23,9 +32,9 @@ const GOING_BACK = new Set(['GO_BACK', 'POP', 'POP_TO', 'POP_TO_TOP', 'RESET']);
  * the browser also asks before a reload or closing the tab.
  *
  * Render `sheet` in the screen, and call `allow()` right before leaving on purpose (after a save or
- * delete that goes back), so that is not asked about.
+ * delete that goes back), so that is not asked about. `words`: what it says, where it is not a form.
  */
-export function useLeaveGuard(values: unknown, editing = true) {
+export function useLeaveGuard(values: unknown, editing = true, words = FORM) {
   // Spaces alone, or a field typed in and cleared again, are no change.
   const json = JSON.stringify(values, (_, v: unknown) => (typeof v === 'string' ? v.trim() || undefined : v));
   const [start, setStart] = useState({ json, editing });
@@ -70,11 +79,11 @@ export function useLeaveGuard(values: unknown, editing = true) {
   };
 
   const sheet = (
-    <Sheet visible={!!asking} onClose={() => setAsking(undefined)} title="Discard your changes?" subtitle="What you typed here is not saved yet." testID="leave-sheet">
+    <Sheet visible={!!asking} onClose={() => setAsking(undefined)} title={words.title} subtitle={words.subtitle} testID="leave-sheet">
       <View style={styles.buttons}>
-        <Button label="Keep editing" onPress={() => setAsking(undefined)} testID="leave-keep" />
+        <Button label={words.stay} onPress={() => setAsking(undefined)} testID="leave-keep" />
         <Button
-          label="Discard"
+          label={words.leave}
           variant="danger"
           onPress={() => {
             const go = asking?.go;

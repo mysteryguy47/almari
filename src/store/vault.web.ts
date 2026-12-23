@@ -21,6 +21,7 @@
  * try them all; Argon2id makes each try cost about a tenth of a second on a fast computer.
  */
 import { attemptsLeft, carryPinWait, pinWaitLeft, pinWaitRemaining, startPinWait, type PinWait } from '@/domain/family-rules';
+import { reloadNow } from '@/lib/reload.web';
 import { steadyNow, type ClockReading } from '@/lib/steady-clock';
 import { backupFileKey, fromB64, initCrypto, toB64, utf8 } from '@/lib/crypto';
 import sodium from '@/lib/crypto/sodium';
@@ -447,7 +448,7 @@ export async function noteLook({ theme, textSize }: { theme: ThemePref; textSize
 export async function lockNow(flush: () => Promise<void>): Promise<void> {
   if (!header?.pin) return;
   await flush();
-  window.location.reload();
+  reloadNow();
 }
 
 /** Erases everything Almari keeps in this browser: the saved data, the files, the lock. */

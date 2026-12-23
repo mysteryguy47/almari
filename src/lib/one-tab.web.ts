@@ -24,6 +24,8 @@ import { create } from 'zustand';
 
 import { flushSaves, setWritesAllowed } from '@/store/persist-storage';
 
+import { reloadNow } from './reload.web';
+
 export type TabState = 'checking' | 'active' | 'elsewhere';
 
 export const useTab = create<{ state: TabState }>()(() => ({ state: 'checking' }));
@@ -76,7 +78,7 @@ async function stepBack(): Promise<void> {
   await flushSaves().catch(() => undefined);
   setWritesAllowed(false);
   channel?.postMessage({ type: 'released' });
-  location.reload();
+  reloadNow();
 }
 
 /**

@@ -4,6 +4,7 @@
  * - this account's PIN reset, or a "Start fresh" asked for, on another device (with "Stop it");
  * - what someone else in the family did that this person must know: who sees personal papers
  *   changed, or a removal waits for a second member (22 Dec 2026: both were found only by looking);
+ * - papers locked here since the family let this device in, which the Recovery Kit opens (23 Dec 2026);
  * - recovery words not made yet (a family on this phone only);
  * - phone notifications off while reminders are due (Android);
  * - the Recovery Kit not made yet (an account);
@@ -30,6 +31,7 @@ import { useDeviceReady } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import type { AccountNotice, FreshStart } from '@/sync/api';
 import { personName, stopFreshStart } from '@/sync/actions';
+import { kitCouldOpenMore } from '@/sync/kit';
 import { api, useDeviceRequests } from '@/sync/runtime';
 import { space } from '@/theme/tokens';
 
@@ -250,6 +252,7 @@ function useReminder(): HomeReminder | null {
   const later = useApp((s) => s.device.remindLater);
   const words = useApp((s) => !s.cloud && !!s.device.pinHash && !s.device.recoveryHash && backupFamilies(s.families).length > 0);
   const kit = useApp((s) => !!s.cloud && !s.cloud.kitCreatedAt);
+  const locked = useApp((s) => kitCouldOpenMore(s.cloud));
   const backup = useApp(
     (s) => Platform.OS === 'android' && !!s.device.backupKey && backupFamilies(s.families).length > 0 && (!s.device.lastBackupAt || now - s.device.lastBackupAt > BACKUP_NUDGE_MS),
   );
@@ -273,7 +276,7 @@ function useReminder(): HomeReminder | null {
   }, [due]);
 
   const open = (kind: HomeReminder) => !(later?.[kind] && later[kind]! > now);
-  return firstSafetyReminder({ words, alerts: due && alertsOff, kit: kit && ready, backup }, open);
+  return firstSafetyReminder({ locked: locked && ready, words, alerts: due && alertsOff, kit: kit && ready, backup }, open);
 }
 
 function ReminderCard() {
@@ -293,6 +296,14 @@ function ReminderCard() {
       }
     />
   );
+  if (kind === 'locked') {
+    return (
+      <SafetyCard icon="KeyRound" tint="sindoor" title="Some of your papers are locked here" text="You saved them before someone in your family let this device in. Your Recovery Kit opens them." testID="safety-locked">
+        <Button label="Use the kit" size="md" full={false} onPress={() => router.push('/setup/kit')} testID="safety-locked-go" />
+        {later}
+      </SafetyCard>
+    );
+  }
   if (kind === 'words') {
     return (
       <SafetyCard icon="KeyRound" tint="sindoor" title="Make your recovery words" text="Without them, a forgotten PIN means erasing this phone’s Almari and every paper in it. It takes a minute and a pen." testID="safety-words">

@@ -8,7 +8,7 @@
 import { approvalMessage, wrongAccount } from '../actions';
 import { familyToOpen, sameMoment } from '../runtime';
 
-const ready = (byFamily: boolean, kitCreatedAt: string | null) => ({ status: 'ready' as const, keyring: [], currentVersion: 2, byFamily, kitCreatedAt });
+const ready = (byFamily: boolean, kitCreatedAt: string | null, hasKit = !!kitCreatedAt) => ({ status: 'ready' as const, keyring: [], currentVersion: 2, byFamily, hasKit, kitCreatedAt });
 
 describe('what a device waiting for approval says when it is answered', () => {
   it('says nothing while it still waits', () => {
@@ -28,6 +28,8 @@ describe('what a device waiting for approval says when it is answered', () => {
 
   it('points someone let in by the family to their kit only when they have one', () => {
     expect(approvalMessage(ready(true, '2026-12-18T01:30:00Z'))).toMatchObject({ text: expect.stringContaining('open with your Recovery Kit'), useKit: true });
+    // Made, but nobody said its words are on paper: they may well be (23 Dec 2026).
+    expect(approvalMessage(ready(true, null, true))).toMatchObject({ text: expect.stringContaining('open with your Recovery Kit'), useKit: true });
     const noKit = approvalMessage(ready(true, null));
     expect(noKit?.text).toMatch(/stay locked.*none was made/);
     expect(noKit?.useKit).toBeUndefined();

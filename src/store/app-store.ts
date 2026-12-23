@@ -126,7 +126,7 @@ export interface Device {
 /** Where the app's saved state lives (one entry in the device's storage). */
 export const STATE_KEY = 'almari-state';
 
-export type HomeReminder = 'words' | 'kit' | 'backup' | 'alerts';
+export type HomeReminder = 'locked' | 'words' | 'kit' | 'backup' | 'alerts';
 
 export interface Session {
   familyId?: ID;

@@ -10,6 +10,7 @@ import { useApp, viewerIdIn } from '@/store/app-store';
 import { useMyFamilies } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { deleteLockedFamily } from '@/sync/actions';
+import { kitThere } from '@/sync/kit';
 import { api, arrivalProblem, resyncFamily, syncNow, useSyncStatus, type ArrivalProblem } from '@/sync/runtime';
 import { useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
@@ -107,7 +108,7 @@ export function FamilyArriving() {
   // A family not opened yet has no name on this device (it is inside the locked papers).
   const name = useApp((s) => (s.session.familyId ? s.families[s.session.familyId]?.name : undefined)) || undefined;
   const userId = useApp((s) => s.cloud?.userId);
-  const kit = useApp((s) => !!s.cloud?.kitCreatedAt);
+  const kit = useApp((s) => kitThere(s.cloud) && !s.cloud?.olderKeyGone);
   const switchFamily = useApp((s) => s.switchFamily);
   const mine = useMyFamilies();
   const signOut = useSignOut();

@@ -7,6 +7,7 @@ import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
 import { Card, goOn, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
+import { NOT_ARRIVED } from '@/lib/arrive';
 import { entropyFromKitQr, initCrypto, isKitWord, kitEntropy, normaliseKitWords } from '@/lib/crypto';
 import { pickFromPhotos } from '@/lib/pick';
 import { QR_READ_AVAILABLE, readQrFromImage } from '@/lib/qr-read';
@@ -14,6 +15,7 @@ import { useApp } from '@/store/app-store';
 import { toast } from '@/store/ui-store';
 import { nextRoute } from '@/sync/account';
 import { restoreWithKit } from '@/sync/actions';
+import { lockedForGood } from '@/sync/kit';
 import { space } from '@/theme/tokens';
 
 export default function UseKit() {
@@ -37,7 +39,11 @@ export default function UseKit() {
       toast('This kit is older than your newest key. Ask a family member to approve this device; then use the kit again to open your older Only me items.', { tone: 'warn' });
       return router.replace('/setup/device');
     }
-    toast('Opened with your Recovery Kit', { tone: 'success' });
+    if (lockedForGood(useApp.getState().cloud)) {
+      toast('Opened with your Recovery Kit. Some older papers stay locked: this kit was made without their key.', { tone: 'warn' });
+    } else {
+      toast('Opened with your Recovery Kit', { tone: 'success' });
+    }
     goOn(nextRoute());
   };
 
@@ -45,7 +51,12 @@ export default function UseKit() {
     setError(undefined);
     const picked = await pickFromPhotos().catch(() => null);
     if (!picked || 'denied' in picked || !picked.files[0]) return;
-    const found = await readQrFromImage(picked.files[0].uri).catch(() => null);
+    let found: string | null = null;
+    try {
+      found = await readQrFromImage(picked.files[0].uri);
+    } catch (e) {
+      if ((e as Error).message === NOT_ARRIVED) return setError('The QR reader did not load. Check the internet and pick the photo again, or type the words.');
+    }
     const entropy = found ? entropyFromKitQr(found) : null;
     if (!entropy) return setError('No Recovery Kit QR code found in that photo. Try a sharper, straight photo, or type the words.');
     await initCrypto();

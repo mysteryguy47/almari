@@ -184,6 +184,8 @@ describe('the one safety card Home shows', () => {
   });
   it('still puts the recovery words first: without them a forgotten PIN loses everything', () => {
     expect(firstSafetyReminder({ words: true, alerts: true, kit: true }, always)).toBe('words');
+    // 23 Dec 2026: papers that look lost, and that the kit opens, before anything else.
+    expect(firstSafetyReminder({ locked: true, alerts: true, kit: true, backup: true }, always)).toBe('locked');
   });
   it('moves on to the kit once reminders are on, or put off with Later', () => {
     expect(firstSafetyReminder({ alerts: false, kit: true, backup: true }, always)).toBe('kit');

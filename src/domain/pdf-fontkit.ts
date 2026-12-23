@@ -6,6 +6,8 @@
  */
 import type { PDFDocument } from 'pdf-lib';
 
+import { arrive } from '@/lib/arrive';
+
 type Fontkit = Parameters<PDFDocument['registerFontkit']>[0];
 
 interface SubsetLike {
@@ -15,7 +17,7 @@ interface SubsetLike {
 
 /** Loaded only when a PDF has text in an Indian script, so it stays out of the start-up bundle. */
 export async function loadFontkit(): Promise<Fontkit> {
-  return adaptFontkit(await import('fontkit'));
+  return adaptFontkit(await arrive(() => import('fontkit')));
 }
 
 export function adaptFontkit(module: unknown): Fontkit {

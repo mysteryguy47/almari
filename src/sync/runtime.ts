@@ -22,6 +22,7 @@ import { CloudApi, CloudError, type DeviceRequest, type GoneReason } from './api
 import { nextRetryAt, queueChanges, readyToSend, removalsLeft, resealAll, retryWaitMs, syncFamily, type Replica, type SyncNotices } from './engine';
 import { giveUpPlace } from './erase';
 import { serverFetch } from './fetch';
+import { noteKit } from './kit';
 import { diffFamily, emptyFamily } from './model';
 import { emptySync } from './types';
 import { currentEntry } from './vault';
@@ -452,14 +453,14 @@ export async function refreshKitDate(now = Date.now()): Promise<void> {
   if (!cloud || now - kitCheckedAt < KIT_CHECK_MS) return;
   const vault = await api().vault(cloud.userId);
   kitCheckedAt = now;
-  const made = vault?.kit_created_at ?? undefined;
-  if (sameMoment(made, cloud.kitCreatedAt)) return;
+  const kit = { hasKit: !!vault?.recovery_box, kitCreatedAt: vault?.kit_created_at ?? null };
+  if (sameMoment(kit.kitCreatedAt ?? undefined, cloud.kitCreatedAt) && kit.hasKit === !!cloud.hasKit) return;
   useApp.setState((d) => {
-    if (d.cloud && d.cloud.userId === cloud.userId) d.cloud.kitCreatedAt = made;
+    if (d.cloud && d.cloud.userId === cloud.userId) noteKit(d.cloud, kit);
   });
 }
 
-/** Tests: the next refreshKitDate() asks the server again. */
+/** The next refreshKitDate() asks the server, however lately it did. */
 export function forgetKitCheck() {
   kitCheckedAt = 0;
 }

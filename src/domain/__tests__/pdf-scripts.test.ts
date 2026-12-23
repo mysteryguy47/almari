@@ -3,6 +3,8 @@ import { join } from 'node:path';
 
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 
+import { NOT_ARRIVED } from '@/lib/arrive';
+
 import { buildPackPdf, buildPrintSheet, INDIC_SCRIPTS, type IndicScript, scriptRuns, type ScriptFontLoader } from '../pdf';
 
 // Jest cannot run import(); hand pdf.ts the same fontkit through require.
@@ -90,6 +92,18 @@ describe('PDFs in the scripts of India', () => {
     const broken: ScriptFontLoader = async (script, bold) => (script === 'tamil' ? new Uint8Array([1, 2, 3]) : fonts(script, bold));
     const bytes = await buildPackPdf({ title: 'Pack', person: 'கிருஷ்ணன் सरला', familyName: 'F', generatedOn: 'today', checklist: [], docs: [] }, broken);
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
+  });
+});
+
+describe('letters that come over the internet (web)', () => {
+  it('23 Dec 2026: when they do not arrive, no paper full of "????" is made; it says so', async () => {
+    const offline: ScriptFontLoader = async () => {
+      throw new Error(NOT_ARRIVED);
+    };
+    const pack = { title: 'Bank KYC', familyName: 'Iyer', generatedOn: 'today', checklist: [], docs: [] };
+    await expect(buildPackPdf({ ...pack, person: 'सरला अय्यर' }, offline)).rejects.toThrow(NOT_ARRIVED);
+    // A name in English letters needs none of them.
+    await expect(buildPackPdf({ ...pack, person: 'Sarala Iyer' }, offline)).resolves.toBeInstanceOf(Uint8Array);
   });
 });
 

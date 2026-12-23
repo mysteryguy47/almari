@@ -86,8 +86,12 @@ export interface CloudState {
    * this phone only, go with it. If the server's answer is lost, the next sync finds the account gone.
    */
   deleting?: string[];
-  /** When the account's Recovery Kit was made, as the server says; kept current by each sync (runtime). */
+  /** Since when the person has the account's Recovery Kit on paper, as the server says; kept current by each sync (runtime). */
   kitCreatedAt?: string;
+  /** The server has a kit, though perhaps nobody has said they have its words (sync/kit). */
+  hasKit?: boolean;
+  /** This device lacks an older key of the account, and no kit holds that key: what it locks stays locked. */
+  olderKeyGone?: boolean;
   pendingApproval?: PendingApproval;
   /**
    * When this device last learned from the server which families the account is in. Until then,

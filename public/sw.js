@@ -16,7 +16,12 @@
  *   connection (re-test N1).
  * - Built files (hashed names under /_expo/static), fonts, icons and images:
  *   cache first. Their names change with every release, so a cached copy is
- *   never stale.
+ *   never stale. Only the file itself is ever kept, never a page sent in its
+ *   place.
+ * - The parts loaded on first use (the PDF builders and others) are fetched
+ *   ahead once the app is open, so that the first PDF works without internet
+ *   too, and in a page that stayed open while a new release came out (23 Dec
+ *   2026).
  * - Family data never passes through here: it lives in IndexedDB on the phone.
  *
  * Bump VERSION to drop every old cache on the next visit.
@@ -86,6 +91,39 @@ self.addEventListener('activate', (event) => {
  * scripts name, are kept.
  */
 const BUILT = /\/_expo\/static\/[^"'\s)]+/g;
+
+/** A page, not the file that was asked for: how some servers answer for a file that is gone. */
+function isPage(response) {
+  return (response.headers.get('content-type') || '').includes('text/html');
+}
+
+/** Remembers for which release the parts were all fetched, so that is looked at once per release. */
+const PARTS_OF = '/almari-parts-of';
+
+/** The parts the app loads on first use, named in its scripts. Fetched one after the other; what fails is tried again at the next start. */
+async function saveParts() {
+  const cache = await caches.open(VERSION);
+  const page = await cache.match('/');
+  if (!page) return;
+  const scripts = assetsOf(await page.text()).filter((path) => path.endsWith('.js'));
+  const release = scripts.join(' ');
+  if ((await (await cache.match(PARTS_OF))?.text()) === release) return;
+  for (const path of scripts) {
+    const script = await cache.match(path);
+    if (!script) return;
+    for (const part of new Set((await script.text()).match(BUILT) ?? [])) {
+      if (await cache.match(part)) continue;
+      const response = await fetch(part);
+      if (!response.ok || isPage(response)) return;
+      await cache.put(part, response);
+    }
+  }
+  await cache.put(PARTS_OF, new Response(release));
+}
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'almari-parts') event.waitUntil(saveParts().catch(() => undefined));
+});
 
 async function dropOldBuilds(cache, html) {
   const named = new Set(html.match(BUILT) ?? []);
@@ -175,9 +213,11 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       (async () => {
         const cached = await caches.match(request);
-        if (cached) return cached;
-        const response = await fetch(request);
-        if (response.ok) (await caches.open(VERSION)).put(request, response.clone());
+        if (cached && !isPage(cached)) return cached;
+        let response = await fetch(request);
+        // Not there: asked once more past the browser's own copy, which may be of that same answer.
+        if (!response.ok || isPage(response)) response = await fetch(request.url, { cache: 'reload' });
+        if (response.ok && !isPage(response)) (await caches.open(VERSION)).put(request, response.clone());
         return response;
       })(),
     );

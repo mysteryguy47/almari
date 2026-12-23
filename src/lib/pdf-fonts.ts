@@ -9,6 +9,8 @@ import { Platform } from 'react-native';
 
 import type { IndicScript, ScriptFontLoader } from '@/domain/pdf';
 
+import { arrive } from './arrive';
+
 const FONTS: Record<IndicScript, [regular: number, bold: number]> = {
   devanagari: [
     require('@expo-google-fonts/noto-sans-devanagari/400Regular/NotoSansDevanagari_400Regular.ttf'),
@@ -53,7 +55,11 @@ const loaded = new Map<string, Promise<Uint8Array | null>>();
 async function read(module: number): Promise<Uint8Array | null> {
   const [asset] = await Asset.loadAsync(module);
   const uri = asset.localUri ?? asset.uri;
-  if (Platform.OS === 'web') return new Uint8Array(await (await fetch(uri)).arrayBuffer());
+  if (Platform.OS === 'web') {
+    const response = await fetch(uri);
+    if (!response.ok) throw new Error(`The font answered ${response.status}`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
   return new File(uri).bytes();
 }
 
@@ -61,9 +67,12 @@ export const pdfFonts: ScriptFontLoader = (script, bold) => {
   const key = `${script}:${bold}`;
   let bytes = loaded.get(key);
   if (!bytes) {
-    bytes = read(FONTS[script][bold ? 1 : 0]).catch((e) => {
-      console.warn('Could not load the PDF font for', script, e);
+    const font = FONTS[script][bold ? 1 : 0];
+    bytes = arrive(() => read(font)).catch((e) => {
       loaded.delete(key);
+      // On the web it comes over the internet: said, and made again, rather than a paper full of "????" (23 Dec 2026).
+      if (Platform.OS === 'web') throw e;
+      console.warn('Could not load the PDF font for', script, e);
       return null;
     });
     loaded.set(key, bytes);

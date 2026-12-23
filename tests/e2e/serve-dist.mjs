@@ -29,6 +29,8 @@ const rules = vercel.headers.map((rule) => ({
       : key === 'Access-Control-Allow-Origin' ? `http://localhost:${port}` : value,
   ]),
 }));
+// Which paths open the app's page: every one but the folders of built files, where a missing file is "not found".
+const appPages = vercel.rewrites.map((r) => new RegExp('^' + r.source + '$'));
 const productionHeaders = (path) => Object.fromEntries(rules.filter((r) => r.re.test(path)).flatMap((r) => r.headers));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -42,6 +44,11 @@ createServer(async (req, res) => {
   const path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
   let file = join(root, path);
   const isFile = existsSync(file) && statSync(file).isFile();
+  if (!isFile && !appPages.some((re) => re.test(path))) {
+    res.writeHead(404, { ...productionHeaders(path), 'content-type': 'text/plain' });
+    res.end('Not found');
+    return;
+  }
   const isPage = !isFile || path === '/' || path.endsWith('.html');
   if (isPage) {
     file = join(root, 'index.html');

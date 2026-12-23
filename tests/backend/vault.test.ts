@@ -2,8 +2,9 @@
 import { encryptJson, entropyFromKitQr, fromB64, keyPairFromMaster, newKitWords, openSealed, randomKey, seal, toB64 } from '@/lib/crypto';
 import { CloudApi } from '@/sync/api';
 import { aloneForGood, eraseFilesIfAlone } from '@/sync/erase';
+import { lacksOlderKey } from '@/sync/kit';
 import {
-  approveRequest, checkApproval, checkDevice, keyringContext, makeKit, requestApproval, setUpNewAccount, startFresh, symbolsFor, openWithKit,
+  approveRequest, checkApproval, checkDevice, keepKit, keyringContext, makeKit, requestApproval, setUpNewAccount, startFresh, symbolsFor, openWithKit,
 } from '@/sync/vault';
 
 import { addToFamily, cleanUp, createFamily, newFamilyId, newUser } from './harness';
@@ -76,7 +77,7 @@ describe('setting up and letting devices in', () => {
 
     await approveRequest(api, { userId: riya.id, keyring }, request, []);
     const done = await checkApproval(api, riya.id, pending);
-    expect(done).toEqual({ status: 'ready', keyring, currentVersion: 1, byFamily: false, kitCreatedAt: null });
+    expect(done).toEqual({ status: 'ready', keyring, currentVersion: 1, byFamily: false, hasKit: false, kitCreatedAt: null });
   });
 
   it('18 Dec 2026: a device let in by your own other device, or opened with the kit, learns that the kit exists', async () => {
@@ -84,6 +85,7 @@ describe('setting up and letting devices in', () => {
     const api = new CloudApi(riya.client);
     const { keyring } = await setUpNewAccount(api, riya.id);
     const kit = await makeKit(api, riya.id, keyring);
+    const made = await keepKit(api, riya.id);
     const phone = device();
     await api.touchDevice(phone, 'Old phone');
 
@@ -94,11 +96,30 @@ describe('setting up and letting devices in', () => {
     const done = await checkApproval(api, riya.id, pending);
     expect(done).toMatchObject({ status: 'ready', byFamily: false });
     if (done.status !== 'ready' || !done.kitCreatedAt) throw new Error('the approved device was not told about the kit');
-    expect(new Date(done.kitCreatedAt).getTime()).toBe(new Date(kit.createdAt).getTime());
+    expect(new Date(done.kitCreatedAt).getTime()).toBe(new Date(made).getTime());
 
     const opened = await openWithKit(api, riya.id, entropyFromKitQr(kit.qr) as Uint8Array, []);
     if (opened.status !== 'ready' || !opened.kitCreatedAt) throw new Error('opening with the kit did not say the kit exists');
-    expect(new Date(opened.kitCreatedAt).getTime()).toBe(new Date(kit.createdAt).getTime());
+    expect(new Date(opened.kitCreatedAt).getTime()).toBe(new Date(made).getTime());
+  });
+
+  it('23 Dec 2026: a kit counts as made only once the person has it, though its words work at once', async () => {
+    const riya = await newUser('riya2p', { vault: false });
+    const api = new CloudApi(riya.client);
+    const { keyring } = await setUpNewAccount(api, riya.id);
+    const first = await makeKit(api, riya.id, keyring);
+    await keepKit(api, riya.id);
+
+    // A second one, and its words never reached the person: every device says "Not made yet", not "Made".
+    const second = await makeKit(api, riya.id, keyring);
+    expect((await api.vault(riya.id))?.kit_created_at).toBeNull();
+    expect(await checkDevice(api, riya.id, device(), keyring)).toMatchObject({ status: 'ready', hasKit: true, kitCreatedAt: null });
+    await expect(openWithKit(api, riya.id, entropyFromKitQr(first.qr) as Uint8Array, [])).rejects.toThrow(/not this account’s Recovery Kit/);
+
+    // Written down after all, and used: then it is on paper, and counts.
+    const opened = await openWithKit(api, riya.id, entropyFromKitQr(second.qr) as Uint8Array, []);
+    expect(opened).toMatchObject({ status: 'ready', kitCreatedAt: expect.any(String) });
+    expect((await api.vault(riya.id))?.kit_created_at).not.toBeNull();
   });
 
   it('lets a family member approve; the kit then opens the older Only me items', async () => {
@@ -109,6 +130,7 @@ describe('setting up and letting devices in', () => {
     const papaKeys = await setUpNewAccount(papa, papaUser.id);
     const riyaKeys = await setUpNewAccount(riya, riyaUser.id);
     const kit = await makeKit(riya, riyaUser.id, riyaKeys.keyring);
+    const made = await keepKit(riya, riyaUser.id);
     expect(kit.words).toHaveLength(24);
 
     // A family with both of them.
@@ -131,7 +153,7 @@ describe('setting up and letting devices in', () => {
     expect(done).toMatchObject({ status: 'ready', currentVersion: 2, byFamily: true });
     if (done.status !== 'ready') throw new Error('not ready');
     // The kit stays the account's kit, so the device can offer to use it for the older Only me items.
-    expect(done.kitCreatedAt && new Date(done.kitCreatedAt).getTime()).toBe(new Date(kit.createdAt).getTime());
+    expect(done.kitCreatedAt && new Date(done.kitCreatedAt).getTime()).toBe(new Date(made).getTime());
 
     // The new version opens the family key Papa sealed for it.
     const keys = await riya.myFamilyKeys(riyaUser.id);
@@ -140,12 +162,20 @@ describe('setting up and letting devices in', () => {
 
     // The kit made before still opens version 1, and now covers both.
     const entropy = entropyFromKitQr(kit.qr) as Uint8Array;
+    // Until it is used here, a new kit would hold version 2 alone, and version 1 would be in none (23 Dec 2026).
+    expect(lacksOlderKey(done)).toBe(true);
     const restored = await openWithKit(riya, riyaUser.id, entropy, done.keyring);
     expect(restored.status).toBe('ready');
     expect(restored.keyring.map((k) => k.version)).toEqual([1, 2]);
+    expect(lacksOlderKey(restored)).toBe(false);
     const again = await openWithKit(riya, riyaUser.id, entropy, []);
     expect(again).toMatchObject({ status: 'ready', currentVersion: 2 });
     expect(again.keyring.map((k) => k.version)).toEqual([1, 2]);
+
+    // A new kit made now holds both.
+    const next = await makeKit(riya, riyaUser.id, restored.keyring);
+    const withNext = await openWithKit(riya, riyaUser.id, entropyFromKitQr(next.qr) as Uint8Array, []);
+    expect(withNext.keyring.map((k) => k.version)).toEqual([1, 2]);
   });
 
   it('18 Dec 2026: a family approval finished on the server, whose answer never came back, still lets the device in', async () => {

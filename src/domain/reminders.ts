@@ -267,11 +267,12 @@ export function routeForReminder(key: string): string | undefined {
 }
 
 /** The safety cards Home shows one at a time (SafetyCards), first to last. */
-export type SafetyReminder = 'words' | 'alerts' | 'kit' | 'backup';
-const SAFETY_ORDER: readonly SafetyReminder[] = ['words', 'alerts', 'kit', 'backup'];
+export type SafetyReminder = 'locked' | 'words' | 'alerts' | 'kit' | 'backup';
+const SAFETY_ORDER: readonly SafetyReminder[] = ['locked', 'words', 'alerts', 'kit', 'backup'];
 
 /**
- * The first safety card wanted and not put off. Reminders that cannot reach this phone come right
+ * The first safety card wanted and not put off. Papers that are locked here and that the Recovery Kit
+ * opens come first (23 Dec 2026): they look lost. Reminders that cannot reach this phone come right
  * after the recovery words (18 Dec 2026): someone only ever given tasks was never asked about
  * notifications, and the Recovery Kit card kept "Turn on reminders" out of sight while their
  * reminders went unseen.

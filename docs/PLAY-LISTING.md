@@ -102,12 +102,12 @@ First test build of Almari for Android. Please try: sign up, create or join your
 Everything since version code 14 (499 of Play's 500 characters):
 
 ```text
-• A reminder that came due while your phone was off shows when you switch it on.
-• Remind someone about their task on WhatsApp in one tap.
-• Home tells you when someone changes who sees personal papers, or asks to remove a member.
+• Reminders due while your phone was off show when you switch it on.
+• Remind someone of a task on WhatsApp in one tap.
+• Home says when someone changes who sees personal papers or asks to remove a member.
+• After a lost phone, Home says if your Recovery Kit opens more papers.
 • Private papers stay out of the family's Activity.
 • The family keeps an invited person's papers until they join.
 • Leaving a family or deleting an account is safer.
-• A phone you remove is always wiped.
-• Forms no longer keep a number or date from an earlier choice.
+• Forms no longer keep a value from an earlier choice.
 ```

@@ -10,6 +10,7 @@ import {
 
 import { CloudError, type CloudApi, type DeviceRequest, type FreshStart } from './api';
 import { eraseFilesIfAlone } from './erase';
+import type { KitState } from './kit';
 import type { KeyringEntry, PendingApproval } from './types';
 
 export const keyringContext = (userId: string) => `keyring:${userId}`;
@@ -25,6 +26,10 @@ export function mergeKeyrings(...rings: KeyringEntry[][]): KeyringEntry[] {
   return [...byVersion.values()].sort((a, b) => a.version - b.version);
 }
 
+function kitOf(vault: { recovery_box: string | null; kit_created_at: string | null } | null): KitState {
+  return { hasKit: !!vault?.recovery_box, kitCreatedAt: vault?.kit_created_at ?? null };
+}
+
 export function symbolsFor(publicKeyB64: string) {
   return keySymbols(fromB64(publicKeyB64));
 }
@@ -33,7 +38,7 @@ export function symbolsFor(publicKeyB64: string) {
 
 export type DeviceState =
   | { status: 'new-account' }
-  | { status: 'ready'; keyring: KeyringEntry[]; currentVersion: number; kitCreatedAt: string | null }
+  | ({ status: 'ready'; keyring: KeyringEntry[]; currentVersion: number } & KitState)
   | {
       status: 'needs-approval';
       currentVersion: number;
@@ -54,7 +59,7 @@ export async function checkDevice(api: CloudApi, userId: string, deviceId: strin
     const keys = await api.publicKeys([userId]);
     const server = keys.find((k) => k.version === vault.current_version)?.public_key;
     if (server && server === toB64(keyPairFromMaster(fromB64(entry.amk)).publicKey)) {
-      return { status: 'ready', keyring: localKeyring, currentVersion: vault.current_version, kitCreatedAt: vault.kit_created_at };
+      return { status: 'ready', keyring: localKeyring, currentVersion: vault.current_version, ...kitOf(vault) };
     }
     // Made here for an account that another device then set up: it opens nothing.
     if (server) localKeyring = localKeyring.filter((k) => k !== entry);
@@ -112,7 +117,7 @@ export function pendingPublicKey(pending: PendingApproval): string {
 
 export type ApprovalCheck =
   | { status: 'waiting' | 'declined' | 'expired' }
-  | { status: 'ready'; keyring: KeyringEntry[]; currentVersion: number; byFamily: boolean; kitCreatedAt: string | null };
+  | ({ status: 'ready'; keyring: KeyringEntry[]; currentVersion: number; byFamily: boolean } & KitState);
 
 export async function checkApproval(api: CloudApi, userId: string, pending: PendingApproval, partial: KeyringEntry[] = []): Promise<ApprovalCheck> {
   const request = await api.deviceRequest(pending.requestId);
@@ -128,7 +133,7 @@ export async function checkApproval(api: CloudApi, userId: string, pending: Pend
     const vault = await api.vault(userId);
     return {
       status: 'ready', keyring: mergeKeyrings(partial, given), currentVersion: vault?.current_version ?? given[given.length - 1].version, byFamily: false,
-      kitCreatedAt: vault?.kit_created_at ?? null,
+      ...kitOf(vault),
     };
   }
   // A family member approved: this device's new key version becomes the account's.
@@ -137,7 +142,7 @@ export async function checkApproval(api: CloudApi, userId: string, pending: Pend
   const version = await api.finishFamilyRecovery(request.id, encryptJson(keyring, amk, keyringContext(userId)));
   // The kit stays: it still opens the Only me items locked with the older keys.
   const vault = await api.vault(userId);
-  return { status: 'ready', keyring, currentVersion: version, byFamily: true, kitCreatedAt: vault?.kit_created_at ?? null };
+  return { status: 'ready', keyring, currentVersion: version, byFamily: true, ...kitOf(vault) };
 }
 
 /**
@@ -154,7 +159,7 @@ async function finishedByFamily(api: CloudApi, userId: string, request: DeviceRe
   } catch {
     return { status: 'expired' }; // the account's keys are not the ones this device made
   }
-  return { status: 'ready', keyring: mergeKeyrings(partial, keyring), currentVersion: vault.current_version, byFamily: true, kitCreatedAt: vault.kit_created_at };
+  return { status: 'ready', keyring: mergeKeyrings(partial, keyring), currentVersion: vault.current_version, byFamily: true, ...kitOf(vault) };
 }
 
 /**
@@ -181,15 +186,27 @@ export async function approveRequest(
 
 // ---------------------------------------------------------------- the Recovery Kit
 
-export async function makeKit(api: CloudApi, userId: string, keyring: KeyringEntry[]): Promise<{ words: string[]; qr: string; createdAt: string }> {
+/**
+ * A new kit. Its words open the account from now on, and an older page no longer does. It has no date
+ * yet: a kit counts as made once the person has it on paper (`keepKit`). Until 23 Dec 2026 the date
+ * went along here, so words that were never seen, or gone before they were written down, left "Made"
+ * on every device and a kit that nobody had.
+ */
+export async function makeKit(api: CloudApi, userId: string, keyring: KeyringEntry[]): Promise<{ words: string[]; qr: string }> {
   const { words, entropy } = newKitWords();
+  await api.updateVault(userId, { recovery_box: encryptJson(keyring, kitKey(entropy), kitContext(userId)), kit_created_at: null });
+  return { words, qr: kitQrText(entropy) };
+}
+
+/** The person has the kit: saved, printed or written down. Returns its date. */
+export async function keepKit(api: CloudApi, userId: string): Promise<string> {
   const createdAt = new Date().toISOString();
-  await api.updateVault(userId, { recovery_box: encryptJson(keyring, kitKey(entropy), kitContext(userId)), kit_created_at: createdAt });
-  return { words, qr: kitQrText(entropy), createdAt };
+  await api.updateVault(userId, { kit_created_at: createdAt });
+  return createdAt;
 }
 
 export type KitResult =
-  | { status: 'ready'; keyring: KeyringEntry[]; currentVersion: number; kitCreatedAt: string | null }
+  | ({ status: 'ready'; keyring: KeyringEntry[]; currentVersion: number } & KitState)
   | { status: 'older'; keyring: KeyringEntry[]; currentVersion: number };
 
 export async function openWithKit(api: CloudApi, userId: string, entropy: Uint8Array, localKeyring: KeyringEntry[]): Promise<KitResult> {
@@ -213,7 +230,9 @@ export async function openWithKit(api: CloudApi, userId: string, entropy: Uint8A
       keyring_box: encryptJson(keyring, fromB64(current.amk), keyringContext(userId)),
     });
   }
-  return { status: 'ready', keyring, currentVersion: vault.current_version, kitCreatedAt: vault.kit_created_at };
+  // Used just now, so it is on paper, even if nobody said so when it was made. Not worth failing over.
+  const kitCreatedAt = vault.kit_created_at ?? (await keepKit(api, userId).catch(() => null));
+  return { status: 'ready', keyring, currentVersion: vault.current_version, hasKit: true, kitCreatedAt };
 }
 
 // ---------------------------------------------------------------- starting fresh
