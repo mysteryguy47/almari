@@ -91,10 +91,11 @@ describe('the Recovery Kit', () => {
   });
 
   it('rejects a typo, a swapped word or a short list', () => {
-    const { words } = newKitWords();
-    const typo = [...words];
-    typo[3] = typo[3] === 'abandon' ? 'ability' : 'abandon';
-    expect(kitEntropy(typo)).toBeNull();
+    // A fixed kit: the words' own check lets 1 typo in 256 through (then the kit's key does not fit).
+    const words = [...Array<string>(23).fill('abandon'), 'art'];
+    expect(kitEntropy(words)).toEqual(new Uint8Array(32));
+    expect(kitEntropy(words.with(3, 'ability'))).toBeNull();
+    expect(kitEntropy(words.with(22, 'art').with(23, 'abandon'))).toBeNull();
     expect(kitEntropy(words.slice(0, 23))).toBeNull();
   });
 

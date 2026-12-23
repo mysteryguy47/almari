@@ -5,8 +5,9 @@
  * React Native's AppState and the phone's date and time, and Almari opened without its PIN after the clock
  * was set back, after Android had thrown the page away meanwhile (nothing here heard of the return), and
  * now and then on a phone too busy to say at once that Almari was left (23 December 2026).
- * After a long time away the phone also keeps Almari blank until what is to be seen now is drawn: its first
- * picture was the old page, or the sheet that was open, before the PIN screen came.
+ * The phone also keeps Almari blank from the moment it is out of sight. Its first picture on a return was the
+ * old page, or the sheet that was open, before the PIN screen came. After a short time away it shows Almari
+ * by itself; after a long one it waits until what is to be seen now is drawn.
  * A browser says so the moment it happens, and a page it threw away asks for the PIN when it loads again.
  */
 import { NativeModule, requireOptionalNativeModule } from 'expo';

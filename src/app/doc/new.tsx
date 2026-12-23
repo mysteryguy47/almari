@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { Redirect, router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
@@ -17,6 +17,7 @@ import { useLeaveGuard } from '@/components/LeaveGuard';
 import { BankMark, DocMark, NumberPlate } from '@/components/Marks';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { FAMILY, MemberPicker } from '@/components/MemberPicker';
+import { useLockInFront } from '@/components/Security';
 import { TemplatePicker } from '@/components/TemplatePicker';
 import { T } from '@/components/Text';
 import { VehicleSheet } from '@/components/VehicleSheet';
@@ -42,6 +43,7 @@ import { askOnceForReminders } from '@/lib/notify';
 import { OCR_AVAILABLE, OCR_UNAVAILABLE_REASON, recognize } from '@/lib/ocr';
 import { ORIGINAL_PLACES } from '@/lib/options';
 import { usePagesComing } from '@/lib/pages-coming';
+import { claimDraft, draftFor, dropDraft, photoTaken, stillThere, takeLate, withDraft, type PaperDraft } from '@/lib/paper-draft';
 import { pickFromCamera, pickFromFiles, pickFromPhotos, type PickResult } from '@/lib/pick';
 import { prepareFile } from '@/lib/prepare-file';
 import { useApp } from '@/store/app-store';
@@ -55,6 +57,27 @@ import { useFades } from '@/lib/motion';
 import { forgetCopies, PAPER_IMAGE_CACHE } from '@/lib/paper-cache';
 
 type Slot = { kind: 'saved'; ref: FileRef } | { kind: 'new'; id: string; picked: PickedFile };
+
+/** What the form holds: written down while Android's camera or a picker is in front (lib/paper-draft). */
+interface Held {
+  template: string;
+  ownerId: string;
+  slots: Slot[];
+  vehicleId?: string;
+  accountId?: string;
+  title: string;
+  titleEdited: boolean;
+  number: string;
+  issueDate?: string;
+  expiryDate?: string;
+  halfDates: { issue?: HalfDate; expiry?: HalfDate };
+  original: string;
+  nominee: string;
+  description: string;
+  onlyMe: boolean;
+  versionLabel: string;
+  moreOpen: boolean;
+}
 
 function numberCheck(template: Template, value: string): Check {
   switch (template.number?.kind) {
@@ -132,6 +155,25 @@ function ComingTile({ onStop }: { onStop: () => void }) {
   );
 }
 
+/**
+ * In a form that Android had closed behind the camera or a picker, and that is back: brings in the photo or
+ * the files, and says what happened. After the PIN: until then the draft stays, should Android close Almari again.
+ */
+function BroughtBack({ draft, onFiles }: { draft: PaperDraft; onFiles: (files: PickedFile[]) => Promise<void> }) {
+  const locked = useLockInFront();
+  useEffect(() => takeLate(draft, onFiles), [draft, onFiles]);
+  useEffect(() => {
+    if (locked || !claimDraft(draft)) return;
+    void (async () => {
+      const photo = await photoTaken(draft).catch(() => undefined);
+      if (photo) await onFiles([photo]);
+      await dropDraft();
+      toast(photo ? 'Android had closed Almari. Your form and the photo are back.' : 'Android had closed Almari. Your form is back; add the page again if it is missing.', { tone: 'info' });
+    })();
+  }, [locked, draft, onFiles]);
+  return null;
+}
+
 /** Version labels as one swipeable line of chips, plus a field for any other name. */
 function VersionLabel({ template, value, onChange, taken }: { template: Template; value: string; onChange: (v: string) => void; taken: string[] }) {
   const options = versionLabelsFor(template).filter((l) => !taken.includes(l.toLowerCase()));
@@ -154,6 +196,8 @@ export default function AddDocument() {
     vehicle?: string; account?: string;
     /** Open where the paper's number is typed (from "Not saved yet" on a person's page). */
     field?: 'number';
+    /** A form that Android closed behind its camera or picker, opened again (lib/paper-draft). */
+    draft?: string;
   }>();
   const ctx = useCtx();
   const { palette } = useTheme();
@@ -165,35 +209,46 @@ export default function AddDocument() {
   const addingVersion = !!existing && params.version === 'new';
   const editVersion = existing && params.version && params.version !== 'new' ? params.version : MAIN_VERSION;
 
+  const [draft] = useState(() => draftFor(params.draft));
+  const held = draft?.form as Held | undefined;
+  /** False once Android has thrown this page away behind a picker. */
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const [template, setTemplate] = useState<Template | undefined>(
-    existing ? getTemplate(existing.templateId) : params.template ? getTemplate(params.template) : undefined,
+    held ? getTemplate(held.template) : existing ? getTemplate(existing.templateId) : params.template ? getTemplate(params.template) : undefined,
   );
   const account = ctx && params.account ? ctx.family.bankAccounts.find((a) => a.id === params.account && !a.deletedAt) : undefined;
-  const [ownerId, setOwnerId] = useState<string>(existing ? existing.ownerId ?? FAMILY : params.owner ?? account?.ownerId ?? ctx?.viewerId ?? FAMILY);
+  const [ownerId, setOwnerId] = useState<string>(held?.ownerId ?? (existing ? existing.ownerId ?? FAMILY : params.owner ?? account?.ownerId ?? ctx?.viewerId ?? FAMILY));
   const [slots, setSlots] = useState<Slot[]>(
-    existing && !renew && !addingVersion ? versionFiles(existing, editVersion).map((ref) => ({ kind: 'saved' as const, ref })) : [],
+    held ? held.slots.filter((s) => s.kind === 'saved' || stillThere(s.picked.uri))
+      : existing && !renew && !addingVersion ? versionFiles(existing, editVersion).map((ref) => ({ kind: 'saved' as const, ref })) : [],
   );
-  const [vehicleId, setVehicleId] = useState<string | undefined>(existing?.vehicleId ?? params.vehicle);
-  const [accountId, setAccountId] = useState<string | undefined>(existing?.accountId ?? account?.id);
-  const [title, setTitle] = useState(existing?.title ?? '');
-  const [titleEdited, setTitleEdited] = useState(!!existing);
+  const [vehicleId, setVehicleId] = useState<string | undefined>(held ? held.vehicleId : existing?.vehicleId ?? params.vehicle);
+  const [accountId, setAccountId] = useState<string | undefined>(held ? held.accountId : existing?.accountId ?? account?.id);
+  const [title, setTitle] = useState(held?.title ?? existing?.title ?? '');
+  const [titleEdited, setTitleEdited] = useState(held?.titleEdited ?? !!existing);
   /** What the number can be filled in from. A paper saved before keeps its number when it goes to someone else: it is the paper's own. */
   const source: NumberSource = { template, ownerId: existing || ownerId === FAMILY ? undefined : ownerId, accountId, vehicleId };
   const filledNumber = ctx ? knownNumber(ctx.family, source) : '';
   const [initialNumber] = useState(existing?.number ?? filledNumber);
-  const [number, setNumber] = useState(initialNumber);
-  const [issueDate, setIssueDate] = useState<string | undefined>(renew ? undefined : existing?.issueDate);
-  const [expiryDate, setExpiryDate] = useState<string | undefined>(renew ? undefined : existing?.expiryDate);
+  const [number, setNumber] = useState(held?.number ?? initialNumber);
+  const [issueDate, setIssueDate] = useState<string | undefined>(held ? held.issueDate : renew ? undefined : existing?.issueDate);
+  const [expiryDate, setExpiryDate] = useState<string | undefined>(held ? held.expiryDate : renew ? undefined : existing?.expiryDate);
   // A date typed only halfway, kept while its boxes are put away (More closed).
-  const [halfDates, setHalfDates] = useState<{ issue?: HalfDate; expiry?: HalfDate }>({});
-  const [original, setOriginal] = useState(existing?.original ?? '');
-  const [nominee, setNominee] = useState(existing?.nominee ?? '');
+  const [halfDates, setHalfDates] = useState<Held['halfDates']>(held?.halfDates ?? {});
+  const [original, setOriginal] = useState(held?.original ?? existing?.original ?? '');
+  const [nominee, setNominee] = useState(held?.nominee ?? existing?.nominee ?? '');
   // What was read belongs to the photo and the kind of paper it was read for (`of`).
   const [photoRead, setPhotoRead] = useState<{ of: string; state: 'reading' | 'done' | 'failed'; suggestion?: Suggestion }>();
   const [dateKey, setDateKey] = useState(0);
-  const [description, setDescription] = useState(existing?.description ?? '');
-  const [onlyMe, setOnlyMe] = useState(existing?.onlyMe ?? false);
-  const [versionLabel, setVersionLabel] = useState('');
+  const [description, setDescription] = useState(held?.description ?? existing?.description ?? '');
+  const [onlyMe, setOnlyMe] = useState(held?.onlyMe ?? existing?.onlyMe ?? false);
+  const [versionLabel, setVersionLabel] = useState(held?.versionLabel ?? '');
   const [tried, setTried] = useState(false);
   const saveAnyway = useSaveAnyway();
   const [saving, setSaving] = useState(false);
@@ -201,7 +256,7 @@ export default function AddDocument() {
   const [cropping, setCropping] = useState<{ slot: string; uri: string; name: string }>();
   const coming = usePagesComing();
   const [vehicleSheet, setVehicleSheet] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(params.field === 'number' || (!!existing && countFilled(existing.number, existing.issueDate, existing.expiryDate, existing.nominee, existing.original) > 0));
+  const [moreOpen, setMoreOpen] = useState(held?.moreOpen ?? (params.field === 'number' || (!!existing && countFilled(existing.number, existing.issueDate, existing.expiryDate, existing.nominee, existing.original) > 0)));
   // What Back would lose (re-test N27). Choices the screen makes itself are not counted: the kind of
   // paper, whose it is (for a new one), a number the form filled in, the suggested title.
   const leave = useLeaveGuard({
@@ -211,7 +266,7 @@ export default function AddDocument() {
     number: sameWords(number, initialNumber) || sameWords(number, filledNumber) ? '' : number,
     issueDate, expiryDate, halfDates, original, nominee, description, onlyMe, versionLabel,
     ...(existing ? { ownerId, vehicleId, accountId } : {}),
-  });
+  }, true, undefined, !!draft);
 
   if (!ctx) return <Redirect href="/" />;
   const { family, viewerId } = ctx;
@@ -317,7 +372,21 @@ export default function AddDocument() {
     setCropping({ slot: slotId(slot), uri, name: slot.kind === 'new' ? slot.picked.name : slot.ref.name });
   };
 
-  const addFile = async (pick: (limit: number, onBack: () => void) => Promise<PickResult>, fromCamera = false) => {
+  const holds: Held = {
+    template: template.id, ownerId, slots, vehicleId, accountId, title, titleEdited, number, issueDate, expiryDate, halfDates,
+    original, nominee, description, onlyMe, versionLabel, moreOpen,
+  };
+  const openedWith = Object.fromEntries(Object.entries(params).filter((p): p is [string, string] => typeof p[1] === 'string' && p[0] !== 'draft'));
+
+  type Pick = (limit: number, onBack: () => void) => Promise<PickResult>;
+  /** The picker, with the form written down behind it (lib/paper-draft). */
+  const keeping = (pick: Pick, camera = false): Pick => (limit, onBack) =>
+    withDraft({ camera, familyId: family.id, viewerId, params: openedWith, form: holds }, () => here.current, (back) => pick(limit, () => {
+      back();
+      onBack();
+    }));
+
+  const addFile = async (pick: Pick, fromCamera = false) => {
     setFileError(undefined);
     const room = MAX_PAGES - slots.length;
     if (room <= 0) return setFileError(`Up to ${MAX_PAGES} pages or sides per document`);
@@ -523,9 +592,9 @@ export default function AddDocument() {
       {coming.waiting ? <ComingTile onStop={coming.drop} /> : null}
       {slots.length < MAX_PAGES ? (
         <ButtonRow style={styles.pickRow}>
-          <Button label="Camera" icon="Camera" variant="secondary" size="md" disabled={coming.waiting} onPress={() => addFile(pickFromCamera, true)} testID="pick-camera" />
-          <Button label="Photos" icon="Image" variant="secondary" size="md" disabled={coming.waiting} onPress={() => addFile(pickFromPhotos)} testID="pick-photos" />
-          <Button label="Files" icon="Folder" variant="secondary" size="md" disabled={coming.waiting} onPress={() => addFile(pickFromFiles)} testID="pick-files" />
+          <Button label="Camera" icon="Camera" variant="secondary" size="md" disabled={coming.waiting} onPress={() => addFile(keeping(pickFromCamera, true), true)} testID="pick-camera" />
+          <Button label="Photos" icon="Image" variant="secondary" size="md" disabled={coming.waiting} onPress={() => addFile(keeping(pickFromPhotos))} testID="pick-photos" />
+          <Button label="Files" icon="Folder" variant="secondary" size="md" disabled={coming.waiting} onPress={() => addFile(keeping(pickFromFiles))} testID="pick-files" />
         </ButtonRow>
       ) : null}
       {fileError ? <T variant="small" color="sindoor">{fileError}</T> : tried && checks.files.level === 'error' ? <T variant="small" color="sindoor">{checks.files.message}</T> : (
@@ -537,21 +606,24 @@ export default function AddDocument() {
   );
 
   const cropper = (
-    <Cropper
-      visible={!!cropping}
-      uri={cropping?.uri}
-      name={cropping?.name ?? 'photo.jpg'}
-      cardShaped={template.shape === 'card'}
-      onClose={() => setCropping(undefined)}
-      onDone={(result) => {
-        const at = cropping?.slot;
-        setCropping(undefined);
-        if (!result || !at) return;
-        haptic.success();
-        setSlots((s) => s.map((slot) => (slotId(slot) === at ? { kind: 'new', id: newId(), picked: result } : slot)));
-      }}
-      testID="cropper"
-    />
+    <>
+      <Cropper
+        visible={!!cropping}
+        uri={cropping?.uri}
+        name={cropping?.name ?? 'photo.jpg'}
+        cardShaped={template.shape === 'card'}
+        onClose={() => setCropping(undefined)}
+        onDone={(result) => {
+          const at = cropping?.slot;
+          setCropping(undefined);
+          if (!result || !at) return;
+          haptic.success();
+          setSlots((s) => s.map((slot) => (slotId(slot) === at ? { kind: 'new', id: newId(), picked: result } : slot)));
+        }}
+        testID="cropper"
+      />
+      {draft ? <BroughtBack draft={draft} onFiles={(files) => addFile(async () => ({ files }), draft.camera)} /> : null}
+    </>
   );
 
   // ------------------------------------------------ a version of a paper already saved

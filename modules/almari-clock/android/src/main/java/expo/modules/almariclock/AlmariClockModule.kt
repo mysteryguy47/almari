@@ -1,5 +1,8 @@
 package expo.modules.almariclock
 
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -9,8 +12,11 @@ import android.view.ViewGroup
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
-/** If the app has not said [AlmariClockModule.show] by then, its pages come back anyway: never blank for good. */
+/** If the app has not said "show" by then, its pages come back anyway: never blank for good. */
 private const val SHOW_ANYWAY_AFTER_MS = 10_000L
+
+/** So close to the limit, the moment Almari is really back decides, not the one before it. */
+private const val NEARLY_MS = 2_000L
 
 /**
  * Almari's clock: milliseconds since the phone started, counting deep sleep. Changing the phone's date or
@@ -20,9 +26,10 @@ private const val SHOW_ANYWAY_AFTER_MS = 10_000L
  * - The PIN lock: how long Almari was away. Android itself notes the moment Almari is left and the moment
  *   it is back. The app's JavaScript can hear of both late (a busy phone) or not at all (Android had thrown
  *   the page away and is building it again), and then Almari opened without its PIN (23 December 2026).
- * - What was open is not to be seen again before the PIN. The first picture Android draws on the return is
- *   the old page, and the PIN screen comes some moments later (seen on film with an open sheet, 23 December
- *   2026). So after a long time away Almari stays blank until the app has decided and drawn.
+ * - What was open is not to be seen again before the PIN. The first picture on the return is the old page:
+ *   Android may even draw it before it says that Almari is back, and the PIN screen comes some moments later
+ *   (seen on film with an open sheet, 23 December 2026). So Almari is blank from the moment it is out of
+ *   sight. Back soon, it is shown at once; back after a long time, when the app has decided and drawn.
  */
 class AlmariClockModule : Module() {
   /** When Almari was left; null while it is in front. */
@@ -31,19 +38,53 @@ class AlmariClockModule : Module() {
   /** The longest time away since [takeAway] was last asked. */
   private var longestAway = 0L
 
-  /** Back after more milliseconds than this, Almari is blank until [show]. Null while nobody would say that. */
+  /** Back after more milliseconds than this, Almari is blank until the app says [show]. Null while nobody would say it. */
   @Volatile private var hideAfter: Long? = null
 
-  // Main thread only: what is blank now, and how many times that was done.
-  private val blank = mutableListOf<View>()
+  // Main thread only.
+  private val blank = mutableSetOf<View>()
+  private var outOfSight = false
+  /** Back after a long time, and the app has not said yet what is to be seen. */
+  private var undecided = false
   private var timesHidden = 0
   private val main = Handler(Looper.getMainLooper())
-  private val showAnyway = Runnable { uncover() }
+  private val showAnyway = Runnable { if (!outOfSight) uncover() }
+
+  private val sight = object : Application.ActivityLifecycleCallbacks {
+    override fun onActivityStopped(activity: Activity) {
+      if (activity !== appContext.currentActivity) return
+      outOfSight = true
+      if (hideAfter != null) cover()
+    }
+
+    override fun onActivityStarted(activity: Activity) {
+      if (activity !== appContext.currentActivity) return
+      outOfSight = false
+      if (!undecided && !longAway(awaySoFar() + NEARLY_MS)) uncover() else cover()
+    }
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+    override fun onActivityResumed(activity: Activity) = Unit
+    override fun onActivityPaused(activity: Activity) = Unit
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+    override fun onActivityDestroyed(activity: Activity) = Unit
+  }
+  private var application: Application? = null
 
   override fun definition() = ModuleDefinition {
     Name("AlmariClock")
 
     Events("onBack")
+
+    OnCreate {
+      application = appContext.reactContext?.applicationContext as? Application
+      application?.registerActivityLifecycleCallbacks(sight)
+    }
+
+    OnDestroy {
+      application?.unregisterActivityLifecycleCallbacks(sight)
+      main.post { uncover() }
+    }
 
     Function("elapsedRealtime") {
       SystemClock.elapsedRealtime().toDouble()
@@ -71,14 +112,12 @@ class AlmariClockModule : Module() {
       left()
     }
 
-    // Before the first picture of the return is drawn.
     OnActivityEntersForeground {
       val away = back()
-      if (away != null) {
-        val limit = hideAfter
-        if (limit != null && away > limit) hide()
-        sendEvent("onBack")
-      }
+      // A page Android has built anew was not known yet when it started.
+      outOfSight = false
+      if (undecided || longAway(away ?: 0L)) hide() else uncover()
+      if (undecided || away != null) sendEvent("onBack")
     }
   }
 
@@ -98,21 +137,29 @@ class AlmariClockModule : Module() {
   }
 
   @Synchronized
-  private fun takeAway(): Long {
-    val soFar = leftAt?.let { SystemClock.elapsedRealtime() - it } ?: 0L
-    return maxOf(longestAway, soFar).also { longestAway = 0L }
-  }
+  private fun awaySoFar(): Long = leftAt?.let { SystemClock.elapsedRealtime() - it } ?: 0L
 
-  private fun hide() {
-    timesHidden++
+  @Synchronized
+  private fun takeAway(): Long = maxOf(longestAway, awaySoFar()).also { longestAway = 0L }
+
+  private fun longAway(ms: Long): Boolean = hideAfter.let { it != null && ms > it }
+
+  /** Nothing of Almari's windows is drawn, only their plain background. A field that had the keyboard keeps it. */
+  private fun cover() {
     val page = appContext.currentActivity?.window?.decorView ?: return
     for (window in windows(page)) {
       val content = window.findViewById<View>(android.R.id.content) ?: continue
-      if (content.visibility != View.VISIBLE) continue
-      // Not to be seen, touched or read aloud. The window itself stays, with its plain background.
-      content.visibility = View.INVISIBLE
+      content.alpha = 0f
       blank.add(content)
     }
+  }
+
+  /** Blank, and not to be touched or read aloud either, until the app has said what is to be seen. */
+  private fun hide() {
+    cover()
+    blank.forEach { it.visibility = View.INVISIBLE }
+    undecided = true
+    timesHidden++
     main.removeCallbacks(showAnyway)
     main.postDelayed(showAnyway, SHOW_ANYWAY_AFTER_MS)
   }
@@ -128,12 +175,24 @@ class AlmariClockModule : Module() {
   private fun show() {
     val asked = timesHidden
     val frames = Choreographer.getInstance()
-    frames.postFrameCallback { frames.postFrameCallback { if (asked == timesHidden) uncover() } }
+    frames.postFrameCallback {
+      frames.postFrameCallback {
+        if (asked == timesHidden) {
+          undecided = false
+          // Left again already: then the next return shows it.
+          if (!outOfSight) uncover()
+        }
+      }
+    }
   }
 
   private fun uncover() {
     main.removeCallbacks(showAnyway)
-    blank.forEach { it.visibility = View.VISIBLE }
+    undecided = false
+    blank.forEach {
+      it.alpha = 1f
+      it.visibility = View.VISIBLE
+    }
     blank.clear()
   }
 }

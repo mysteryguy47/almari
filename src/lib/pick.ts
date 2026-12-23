@@ -9,11 +9,7 @@ import { AppState, Platform } from 'react-native';
 import { ACCEPTED_MIME_TYPES, extensionOf } from '@/domain/validation';
 import type { PickedFile } from '@/store/files';
 
-function stamp(): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-}
+import { photoName } from './photo-name';
 
 /**
  * A name a picker made up: "05ebd93b-7ac8-44b3-a482-412aff0cf5aa.jpg", or the bare
@@ -33,19 +29,33 @@ function fromImageAsset(asset: ImagePicker.ImagePickerAsset, fallbackName: strin
 /** One or more files (Photos and Files allow several at once), permission refused, or cancelled. */
 export type PickResult = { files: PickedFile[] } | { denied: true } | null;
 
+/** A picker was asked for and is not up yet: a second tap gets nothing (asked again, it would open two). */
+let opening = false;
+
 /**
  * Android answers only once the photo has been made smaller, or the file has come down from Drive:
  * seconds after the picker has closed. `onBack` hears when the person is back in Almari, with the answer
  * still to come. (A browser answers as soon as something is chosen.)
+ * After Android has thrown Almari's page away behind a picker, the library takes that picker for still open:
+ * it answers "cancelled" once without opening anything, and opens the next (23 Dec 2026). So it is asked again.
  */
-async function opened<T>(launch: () => Promise<T>, onBack?: () => void): Promise<T> {
-  const back = AppState.addEventListener('change', (state) => {
-    if (state === 'active' && Platform.OS === 'android') onBack?.();
+async function opened<T extends { canceled: boolean }>(launch: () => Promise<T>, onBack?: () => void): Promise<T | null> {
+  if (Platform.OS !== 'android') return launch();
+  if (opening) return null;
+  opening = true;
+  let left = false;
+  const watch = AppState.addEventListener('change', (state) => {
+    if (state !== 'active') {
+      left = true;
+      opening = false;
+    } else if (left) onBack?.();
   });
   try {
-    return await launch();
+    const result = await launch();
+    return result.canceled && !left && AppState.currentState === 'active' ? await launch() : result;
   } finally {
-    back.remove();
+    watch.remove();
+    if (!left) opening = false;
   }
 }
 
@@ -55,8 +65,8 @@ export async function pickFromCamera(_limit?: number, onBack?: () => void): Prom
     if (!permission.granted) return { denied: true };
   }
   const result = await opened(() => ImagePicker.launchCameraAsync({ mediaTypes: 'images', quality: 0.7 }), onBack);
-  if (result.canceled || !result.assets?.[0]) return null;
-  return { files: [fromImageAsset(result.assets[0], `photo-${stamp()}`, { fromCamera: true })] };
+  if (!result || result.canceled || !result.assets?.[0]) return null;
+  return { files: [fromImageAsset(result.assets[0], photoName(), { fromCamera: true })] };
 }
 
 /** Up to `limit` photos at once (a browser may hand back more: all are returned, so the caller can say what was left out). */
@@ -65,14 +75,14 @@ export async function pickFromPhotos(limit = 1, onBack?: () => void): Promise<Pi
     () => ImagePicker.launchImageLibraryAsync({ mediaTypes: 'images', quality: 0.8, allowsMultipleSelection: limit > 1, selectionLimit: limit, orderedSelection: true }),
     onBack,
   );
-  if (result.canceled || !result.assets?.length) return null;
-  return { files: result.assets.map((a, i) => fromImageAsset(a, `photo-${stamp()}-${i + 1}`)) };
+  if (!result || result.canceled || !result.assets?.length) return null;
+  return { files: result.assets.map((a, i) => fromImageAsset(a, `${photoName()}-${i + 1}`)) };
 }
 
 /** Files at once (PDF, Word, Excel, photos): several when `limit` is over 1, all returned. */
 export async function pickFromFiles(limit = 1, onBack?: () => void): Promise<PickResult> {
   const result = await opened(() => DocumentPicker.getDocumentAsync({ type: ACCEPTED_MIME_TYPES, copyToCacheDirectory: true, multiple: limit > 1 }), onBack);
-  if (result.canceled || !result.assets?.length) return null;
+  if (!result || result.canceled || !result.assets?.length) return null;
   return {
     files: result.assets.map((asset) => ({ uri: asset.uri, name: asset.name, mime: asset.mimeType, size: asset.size ?? asset.file?.size, blob: asset.file })),
   };

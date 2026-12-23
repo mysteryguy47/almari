@@ -57,6 +57,9 @@ describe('back in Almari, with the photo still being made smaller (23 Dec 2026)'
   const remove = jest.fn();
   beforeEach(() => {
     remove.mockClear();
+    library.mockClear();
+    camera.mockClear();
+    AppState.currentState = 'active';
     jest.spyOn(AppState, 'addEventListener').mockImplementation((_, listener) => {
       tell = listener as (state: string) => void;
       return { remove } as unknown as ReturnType<typeof AppState.addEventListener>;
@@ -93,7 +96,56 @@ describe('back in Almari, with the photo still being made smaller (23 Dec 2026)'
     expect(back).not.toHaveBeenCalled();
   });
 
+  it('Android: asks once more when "cancelled" comes back without a picker ever opening', async () => {
+    // The library still waits for the picker that was open when Android threw Almari's page away.
+    Platform.OS = 'android';
+    camera.mockResolvedValueOnce({ canceled: true, assets: null }).mockResolvedValueOnce(photo);
+    expect(files(await pickFromCamera())).toHaveLength(1);
+    expect(camera).toHaveBeenCalledTimes(2);
+  });
+
+  it('Android: a picker that was opened and closed again is not opened a second time', async () => {
+    Platform.OS = 'android';
+    camera.mockImplementationOnce(async () => {
+      tell('background');
+      tell('active');
+      return { canceled: true, assets: null };
+    });
+    expect(await pickFromCamera()).toBeNull();
+    expect(camera).toHaveBeenCalledTimes(1);
+  });
+
+  it('Android: a second tap before the picker is up opens no second one', async () => {
+    Platform.OS = 'android';
+    let answer: (v: unknown) => void = () => undefined;
+    library.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const first = pickFromPhotos(10);
+    expect(await pickFromPhotos(10)).toBeNull();
+    expect(library).toHaveBeenCalledTimes(1);
+    tell('background');
+    answer(photo);
+    expect(files(await first)).toHaveLength(1);
+    // Answered: the next tap opens one again.
+    library.mockResolvedValueOnce(photo);
+    expect(files(await pickFromPhotos(10))).toHaveLength(1);
+  });
+
+  it('Android: coming back from the question about the camera is not coming back from the camera', async () => {
+    Platform.OS = 'android';
+    const back = jest.fn();
+    camera.mockImplementationOnce(async () => {
+      tell('active');
+      expect(back).not.toHaveBeenCalled();
+      tell('background');
+      tell('active');
+      return photo;
+    });
+    expect(files(await pickFromCamera(1, back))).toHaveLength(1);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
   it('stops listening when the picker cannot open at all', async () => {
+    Platform.OS = 'android';
     library.mockRejectedValueOnce(new Error('no app for photos'));
     await expect(pickFromPhotos(10)).rejects.toThrow('no app for photos');
     expect(remove).toHaveBeenCalledTimes(1);

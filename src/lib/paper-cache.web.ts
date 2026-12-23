@@ -5,7 +5,7 @@
 export const OPEN_FOLDER = 'open';
 export const SHARE_FOLDER = 'share';
 export const PAPER_IMAGE_CACHE = 'memory' as const;
-export function clearAtStart(): void {}
+export async function clearAtStart(): Promise<void> {}
 export function clearAtLock(): void {}
 export function forgetCopies(_uris: string[]): void {}
 export function startPaperCache(): () => void {

@@ -29,12 +29,13 @@ const FORM: LeaveWords = { title: 'Discard your changes?', subtitle: 'What you t
  * Back on a half-filled form threw the typing away). `values` are the form's fields: it counts as
  * changed when they differ from what they were when editing began. `editing` is false while a saved
  * item is only being viewed; each new round of editing starts from what is there then. On the web
- * the browser also asks before a reload or closing the tab.
+ * the browser also asks before a reload or closing the tab. `already`: it opened with changes in it
+ * (a form Android had closed, brought back with what was typed).
  *
  * Render `sheet` in the screen, and call `allow()` right before leaving on purpose (after a save or
  * delete that goes back), so that is not asked about. `words`: what it says, where it is not a form.
  */
-export function useLeaveGuard(values: unknown, editing = true, words = FORM) {
+export function useLeaveGuard(values: unknown, editing = true, words = FORM, already = false) {
   // Spaces alone, or a field typed in and cleared again, are no change.
   const json = JSON.stringify(values, (_, v: unknown) => (typeof v === 'string' ? v.trim() || undefined : v));
   const [start, setStart] = useState({ json, editing });
@@ -42,7 +43,7 @@ export function useLeaveGuard(values: unknown, editing = true, words = FORM) {
   if (start.editing !== editing) setStart({ json, editing });
   const [left, setLeft] = useState(false);
   const [asking, setAsking] = useState<{ go: () => void }>();
-  const changed = editing && !left && json !== start.json;
+  const changed = editing && !left && (already || json !== start.json);
 
   const disable = usePreventRemove(changed, ({ data, repeat }) => {
     if (GOING_BACK.has(data.action.type)) return setAsking({ go: repeat });

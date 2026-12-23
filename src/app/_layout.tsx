@@ -1,7 +1,7 @@
 // Must come first: fills in what Android's JavaScript engine lacks (no-op on the web).
 import '@/lib/polyfills';
 
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
@@ -14,7 +14,7 @@ import { AppLock, BehindLock, LockGate, lockIfAwayLong, ReauthHost } from '@/com
 import { LoadFailedPane, OtherTabPane, useSaveProblemToasts, useStorageBlock } from '@/components/StorageGate';
 import { ToastHost } from '@/components/Toast';
 import { VaultLock } from '@/components/VaultLock';
-import { useApp } from '@/store/app-store';
+import { useApp, viewerIdOf } from '@/store/app-store';
 import { useUi } from '@/store/ui-store';
 import * as vault from '@/store/vault';
 import { startVaultSync } from '@/store/vault-sync';
@@ -27,6 +27,7 @@ import { resumeSession } from '@/sync/account';
 // Registers what happens after this device changes a family's key (new invite links), before any sync runs.
 import '@/sync/actions';
 import { startPaperCache } from '@/lib/paper-cache';
+import { bringDraftBack } from '@/lib/paper-draft';
 import { cloudConfigured, startCloud, useSyncStatus } from '@/sync/runtime';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
@@ -139,6 +140,15 @@ export default function RootLayout() {
     // so a tap on a notification that opened the app can go straight to its paper or task.
     if (!ready) return;
     return startNotifications();
+  }, [ready]);
+
+  useEffect(() => {
+    // A paper was being added when Android closed Almari behind the camera: its form opens again, behind the PIN.
+    if (!ready) return;
+    const state = useApp.getState();
+    const family = state.session.familyId ? state.families[state.session.familyId] : undefined;
+    const viewerId = viewerIdOf(state);
+    void bringDraftBack(family && viewerId ? { family, viewerId } : undefined, (params) => router.push({ pathname: '/doc/new', params }));
   }, [ready]);
 
   useEffect(() => {

@@ -10,6 +10,7 @@ import { Platform } from 'react-native';
 
 import { normaliseEmail } from '@/domain/validation';
 import { initCrypto } from '@/lib/crypto';
+import { dropDraft } from '@/lib/paper-draft';
 import { activePinReset, useApp } from '@/store/app-store';
 import { flushSaves } from '@/store/persist-storage';
 import { toast, useUi } from '@/store/ui-store';
@@ -493,6 +494,7 @@ async function forgetThisDevice(gone: boolean): Promise<void> {
 async function clearThisDevice(): Promise<void> {
   useApp.getState().clearLocal();
   useUi.getState().setSetupAbout(undefined); // and the setup answers kept through a reload (re-test N18)
+  await dropDraft(); // and a paper's form kept while the camera was open
   useUi.getState().lock();
   await flushSaves();
 }
