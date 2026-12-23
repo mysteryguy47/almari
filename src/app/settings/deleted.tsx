@@ -54,7 +54,7 @@ export default function RecentlyDeleted() {
               <Row
                 key={`${it.collection}:${it.id}`}
                 title={it.title}
-                subtitle={`Deleted by ${displayName(findMember(ctx.family, it.deletedBy))} · ${daysLeft} days left`}
+                subtitle={`Deleted by ${displayName(findMember(ctx.family, it.deletedBy))} · ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`}
                 icon="Trash"
                 tint="sindoor"
                 divider={i > 0}

@@ -104,6 +104,7 @@ export default function TaskScreen() {
   };
   // A due time in the past, newly chosen: say so before it is saved as overdue.
   const duePassed = hasDue && `${date}T${time}` < nowLocalISO() && `${date}T${time}` !== task?.dueAt;
+  const dayPassed = duePassed && date < toISODate(today);
 
   return (
     <Screen title={task ? 'Task' : 'New task'} footer={<WheelSave label="Save" turning={turning} onPress={save} testID="task-save" />} testID="task">
@@ -130,13 +131,6 @@ export default function TaskScreen() {
                 <Chip key={q.label} label={q.label} selected={date === q.value} onPress={() => pickDate(q.value)} testID={`task-quick-${q.key}`} />
               ))}
             </View>
-            {duePassed ? (
-              <T variant="small" color="sindoor" testID="task-due-passed">
-                {date < toISODate(today)
-                  ? `${formatDate(date)} has already passed, so the task will show as overdue. Pick a later date.`
-                  : 'That time has already passed, so the task will show as overdue. Pick a later time.'}
-              </T>
-            ) : null}
             {typing ? (
               <DateField key={typedKey} label="Due date" value={date} onChange={(v) => v && setDate(v)} half={halfDate} onHalf={setHalfDate} required testID="task-date-typed" />
             ) : (
@@ -144,6 +138,8 @@ export default function TaskScreen() {
                 <DateWheel value={date} onChange={pickDate} onTurning={turning.tell} fromYear={Math.min(thisYear, Number(date.slice(0, 4)))} toYear={thisYear + 5} testID="task-date" />
               </WheelFrame>
             )}
+            {/* Under the wheels just turned, not above them: there it pushed them down, away from the finger (23 Dec 2026). */}
+            {dayPassed ? <Passed>{formatDate(date)} has already passed, so the task will show as overdue. Pick a later date.</Passed> : null}
             <Pressable
               onPress={() => {
                 setHalfDate(undefined); // both ways of picking start from the date that is set
@@ -159,6 +155,7 @@ export default function TaskScreen() {
             <WheelFrame>
               <TimeWheel value={time} onChange={setTime} onTurning={turning.tell} testID="task-time" />
             </WheelFrame>
+            {duePassed && !dayPassed ? <Passed>That time has already passed, so the task will show as overdue. Pick a later time.</Passed> : null}
             <Section title="Repeat" style={styles.repeat}>
               <ChipChoice options={REPEATS} value={repeat} onChange={setRepeat} testID="task-repeat" />
             </Section>
@@ -223,6 +220,10 @@ export default function TaskScreen() {
       {leave.sheet}
     </Screen>
   );
+}
+
+function Passed({ children }: { children: React.ReactNode }) {
+  return <T variant="small" color="sindoor" testID="task-due-passed">{children}</T>;
 }
 
 const styles = StyleSheet.create({

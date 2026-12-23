@@ -29,11 +29,11 @@ export default function MoneyMap() {
       ) : (
         <>
           <Card style={styles.summary}>
-            <T variant="heading">{map.entries.length} accounts and policies</T>
+            <T variant="heading">{map.entries.length} {map.entries.length === 1 ? 'account or policy' : 'accounts and policies'}</T>
             <T variant="body" color={map.withoutNominee ? 'haldi' : 'accent'}>
               {map.withoutNominee
                 ? `${map.withoutNominee} without a nominee. Families often learn what existed only after a death; a nominee makes the claim simple.`
-                : 'Every one has a nominee. Well done.'}
+                : `${map.entries.length === 1 ? 'It' : 'Every one'} has a nominee. Well done.`}
             </T>
           </Card>
           {[...groups.entries()].map(([owner, entries]) => (

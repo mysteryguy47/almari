@@ -6,7 +6,7 @@ import { Avatar } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { Card, Row, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
-import { ageFrom } from '@/domain/dates';
+import { ageFrom, ageWords } from '@/domain/dates';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
 import { setupIsOver } from '@/sync/account';
@@ -51,7 +51,7 @@ export default function AddMembers() {
               <Row
                 key={m.id}
                 title={m.fullName}
-                subtitle={[m.relation, age ? `${age.years}${age.approximate ? '+' : ''} yrs` : null, m.kind === 'account' ? inviteLine(m, family.storage === 'local') : 'Profile only'].filter(Boolean).join(' · ')}
+                subtitle={[m.relation, age ? ageWords(age, { short: true, mark: '+' }) : null, m.kind === 'account' ? inviteLine(m, family.storage === 'local') : 'Profile only'].filter(Boolean).join(' · ')}
                 left={<Avatar member={m} size={40} />}
                 divider={i > 0}
                 onPress={() => router.push(`/member/${m.id}`)}

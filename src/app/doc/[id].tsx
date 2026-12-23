@@ -17,7 +17,7 @@ import { Sheet } from '@/components/Sheet';
 import { SlideToConfirm } from '@/components/SlideToConfirm';
 import { T } from '@/components/Text';
 import { canSee, displayName, findMember } from '@/domain/access';
-import { daysUntil, formatDate, relativeDays } from '@/domain/dates';
+import { daysUntil, formatDate, formatMoment, relativeDays } from '@/domain/dates';
 import { eAadhaarPasswordGuess } from '@/domain/family-rules';
 import { maskAadhaar, maskTail } from '@/domain/money';
 import { buildDocumentPdf } from '@/lib/pdf-lazy';
@@ -321,7 +321,7 @@ export default function DocumentView() {
           <Detail label="Original kept at" value={doc.original || 'Not noted yet. Add it, future you will thank you.'} />
           {doc.description ? <Detail label="Note" value={doc.description} /> : null}
           {versions.length > 1 ? <Detail label="Versions" value={versions.map((v) => v.label).join(', ')} /> : null}
-          <Detail label="Added by" value={`${displayName(findMember(family, doc.createdBy))}, ${formatDate(new Date(doc.createdAt).toISOString().slice(0, 10))}`} />
+          <Detail label="Added by" value={`${displayName(findMember(family, doc.createdBy))}, ${formatMoment(doc.createdAt)}`} />
         </Card>
       </Section>
 
@@ -397,7 +397,7 @@ export default function DocumentView() {
         )}
       </Sheet>
 
-      <Sheet visible={!!menu} onClose={closeMenu} title={menu?.label} subtitle={menu ? `${versionFiles(doc, menu.id).length} ${versionFiles(doc, menu.id).length === 1 ? 'page' : 'pages'} · added ${formatDate(new Date(menu.addedAt).toISOString().slice(0, 10))}` : undefined} testID="version-menu">
+      <Sheet visible={!!menu} onClose={closeMenu} title={menu?.label} subtitle={menu ? `${versionFiles(doc, menu.id).length} ${versionFiles(doc, menu.id).length === 1 ? 'page' : 'pages'} · added ${formatMoment(menu.addedAt)}` : undefined} testID="version-menu">
         {menu && rename !== undefined ? (
           <View>
             <TextField label="Name this version" value={rename} onChangeText={setRename} max={40} testID="version-rename" />
@@ -408,7 +408,7 @@ export default function DocumentView() {
           </View>
         ) : menu && confirmRemove ? (
           <View style={styles.gapSm}>
-            <T variant="body" color="ink2">The {menu.label.toLowerCase()} version and its {versionFiles(doc, menu.id).length} pages leave the almari for everyone. The other versions stay.</T>
+            <T variant="body" color="ink2">The {menu.label.toLowerCase()} version and its {versionFiles(doc, menu.id).length === 1 ? 'page' : `${versionFiles(doc, menu.id).length} pages`} leave the almari for everyone. The other versions stay.</T>
             <SlideToConfirm label="Slide to remove" tone="sindoor" onConfirm={() => {
               removeDocVersion(doc.id, menu.id);
               toast(`Removed the ${menu.label.toLowerCase()} version`);

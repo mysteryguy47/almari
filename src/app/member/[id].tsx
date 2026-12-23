@@ -12,7 +12,7 @@ import { countFilled, More, MoreGroup } from '@/components/More';
 import { Sheet } from '@/components/Sheet';
 import { SlideToConfirm } from '@/components/SlideToConfirm';
 import { T } from '@/components/Text';
-import { ageFrom } from '@/domain/dates';
+import { ageFrom, ageWords } from '@/domain/dates';
 import { checkRemoval, isAccountGone } from '@/domain/family-rules';
 import { ID_KINDS, ID_LABELS, type Gender, type IdKind, type MemberKind } from '@/domain/types';
 import { checkAadhaar, checkDrivingLicence, checkEmail, checkPan, checkPassport, checkPersonName, checkPhone, checkVoterId, OK, type Check } from '@/domain/validation';
@@ -180,7 +180,7 @@ export default function MemberScreen() {
             onToggle={setMoreOpen}
             testID="member-more"
           >
-            <DateField label="Date of birth" value={dob} onChange={setDob} allowYearOnly past half={halfDob} onHalf={setHalfDob} helper={age ? `${age.years}${age.approximate ? ' (approx.)' : ''} years old` : 'Only the year is fine. Used for age-based reminders.'} testID="member-dob" />
+            <DateField label="Date of birth" value={dob} onChange={setDob} allowYearOnly past half={halfDob} onHalf={setHalfDob} helper={age ? `${ageWords(age, { mark: ' (approx.)' })} old` : 'Only the year is fine. Used for age-based reminders.'} testID="member-dob" />
             <MoreGroup title="Gender">
               <ChipChoice options={GENDERS} value={gender} onChange={setGender} />
             </MoreGroup>

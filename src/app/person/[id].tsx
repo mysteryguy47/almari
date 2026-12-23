@@ -11,7 +11,7 @@ import { BankMark, DocMark } from '@/components/Marks';
 import { ValueRow } from '@/components/Secret';
 import { T } from '@/components/Text';
 import { displayName, findMember, visibleTo } from '@/domain/access';
-import { ageFrom, formatDate } from '@/domain/dates';
+import { ageFrom, ageWords, formatDate } from '@/domain/dates';
 import { eAadhaarPasswordGuess } from '@/domain/family-rules';
 import { ACCOUNT_TYPE_LABELS, CARD_TYPE_LABELS, listNumber, maskAadhaar, maskTail } from '@/domain/money';
 import { getCategory, getTemplate, templateForIdKind } from '@/domain/templates';
@@ -64,7 +64,7 @@ export default function Person() {
   const missing = ID_KINDS.filter((k) => !numbers[k]);
   const facts = [
     member.relation && member.relation !== member.fullName ? member.relation : null,
-    age ? `${age.years}${age.approximate ? ' (approx.)' : ''} years` : null,
+    age ? ageWords(age, { mark: ' (approx.)' }) : null,
     member.dob && !age?.approximate ? `born ${formatDate(member.dob)}` : null,
     member.bloodGroup ? `blood ${member.bloodGroup}` : null,
   ].filter(Boolean);

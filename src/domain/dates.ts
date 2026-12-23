@@ -166,6 +166,12 @@ export function ageFrom(dob: string | undefined, now: Date = new Date()): { year
   return years >= 0 ? { years, approximate: true } : null;
 }
 
+/** An age in words: "82 years", "1 year", "under 1 year"; `short` gives "82 yrs". `mark` follows the number when only the birth year is known. */
+export function ageWords({ years, approximate }: { years: number; approximate: boolean }, { short = false, mark = '' }: { short?: boolean; mark?: string } = {}): string {
+  const unit = `${short ? 'yr' : 'year'}${years > 1 ? 's' : ''}`;
+  return years < 1 ? `under 1 ${unit}` : `${years}${approximate ? mark : ''} ${unit}`;
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** "10 Nov 2026"; "1944 (approx.)" for year-only values. */
@@ -175,6 +181,19 @@ export function formatDate(iso: string | undefined): string {
   if (ymd) return `${ymd.d} ${MONTHS[ymd.m - 1]} ${ymd.y}`;
   if (/^\d{4}$/.test(iso.trim())) return `${iso.trim()} (approx.)`;
   return iso;
+}
+
+/**
+ * The day a moment (epoch ms) fell on, by this phone's own calendar. Not from toISOString(), which gives the
+ * day in London: a paper added in India before 5:30 in the morning showed the day before (23 Dec 2026).
+ */
+export function formatMoment(ms: number): string {
+  return formatDate(todayISO(new Date(ms)));
+}
+
+/** How many days ago a moment was, by the calendar: 11 at night yesterday is one day ago at any hour today. */
+export function daysSince(ms: number, now: Date = new Date()): number {
+  return daysBetween(ymdFromDate(new Date(ms)), ymdFromDate(now));
 }
 
 /** "12 Dec" — the short form used on rubber-stamp labels. */

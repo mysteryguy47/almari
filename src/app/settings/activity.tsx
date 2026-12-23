@@ -4,6 +4,7 @@ import { Avatar } from '@/components/Bits';
 import { Card, EmptyState, Row, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
 import { displayName, findMember } from '@/domain/access';
+import { daysSince, relativeDays } from '@/domain/dates';
 import { useCtx } from '@/store/hooks';
 
 function when(at: number): string {
@@ -12,8 +13,7 @@ function when(at: number): string {
   if (mins < 60) return `${mins} min ago`;
   const hours = Math.round(mins / 60);
   if (hours < 24) return `${hours} h ago`;
-  const days = Math.round(hours / 24);
-  return days === 1 ? 'yesterday' : `${days} days ago`;
+  return relativeDays(-daysSince(at));
 }
 
 /** Who added, changed, shared or deleted what. It records actions, never who looked at what. */

@@ -12,6 +12,7 @@ import { Card, EmptyState, Row, Screen, Section } from '@/components/Layout';
 import { Sheet } from '@/components/Sheet';
 import { SlideToConfirm } from '@/components/SlideToConfirm';
 import { T } from '@/components/Text';
+import { daysSince, relativeDays } from '@/domain/dates';
 import { useAccount } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { listDevices, removeDevice } from '@/sync/actions';
@@ -20,10 +21,8 @@ import { space } from '@/theme/tokens';
 type Device = Awaited<ReturnType<typeof listDevices>>[number];
 
 function seen(iso: string): string {
-  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
-  if (days < 1) return 'Active today';
-  if (days === 1) return 'Last seen yesterday';
-  return `Last seen ${days} days ago`;
+  const days = daysSince(new Date(iso).getTime());
+  return days < 1 ? 'Active today' : `Last seen ${relativeDays(-days)}`;
 }
 
 export default function Devices() {

@@ -8,7 +8,7 @@ import { Card, Screen } from '@/components/Layout';
 import { ValueRow } from '@/components/Secret';
 import { T } from '@/components/Text';
 import { familyRow } from '@/domain/access';
-import { ageFrom, formatDate } from '@/domain/dates';
+import { ageFrom, ageWords, formatDate } from '@/domain/dates';
 import { maskAadhaar } from '@/domain/money';
 import { digitsOnly } from '@/domain/validation';
 import { ensureReauth } from '@/lib/reauth';
@@ -42,7 +42,7 @@ export default function IdSheet() {
                 <View style={styles.flex}>
                   <T variant="bodyStrong">{m.fullName}</T>
                   <T variant="small" color="ink2">
-                    {[m.dob ? formatDate(m.dob) : null, age ? `${age.years} yrs` : null, m.bloodGroup ? `Blood ${m.bloodGroup}` : null].filter(Boolean).join(' · ') || 'No details yet'}
+                    {[m.dob ? formatDate(m.dob) : null, age ? ageWords(age, { short: true }) : null, m.bloodGroup ? `Blood ${m.bloodGroup}` : null].filter(Boolean).join(' · ') || 'No details yet'}
                   </T>
                 </View>
               </View>

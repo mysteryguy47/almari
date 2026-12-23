@@ -1,5 +1,5 @@
 import {
-  addDays, addMonths, ageFrom, nextRepeatDue, rollPickedDate, daysUntil, dueTimeToday, formatDate, formatDateTime, nowLocalISO, parseISODate, readDateBoxes, relativeDays,
+  addDays, addMonths, ageFrom, ageWords, daysSince, daysUntil, dueTimeToday, formatDate, formatDateTime, formatMoment, nextRepeatDue, nowLocalISO, parseISODate, readDateBoxes, relativeDays, rollPickedDate,
 } from '../dates';
 import { NOW } from './factory';
 
@@ -34,6 +34,30 @@ describe('dates', () => {
     expect(daysUntil('2026-11-22', NOW)).toBe(12);
     expect(daysUntil('2026-11-07', NOW)).toBe(-3);
     expect(daysUntil(undefined, NOW)).toBeNull();
+  });
+
+  it('says the day a moment fell on by this phone, not by London (23 Dec 2026)', () => {
+    // Half past midnight and five in the morning are still the day before in London, for a phone in India.
+    expect(formatMoment(new Date(2026, 11, 23, 0, 30).getTime())).toBe('23 Dec 2026');
+    expect(formatMoment(new Date(2026, 11, 23, 5, 0).getTime())).toBe('23 Dec 2026');
+    expect(formatMoment(new Date(2026, 11, 23, 23, 59).getTime())).toBe('23 Dec 2026');
+  });
+
+  it('counts days ago by the calendar, not in blocks of 24 hours', () => {
+    const now = new Date(2026, 11, 23, 3, 25);
+    const ago = (d: number, h: number) => relativeDays(-daysSince(new Date(2026, 11, d, h).getTime(), now));
+    expect(ago(23, 0)).toBe('today');
+    expect(ago(22, 23)).toBe('yesterday');
+    expect(ago(22, 1)).toBe('yesterday');
+    expect(ago(21, 23)).toBe('2 days ago');
+  });
+
+  it('puts an age in words, from a newborn to a grandmother', () => {
+    const exact = (years: number) => ({ years, approximate: false });
+    expect([0, 1, 2, 82].map((y) => ageWords(exact(y)))).toEqual(['under 1 year', '1 year', '2 years', '82 years']);
+    expect([0, 1, 2].map((y) => ageWords(exact(y), { short: true }))).toEqual(['under 1 yr', '1 yr', '2 yrs']);
+    expect(ageWords({ years: 82, approximate: true }, { mark: ' (approx.)' })).toBe('82 (approx.) years');
+    expect(ageWords({ years: 82, approximate: true }, { short: true, mark: '+' })).toBe('82+ yrs');
   });
 
   it('formats for people', () => {

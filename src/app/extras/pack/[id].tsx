@@ -62,7 +62,7 @@ export default function PackScreen() {
       // Letters of any script stay in the file name (सरला, not "-").
       const name = `${pack.name}-${displayName(person)}`.replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() + '.pdf';
       setMade({ key, bytes, name, count: docs.length });
-      toast(`${pack.name} PDF ready: ${docs.length} papers`, { tone: 'success' });
+      toast(`${pack.name} PDF ready: ${docs.length} ${docs.length === 1 ? 'paper' : 'papers'}`, { tone: 'success' });
     } catch (e) {
       toast(`Could not make the PDF: ${(e as Error).message}`, { tone: 'warn' });
     } finally {

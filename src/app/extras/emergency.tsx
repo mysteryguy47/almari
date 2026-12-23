@@ -7,7 +7,7 @@ import { Card, Screen } from '@/components/Layout';
 import { ValueRow } from '@/components/Secret';
 import { T } from '@/components/Text';
 import { canSee, displayName, familyRow } from '@/domain/access';
-import { ageFrom } from '@/domain/dates';
+import { ageFrom, ageWords } from '@/domain/dates';
 import { useCtx } from '@/store/hooks';
 import { useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
@@ -37,7 +37,7 @@ export default function Emergency() {
               <Avatar member={m} size={44} />
               <View style={styles.flex}>
                 <T variant="heading">{m.fullName}</T>
-                <T variant="small" color="ink2">{[age ? `${age.years} yrs` : null, m.bloodGroup ? `Blood group ${m.bloodGroup}` : null].filter(Boolean).join(' · ')}</T>
+                <T variant="small" color="ink2">{[age ? ageWords(age, { short: true }) : null, m.bloodGroup ? `Blood group ${m.bloodGroup}` : null].filter(Boolean).join(' · ')}</T>
               </View>
             </View>
             {empty ? (
