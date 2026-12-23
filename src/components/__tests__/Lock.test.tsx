@@ -8,21 +8,24 @@ import { join } from 'node:path';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
-import { useUi } from '@/store/ui-store';
+import { toast, useUi } from '@/store/ui-store';
 
 import { Cropper } from '../Cropper';
 import { lockIfAwayLong } from '../Security';
 import { Sheet } from '../Sheet';
+import { ToastHost } from '../Toast';
 import { VehicleSheet } from '../VehicleSheet';
 
 let mockAway = 0;
+let mockReset: { verified: boolean } | undefined;
+let mockPath = '/';
 const mockSave = jest.fn((_: object) => 'v1');
 jest.mock('@/lib/away', () => ({ timeAway: () => mockAway, onBack: () => () => undefined }));
 jest.mock('@/store/hooks', () => {
   const { useUi: ui } = jest.requireActual<typeof import('@/store/ui-store')>('@/store/ui-store');
   return { useAppLockShowing: () => ui((s) => s.locked) };
 });
-jest.mock('@/store/app-store', () => ({ activePinReset: () => undefined, useApp: (pick: (s: object) => unknown) => pick({ saveVehicle: (v: object) => mockSave(v) }) }));
+jest.mock('@/store/app-store', () => ({ activePinReset: () => mockReset, useApp: (pick: (s: object) => unknown) => pick({ device: {}, saveVehicle: (v: object) => mockSave(v) }) }));
 jest.mock('@/store/vault', () => ({ VAULT_LOCK: false }));
 jest.mock('@/store/persist-storage', () => ({}));
 jest.mock('@/sync/account', () => ({}));
@@ -30,7 +33,7 @@ jest.mock('@/lib/crypto', () => ({}));
 jest.mock('@/lib/crop', () => ({}));
 jest.mock('@/lib/image-ops', () => ({ imageSize: async () => ({ width: 800, height: 500 }) }));
 jest.mock('@/lib/device', () => ({ haptic: { tap: jest.fn(), success: jest.fn() } }));
-jest.mock('expo-router', () => ({}));
+jest.mock('expo-router', () => ({ usePathname: () => mockPath }));
 jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 jest.mock('react-native-worklets', () => ({ scheduleOnRN: (f: (...a: unknown[]) => void, ...a: unknown[]) => f(...a) }));
@@ -40,7 +43,8 @@ jest.mock('react-native-gesture-handler', () => {
 });
 jest.mock('react-native-reanimated', () => {
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
-  return { __esModule: true, default: { View }, useAnimatedStyle: () => ({}), useReducedMotion: () => false, useSharedValue: (v: unknown) => ({ get: () => v, set: () => undefined }), withSpring: () => 0, withTiming: () => 0 };
+  const fade: object = { springify: () => fade, damping: () => fade, duration: () => fade };
+  return { __esModule: true, default: { View }, FadeInDown: fade, FadeOutDown: fade, useAnimatedStyle: () => ({}), useReducedMotion: () => false, useSharedValue: (v: unknown) => ({ get: () => v, set: () => undefined }), withSpring: () => 0, withTiming: () => 0 };
 });
 jest.mock('@/theme/ThemeProvider', () => {
   const { light } = jest.requireActual<typeof import('@/theme/tokens')>('@/theme/tokens');
@@ -64,6 +68,39 @@ it('draws no sheet while Almari is locked, and the same one again after the PIN'
   expect(screen.queryByText('All 2 pages, one PDF')).toBeNull();
   await unlock();
   expect(screen.getByText('All 2 pages, one PDF')).toBeOnTheScreen();
+});
+
+it('a message of the sync waits behind the PIN screen, then has its whole time', async () => {
+  jest.useFakeTimers();
+  try {
+    await render(<ToastHost />);
+    await lock();
+    await act(async () => toast('“PAN of Ayush” was deleted on one phone and changed on another, so it was kept.'));
+    expect(screen.queryByText(/PAN of Ayush/)).toBeNull();
+    await act(async () => jest.advanceTimersByTime(60_000));
+    await unlock();
+    expect(screen.getByText(/PAN of Ayush/)).toBeOnTheScreen();
+    await act(async () => jest.advanceTimersByTime(3_400));
+    expect(screen.getByText(/PAN of Ayush/)).toBeOnTheScreen();
+    await act(async () => jest.advanceTimersByTime(200));
+    expect(screen.queryByText(/PAN of Ayush/)).toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('on the sign-in page of a PIN reset, which stands in front of the PIN screen, messages show', async () => {
+  mockReset = { verified: false };
+  mockPath = '/auth/sign-in';
+  try {
+    await render(<ToastHost />);
+    await lock();
+    await act(async () => toast('Sent again'));
+    expect(screen.getByText('Sent again')).toBeOnTheScreen();
+  } finally {
+    mockReset = undefined;
+    mockPath = '/';
+  }
 });
 
 it('nor the photo being cropped', async () => {

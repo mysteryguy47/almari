@@ -5,6 +5,8 @@
  * React Native's AppState and the phone's date and time, and Almari opened without its PIN after the clock
  * was set back, after Android had thrown the page away meanwhile (nothing here heard of the return), and
  * now and then on a phone too busy to say at once that Almari was left (23 December 2026).
+ * After a long time away the phone also keeps Almari blank until what is to be seen now is drawn: its first
+ * picture was the old page, or the sheet that was open, before the PIN screen came.
  * A browser says so the moment it happens, and a page it threw away asks for the PIN when it loads again.
  */
 import { NativeModule, requireOptionalNativeModule } from 'expo';
@@ -15,9 +17,14 @@ import { moment, msSince } from './steady-clock';
 
 declare class AlmariClock extends NativeModule<{ onBack: () => void }> {
   takeAway(): number;
+  hideAfter(ms: number | null): void;
+  show(): void;
 }
 
 const native = requireOptionalNativeModule<AlmariClock>('AlmariClock');
+
+/** How many pages listen: Android may be building a new one while the old one goes. */
+let listening = 0;
 
 /** The longest time away that nobody was told of yet, in milliseconds; 0 when there was none. */
 export function timeAway(): number {
@@ -27,16 +34,29 @@ export function timeAway(): number {
 /**
  * Calls `told` with the milliseconds each time Almari is back. A time away that ended before anyone
  * listened (the page was not there) is told at once. Returns how to stop.
+ * On Android, back after more than `hideAfterMs`, nothing of Almari is seen before `told` has done its work
+ * and the page is drawn with it.
  */
-export function onBack(told: (awayMs: number) => void): () => void {
+export function onBack(told: (awayMs: number) => void, hideAfterMs: number): () => void {
   if (!native) return watchAppState(told);
   const tell = () => {
-    const ms = timeAway();
-    if (ms > 0) told(ms);
+    try {
+      const ms = timeAway();
+      if (ms > 0) told(ms);
+    } finally {
+      // After React has handed the new page over.
+      requestAnimationFrame(() => native.show());
+    }
   };
   const sub = native.addListener('onBack', tell);
+  listening += 1;
+  native.hideAfter(hideAfterMs);
   tell();
-  return () => sub.remove();
+  return () => {
+    listening -= 1;
+    if (!listening) native.hideAfter(null);
+    sub.remove();
+  };
 }
 
 function watchAppState(told: (awayMs: number) => void): () => void {

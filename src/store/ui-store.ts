@@ -146,8 +146,7 @@ export const useUi = create<UiState>()((set) => ({
     set((s) => {
       // "Is it you?" was open: that is a no. Whoever unlocks Almari asks for the secret again.
       s.reauth?.resolve(false);
-      // A message still up ("Deleted. Undo") would stay in front of the PIN screen.
-      return { locked: true, provedAt: undefined, reauth: undefined, toast: undefined };
+      return { locked: true, provedAt: undefined, reauth: undefined };
     }),
   unlock: () => set({ locked: false, provedAt: moment() }),
   showToast: (text, opts) => set({ toast: { id: ++toastId, text, tone: opts?.tone ?? 'info', action: opts?.action } }),

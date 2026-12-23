@@ -148,6 +148,14 @@ function useResetPending(): boolean {
  */
 const isAuthRoute = (name: string) => name === 'auth' || name.startsWith('auth/') || name.startsWith('/auth');
 
+/** Whether the PIN screen is in front of everything. While a PIN reset waits for the sign-in, it steps aside for the sign-in pages. */
+export function useLockInFront(): boolean {
+  const showing = useAppLockShowing();
+  const resetPending = useResetPending();
+  const pathname = usePathname();
+  return showing && !(resetPending && isAuthRoute(pathname));
+}
+
 /**
  * Wraps every screen of the app. On the web, while the app is locked, a
  * screen draws nothing at all: the family's papers are not on the page to
@@ -172,11 +180,7 @@ export function LockGate({ routeName, children }: { routeName: string; children:
  * at start and could be typed into), and any field that had the keyboard loses it.
  */
 export function BehindLock({ children }: { children: ReactNode }) {
-  const showing = useAppLockShowing();
-  const resetPending = useResetPending();
-  const pathname = usePathname();
-  // While a PIN reset waits for the sign-in, the lock steps aside for the sign-in pages (AppLock below).
-  const hidden = showing && !(resetPending && isAuthRoute(pathname));
+  const hidden = useLockInFront();
   useEffect(() => {
     if (!hidden) return;
     // React Native for the web has no TextInput.State: there the browser knows what has focus.
@@ -220,21 +224,18 @@ type Pane = 'pin' | 'forgot' | 'sign-in' | 'words' | 'erase';
 
 /** Covers the app until the PIN or fingerprint; locks again after a minute away. */
 export function AppLock() {
-  const showing = useAppLockShowing();
+  const inFront = useLockInFront();
   const resetPending = useResetPending();
   const resetVerified = useApp((s) => !!activePinReset(s.device)?.verified);
-  const pathname = usePathname();
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const fades = useFades();
   const [pane, setPane] = useState<Pane>(resetPending ? 'sign-in' : 'pin');
   const [wordsOk, setWordsOk] = useState(false);
 
-  useEffect(() => onBack(lockAfter), []);
+  useEffect(() => onBack(lockAfter, LOCK_AFTER_AWAY_MS), []);
 
-  if (!showing) return null;
-  // The sign-in pages step in front while a PIN reset waits for the sign-in.
-  if (resetPending && isAuthRoute(pathname)) return null;
+  if (!inFront) return null;
 
   const body = resetVerified || wordsOk
     ? <NewPinPane />

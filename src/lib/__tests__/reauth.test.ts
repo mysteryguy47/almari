@@ -53,10 +53,3 @@ it('locking answers an open question with no', async () => {
   useUi.getState().unlock();
   expect(asked()).toBeUndefined();
 });
-
-it('locking takes a message away that is still up', () => {
-  useUi.getState().unlock();
-  useUi.getState().showToast('PAN card deleted', { action: { label: 'Undo', onPress: () => undefined } });
-  useUi.getState().lock();
-  expect(useUi.getState().toast).toBeUndefined();
-});

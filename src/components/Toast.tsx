@@ -9,23 +9,28 @@ import { MAX_WIDTH, radius, space } from '@/theme/tokens';
 import { useFades } from '@/lib/motion';
 
 import { Icon } from './Icon';
+import { useLockInFront } from './Security';
 import { T } from './Text';
 
-/** One toast at a time, above the tab bar; Undo where it helps. */
+/**
+ * One toast at a time, above the tab bar; Undo where it helps. Behind the PIN screen it waits, and has its
+ * whole time after it: a sync that ends while Almari is locked may name a paper or the family (23 Dec 2026).
+ */
 export function ToastHost() {
   const toastState = useUi((s) => s.toast);
   const hide = useUi((s) => s.hideToast);
   const { palette, scheme } = useTheme();
   const insets = useSafeAreaInsets();
   const fades = useFades();
+  const waiting = useLockInFront();
 
   useEffect(() => {
-    if (!toastState) return;
+    if (!toastState || waiting) return;
     const timer = setTimeout(() => hide(toastState.id), toastState.action ? 6000 : 3500);
     return () => clearTimeout(timer);
-  }, [toastState, hide]);
+  }, [toastState, waiting, hide]);
 
-  if (!toastState) return null;
+  if (!toastState || waiting) return null;
   const bg = scheme === 'dark' ? palette.surfaceAlt : palette.ink;
   const fg = scheme === 'dark' ? palette.ink : palette.surface;
   return (
