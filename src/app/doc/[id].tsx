@@ -9,6 +9,7 @@ import { Button, ButtonRow } from '@/components/Button';
 import { DocThumb, useFileUrl } from '@/components/DocThumb';
 import { TextField, ToggleRow } from '@/components/Fields';
 import { Icon } from '@/components/Icon';
+import { restoredBy } from '@/components/ItemBits';
 import { Card, EmptyState, goBack, Row, Screen, Section } from '@/components/Layout';
 import { PaperMark } from '@/components/ItemMark';
 import { BankMark, DocMark, NumberPlate } from '@/components/Marks';
@@ -346,7 +347,7 @@ export default function DocumentView() {
 
       <Button label="Delete" icon="Trash" variant="danger" onPress={() => setConfirmDelete(true)} testID="doc-delete" />
 
-      <Sheet visible={confirmDelete} onClose={() => setConfirmDelete(false)} title={`Delete ${doc.title}?`} subtitle={`${versions.length > 1 ? `All ${versions.length} versions go with it. ` : ''}It stays in Recently deleted for 30 days, and anyone in the family can restore it.`}>
+      <Sheet visible={confirmDelete} onClose={() => setConfirmDelete(false)} title={`Delete ${doc.title}?`} subtitle={`${versions.length > 1 ? `All ${versions.length} versions go with it. ` : ''}It stays in Recently deleted for 30 days. ${restoredBy(family, doc)}`}>
         <SlideToConfirm label="Slide to delete" tone="sindoor" onConfirm={remove} testID="slide-delete" />
       </Sheet>
 

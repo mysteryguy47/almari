@@ -5,7 +5,8 @@
  * 1. Deleted items are hidden (they live in Recently deleted).
  * 2. "Only me" items are visible only to the member who saved them.
  * 3. Common items (no owner) are visible to everyone.
- * 4. A profile-only member's items are visible to the whole family that manages them.
+ * 4. What belongs to someone who is not in Almari themselves (a child, an elder), or not yet
+ *    (invited, not joined), is visible to the whole family, who keep it for them.
  * 5. Otherwise, personal items follow the family setting: shared with everyone,
  *    or visible only to their owner.
  */
@@ -16,6 +17,13 @@ export function findMember(family: Family, id: ID | undefined): Member | undefin
   return id ? family.members.find((m) => m.id === id) : undefined;
 }
 
+/**
+ * Someone invited who has not joined is no different from a profile: nobody but the family can open
+ * their papers. They used to be hidden at once in a family that keeps personal papers private, so from
+ * the moment Dadi's profile was claimed until she joined, nobody at all could see them (23 Dec 2026).
+ */
+const keptByFamily = (owner: Member) => owner.kind === 'profile' || owner.status === 'invited';
+
 export function canSee(family: Family, viewerId: ID, item: Ownable): boolean {
   if (item.deletedAt) return false;
   if (item.onlyMe) return item.createdBy === viewerId;
@@ -23,15 +31,16 @@ export function canSee(family: Family, viewerId: ID, item: Ownable): boolean {
   if (item.ownerId === viewerId) return true;
   const owner = findMember(family, item.ownerId);
   if (!owner) return true; // orphaned items stay visible rather than vanish
-  if (owner.kind === 'profile') return true;
+  if (keptByFamily(owner)) return true;
   return family.personalSharing === 'family';
 }
 
 /**
- * Seen by everyone in the family: not "Only me", and not a personal item that the family setting
- * keeps to its owner. Anything else must not be named where the whole family reads, such as Activity.
+ * Seen by everyone in the family, and still so when someone invited joins: not "Only me", and not a
+ * personal item that the family setting keeps to its owner. Anything else must not be named where the
+ * whole family reads, such as Activity or the profile: what is written there stays.
  */
-export function seenByWholeFamily(family: Family, item: Ownable): boolean {
+export function seenByWholeFamily(family: Family, item: Pick<Ownable, 'ownerId' | 'onlyMe'>): boolean {
   if (item.onlyMe) return false;
   if (!item.ownerId) return true;
   const owner = findMember(family, item.ownerId);
@@ -45,6 +54,33 @@ export function visibleTo<T extends Ownable>(family: Family, viewerId: ID, items
 
 /** Who may edit or delete: anyone who can see it (there is no admin). */
 export const canEdit = canSee;
+
+/** Who finds it in Recently deleted and can bring it back: whoever could see it before it was deleted. */
+export function canRestore(family: Family, viewerId: ID, item: Ownable): boolean {
+  return canSee(family, viewerId, { ...item, deletedAt: undefined });
+}
+
+/** Seen by someone who neither saved nor owns it, so by the whole family (deleted or not). */
+export function seenByOthers(family: Family, item: Ownable): boolean {
+  return canRestore(family, '', item);
+}
+
+/**
+ * The member whose own items the viewer cannot see: another adult who has joined, in a family that
+ * keeps personal papers private. What is saved for them is theirs alone from then on, and what they
+ * already have is not known here, so it must not be called missing (23 Dec 2026).
+ */
+export function keepsToThemselves(family: Family, viewerId: ID, memberId: ID | undefined): Member | undefined {
+  const member = findMember(family, memberId);
+  const theirs = { ownerId: memberId, onlyMe: false } as Ownable;
+  return member && !canSee(family, viewerId, theirs) ? member : undefined;
+}
+
+/** Someone invited, in a family that keeps personal papers private: the family keeps their papers until they join, then only they see them. */
+export function theirsOnceJoined(family: Family, memberId: ID | undefined): Member | undefined {
+  const member = findMember(family, memberId);
+  return member?.status === 'invited' && family.personalSharing === 'private' ? member : undefined;
+}
 
 /** Account members who have joined and are alive: the people who open the app. */
 export function activeAccountMembers(family: Family): Member[] {

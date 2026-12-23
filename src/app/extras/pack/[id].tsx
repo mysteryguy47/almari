@@ -8,7 +8,7 @@ import { Icon } from '@/components/Icon';
 import { Card, Row, Screen, Section } from '@/components/Layout';
 import { MemberPicker } from '@/components/MemberPicker';
 import { T } from '@/components/Text';
-import { displayName, findMember } from '@/domain/access';
+import { displayName, findMember, keepsToThemselves } from '@/domain/access';
 import { listNumber } from '@/domain/money';
 import { evaluatePack, getPack, packDocuments } from '@/domain/packs';
 import { buildPackPdf } from '@/lib/pdf-lazy';
@@ -37,6 +37,7 @@ export default function PackScreen() {
   const person = findMember(family, personId);
   const people = family.members.filter((m) => m.status !== 'memorial' && !m.isPet);
   const docs = packDocuments(evaluation.results);
+  const theirsAlone = evaluation.results.some((r) => r.hidden) ? keepsToThemselves(family, ctx.viewerId, personId) : undefined;
 
   // A paper added from this list, or changed since, is not in the PDF made before it: make it again.
   const key = [personId, ...docs.map((d) => `${d.id} ${d.updatedAt}`)].join();
@@ -56,7 +57,7 @@ export default function PackScreen() {
         person: person?.fullName ?? '',
         familyName: family.name,
         generatedOn: todayLabel(),
-        checklist: evaluation.results.map((r) => ({ label: r.item.label, done: r.docs.length > 0, optional: r.item.optional })),
+        checklist: evaluation.results.map((r) => ({ label: r.item.label, done: r.docs.length > 0, optional: r.item.optional, hidden: r.hidden })),
         docs: await Promise.all(docs.map(async (d) => ({ title: d.title, number: listNumber(d.templateId, d.number), sources: await docToPdfSources(d) }))),
       }, pdfFonts);
       // Letters of any script stay in the file name (सरला, not "-").
@@ -81,7 +82,9 @@ export default function PackScreen() {
       <View style={styles.head}>
         <IconTile icon={pack.icon} tint="inland" size={52} />
         <T variant="body" color="ink2" style={styles.flex}>
-          {evaluation.missingRequired === 0 ? 'Everything needed is here.' : `${evaluation.missingRequired} needed ${evaluation.missingRequired === 1 ? 'paper is' : 'papers are'} missing.`}
+          {theirsAlone
+            ? `${displayName(theirsAlone)}’s personal papers are private in this family, so they are not shown here. ${displayName(theirsAlone)} can make this PDF on their own device.`
+            : evaluation.missingRequired === 0 ? 'Everything needed is here.' : `${evaluation.missingRequired} needed ${evaluation.missingRequired === 1 ? 'paper is' : 'papers are'} missing.`}
         </T>
       </View>
       <Section title="For whom">
@@ -96,9 +99,9 @@ export default function PackScreen() {
                 key={r.item.label}
                 testID={`pack-item-${i}`}
                 title={r.item.label}
-                subtitle={doc ? doc.title : r.item.optional ? 'Optional, not added' : 'Missing. Tap to add'}
-                icon={doc ? 'CircleCheck' : r.item.optional ? 'Info' : 'Plus'}
-                tint={doc ? 'almari' : r.item.optional ? 'stamp' : 'haldi'}
+                subtitle={doc ? doc.title : r.hidden ? 'Private, or not added yet' : r.item.optional ? 'Optional, not added' : 'Missing. Tap to add'}
+                icon={doc ? 'CircleCheck' : r.hidden ? 'Lock' : r.item.optional ? 'Info' : 'Plus'}
+                tint={doc ? 'almari' : r.hidden || r.item.optional ? 'stamp' : 'haldi'}
                 divider={i > 0}
                 chevron={!doc}
                 right={doc ? <Icon name="Check" size={20} color="accent" /> : undefined}

@@ -7,9 +7,11 @@ import { Button } from '@/components/Button';
 import { Card, Screen } from '@/components/Layout';
 import { ValueRow } from '@/components/Secret';
 import { T } from '@/components/Text';
-import { familyRow } from '@/domain/access';
+import { displayName, familyRow, keepsToThemselves } from '@/domain/access';
 import { ageFrom, ageWords, formatDate } from '@/domain/dates';
+import { idNumbers } from '@/domain/family-rules';
 import { maskAadhaar } from '@/domain/money';
+import { ID_KINDS } from '@/domain/types';
 import { digitsOnly } from '@/domain/validation';
 import { ensureReauth } from '@/lib/reauth';
 import { useCtx } from '@/store/hooks';
@@ -35,6 +37,9 @@ export default function IdSheet() {
       ) : (
         people.map((m) => {
           const age = ageFrom(m.dob);
+          const ids = idNumbers(ctx.family, ctx.viewerId, m);
+          const aadhaar = ids.aadhaar?.value;
+          const keeps = !ID_KINDS.some((k) => ids[k]) && keepsToThemselves(ctx.family, ctx.viewerId, m.id);
           return (
             <Card key={m.id} style={styles.card}>
               <View style={styles.head}>
@@ -46,11 +51,12 @@ export default function IdSheet() {
                   </T>
                 </View>
               </View>
-              <ValueRow label="Aadhaar" value={m.ids.aadhaar} secret masked={m.ids.aadhaar ? maskAadhaar(m.ids.aadhaar) : undefined} copyValue={m.ids.aadhaar ? digitsOnly(m.ids.aadhaar) : undefined} />
-              <ValueRow label="PAN" value={m.ids.pan} />
-              <ValueRow label="Passport" value={m.ids.passport} />
-              <ValueRow label="Voter ID" value={m.ids.voter} />
-              <ValueRow label="Driving licence" value={m.ids.dl} />
+              <ValueRow label="Aadhaar" value={aadhaar} secret masked={aadhaar ? maskAadhaar(aadhaar) : undefined} copyValue={aadhaar ? digitsOnly(aadhaar) : undefined} />
+              <ValueRow label="PAN" value={ids.pan?.value} />
+              <ValueRow label="Passport" value={ids.passport?.value} />
+              <ValueRow label="Voter ID" value={ids.voter?.value} />
+              <ValueRow label="Driving licence" value={ids.dl?.value} />
+              {keeps ? <T variant="small" color="ink3">{displayName(m)}’s numbers are private in this family.</T> : null}
               <ValueRow label="Mobile" value={m.phone} />
             </Card>
           );

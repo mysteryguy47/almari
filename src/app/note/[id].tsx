@@ -5,11 +5,11 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Stamp } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { TextField } from '@/components/Fields';
-import { DeleteItem, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
+import { DeleteItem, leaveHandedOver, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
 import { Card, Screen } from '@/components/Layout';
 import { useLeaveGuard } from '@/components/LeaveGuard';
 import { T } from '@/components/Text';
-import { canSee } from '@/domain/access';
+import { canSee, keepsToThemselves } from '@/domain/access';
 import { checkRequiredText } from '@/domain/validation';
 import { ensureReauth } from '@/lib/reauth';
 import { useApp } from '@/store/app-store';
@@ -61,6 +61,11 @@ export default function NoteScreen() {
     setTried(true);
     if (check.level === 'error') return toast(check.message ?? 'Something is missing', { tone: 'warn' });
     const saved = saveNote({ id: n?.id, title: title.trim(), body, ownerId, onlyMe: ownerId === viewerId ? onlyMe : false });
+    const to = keepsToThemselves(family, viewerId, ownerId);
+    if (to) {
+      leave.allow();
+      return leaveHandedOver(to);
+    }
     toast('Note saved', { tone: 'success' });
     if (n) setEditing(false);
     else {
@@ -73,7 +78,7 @@ export default function NoteScreen() {
     <Screen title={n ? 'Edit note' : 'New secure note'} footer={<Button label="Save" onPress={save} testID="note-save" />} testID="note-edit">
       <TextField label="Title" value={title} onChangeText={setTitle} required check={check} showCheck={tried} placeholder="Bank locker, SIM PUK codes" testID="note-title" />
       <TextField label="Note" value={body} onChangeText={setBody} multiline max={2000} placeholder="Locker 214 at SBI. Key in Mummy’s almari, red pouch." testID="note-body" />
-      <OwnerPicker family={family} value={ownerId} onChange={setOwnerId} allowFamily title="Whose is it?" />
+      <OwnerPicker family={family} viewerId={viewerId} value={ownerId} onChange={setOwnerId} allowFamily title="Whose is it?" />
       <OnlyMeToggle visible={ownerId === viewerId} value={onlyMe} onChange={setOnlyMe} />
       {leave.sheet}
     </Screen>

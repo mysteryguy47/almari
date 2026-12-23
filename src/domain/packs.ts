@@ -3,7 +3,7 @@
  * school admission...) for one person, shows what is missing, and shares the
  * rest as one PDF. The moment of need is when people panic.
  */
-import { canSee } from './access';
+import { canSee, keepsToThemselves } from './access';
 import type { IconName } from './icons';
 import { getTemplate } from './templates';
 import type { DocItem, Family, ID } from './types';
@@ -105,18 +105,21 @@ export function getPack(id: string): Pack | undefined {
 export interface PackResult {
   item: PackItem;
   docs: DocItem[];
+  /** The person keeps their own papers to themselves: it may well be saved, so it is not called missing. */
+  hidden: boolean;
 }
 
 /** For one person: which papers fill each item (newest first), using only what the viewer can see. */
 export function evaluatePack(pack: Pack, family: Family, viewerId: ID, personId: ID): { results: PackResult[]; missingRequired: number } {
+  const theirsAlone = !!keepsToThemselves(family, viewerId, personId);
   const results = pack.items.map((item) => {
     const docs = family.documents
       .filter((d) => item.templateIds.includes(d.templateId) && canSee(family, viewerId, d))
       .filter((d) => (item.from === 'person' ? d.ownerId === personId : item.from === 'family' ? !d.ownerId : d.ownerId === personId || !d.ownerId))
       .sort((a, b) => b.updatedAt - a.updatedAt);
-    return { item, docs: docs.slice(0, 2) };
+    return { item, docs: docs.slice(0, 2), hidden: theirsAlone && item.from !== 'family' && docs.length === 0 };
   });
-  return { results, missingRequired: results.filter((r) => !r.item.optional && r.docs.length === 0).length };
+  return { results, missingRequired: results.filter((r) => !r.item.optional && !r.hidden && r.docs.length === 0).length };
 }
 
 /** The documents to put in the PDF, in pack order, without duplicates. */

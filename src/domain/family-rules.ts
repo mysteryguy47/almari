@@ -3,12 +3,12 @@
  * safeguards for removing someone, sign-in lockouts, readiness, and the
  * small helpers that keep a profile's ID numbers and its documents in step.
  */
-import { activeAccountMembers, canSee, findMember } from './access';
+import { activeAccountMembers, canSee, findMember, keepsToThemselves, seenByOthers } from './access';
 import { ageFrom, parseDob } from './dates';
 import { graphemes, hasLetter } from './graphemes';
-import { TEMPLATES } from './templates';
+import { getTemplate, TEMPLATES } from './templates';
 import { compactUpper, digitsOnly, formatAadhaar } from './validation';
-import type { Account, Family, ID, IdKind, Member } from './types';
+import { ID_KINDS, type Account, type Family, type ID, type IdKind, type Member } from './types';
 
 // ---------------------------------------------------------------- families per person
 
@@ -238,6 +238,32 @@ export function carryPinWait(failures: number, wait: PinWait | undefined, readin
 
 // ---------------------------------------------------------------- profile numbers
 
+export interface KnownId {
+  value: string;
+  /** From a paper that nobody else in the family can see. */
+  onlyYou: boolean;
+}
+
+/**
+ * A person's ID numbers as the viewer may know them: from the profile, which the whole family reads,
+ * or else from a paper of theirs that the viewer can see. A private paper's number is never on the
+ * profile, so in a family that keeps personal papers private your own page said "Not saved yet: PAN"
+ * right above your PAN card, and the ID sheet left it out (23 Dec 2026).
+ */
+export function idNumbers(family: Family, viewerId: ID, member: Member): Partial<Record<IdKind, KnownId>> {
+  const known: Partial<Record<IdKind, KnownId>> = {};
+  for (const kind of ID_KINDS) {
+    const value = member.ids[kind];
+    if (value) known[kind] = { value, onlyYou: false };
+  }
+  const papers = family.documents.filter((d) => d.ownerId === member.id && d.number && canSee(family, viewerId, d));
+  for (const d of papers.sort((a, b) => b.updatedAt - a.updatedAt)) {
+    const kind = getTemplate(d.templateId).profileId;
+    if (kind && d.number) known[kind] ??= { value: d.number, onlyYou: !seenByOthers(family, d) };
+  }
+  return known;
+}
+
 export function normaliseIdNumber(kind: IdKind, value: string): string {
   if (kind === 'aadhaar') return formatAadhaar(digitsOnly(value));
   return compactUpper(value);
@@ -275,10 +301,7 @@ function hasDoc(family: Family, viewerId: ID, templateIds: string[], ownerId?: I
     (d) => !d.deletedAt && templateIds.includes(d.templateId) && (ownerId === undefined || d.ownerId === ownerId),
   );
   if (docs.some((d) => canSee(family, viewerId, d))) return 'yes';
-  const owner = findMember(family, ownerId);
-  const hiddenFromViewer =
-    owner && owner.id !== viewerId && owner.kind === 'account' && family.personalSharing === 'private';
-  return hiddenFromViewer ? 'hidden' : 'no';
+  return keepsToThemselves(family, viewerId, ownerId) ? 'hidden' : 'no';
 }
 
 function essentialsForMember(member: Member): { templateId: string; label: string }[] {

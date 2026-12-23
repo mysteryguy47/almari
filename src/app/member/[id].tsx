@@ -6,12 +6,14 @@ import { useSaveAnyway } from '@/components/SaveAnyway';
 import { Button } from '@/components/Button';
 import { ChipChoice, DateField, Segmented, TextField, ToggleRow, type HalfDate } from '@/components/Fields';
 import { InviteActions, InviteSheet, inviteMessage } from '@/components/InviteShare';
+import { PrivateNote } from '@/components/ItemBits';
 import { Card, goBack, Screen, Section } from '@/components/Layout';
 import { useLeaveGuard } from '@/components/LeaveGuard';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { Sheet } from '@/components/Sheet';
 import { SlideToConfirm } from '@/components/SlideToConfirm';
 import { T } from '@/components/Text';
+import { displayName } from '@/domain/access';
 import { ageFrom, ageWords } from '@/domain/dates';
 import { checkRemoval, isAccountGone } from '@/domain/family-rules';
 import { ID_KINDS, ID_LABELS, type Gender, type IdKind, type MemberKind } from '@/domain/types';
@@ -69,6 +71,8 @@ export default function MemberScreen() {
   const isPet = kind === 'profile' && petTicked;
   const asksEmail = kind === 'account' || !!m?.email;
   const asksMore = !isPet;
+  // Their own papers are theirs alone, or will be once they join: the numbers on them are kept off this card.
+  const privateNumbers = kind === 'account' && family.personalSharing === 'private';
 
   const age = ageFrom(dob);
   const checks = {
@@ -151,6 +155,9 @@ export default function MemberScreen() {
             onValueChange={(v) => setKind(v ? 'account' : 'profile')}
             testID="member-claim"
           />
+          {privateNumbers ? (
+            <PrivateNote line={`Once ${displayName(m)} joins, only ${displayName(m)} can open ${displayName(m)}’s papers. Until then the whole family can.`} testID="claim-private" />
+          ) : null}
         </Card>
       ) : null}
       {kind === 'profile' && !m ? <ToggleRow title="This is a pet" subtitle="Vaccinations, registration, the vet’s number" value={petTicked} onValueChange={setPetTicked} testID="member-pet" /> : null}
@@ -193,11 +200,14 @@ export default function MemberScreen() {
           </More>
           <More
             title="ID numbers"
-            summary="Aadhaar, PAN, voter ID, licence, passport. They fill in by themselves when the papers are added."
+            summary={`Aadhaar, PAN, voter ID, licence, passport.${privateNumbers ? '' : ' They fill in by themselves when the papers are added.'}`}
             filled={countFilled(...ID_KINDS.map((k) => ids[k]))}
             initiallyOpen={tried && ID_KINDS.some((k) => ID_CHECKS[k](ids[k] ?? '').level === 'error')}
             testID="member-ids"
           >
+            {privateNumbers ? (
+              <T variant="small" color="ink2" testID="ids-read-by-all">The whole family can read what is typed here. The number on a private paper is not copied here: only its owner sees it.</T>
+            ) : null}
             {ID_KINDS.map((k) => (
               <TextField
                 key={k}

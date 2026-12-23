@@ -6,16 +6,17 @@ import { Avatar, Stamp } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { DocThumb } from '@/components/DocThumb';
 import { Icon } from '@/components/Icon';
+import { PrivateNote } from '@/components/ItemBits';
 import { Card, Row, Screen, Section } from '@/components/Layout';
 import { BankMark, DocMark } from '@/components/Marks';
 import { ValueRow } from '@/components/Secret';
 import { T } from '@/components/Text';
-import { displayName, findMember, visibleTo } from '@/domain/access';
+import { displayName, findMember, keepsToThemselves, theirsOnceJoined, visibleTo } from '@/domain/access';
 import { ageFrom, ageWords, formatDate } from '@/domain/dates';
-import { eAadhaarPasswordGuess } from '@/domain/family-rules';
+import { eAadhaarPasswordGuess, idNumbers } from '@/domain/family-rules';
 import { ACCOUNT_TYPE_LABELS, CARD_TYPE_LABELS, listNumber, maskAadhaar, maskTail } from '@/domain/money';
 import { getCategory, getTemplate, templateForIdKind } from '@/domain/templates';
-import { ID_KINDS, ID_LABELS, type DocItem, type IdKind } from '@/domain/types';
+import { ID_KINDS, ID_LABELS, type DocItem, type ID, type IdKind } from '@/domain/types';
 import { digitsOnly } from '@/domain/validation';
 import { callNumber } from '@/lib/device';
 import { useCtx } from '@/store/hooks';
@@ -40,28 +41,28 @@ export default function Person() {
       const cat = getTemplate(d.templateId).category;
       groups.set(cat, [...(groups.get(cat) ?? []), d]);
     }
-    const hiddenPapers = member.kind === 'account' && member.id !== viewerId && family.personalSharing === 'private';
     return {
       member,
       groups: [...groups.entries()],
       accounts: visibleTo(family, viewerId, family.bankAccounts).filter((a) => a.ownerId === member.id),
       cards: visibleTo(family, viewerId, family.cards).filter((c) => c.ownerId === member.id),
-      hiddenPapers,
+      hiddenPapers: !!keepsToThemselves(family, viewerId, member.id),
+      numbers: idNumbers(family, viewerId, member),
+      /** Their ID papers saved here, by kind: one may still lack its number. */
+      saved: Object.fromEntries(docs.flatMap((d) => (getTemplate(d.templateId).profileId ? [[getTemplate(d.templateId).profileId, d.id]] : []))) as Partial<Record<IdKind, ID>>,
     };
   }, [ctx, id]);
 
   if (!ctx) return <Redirect href="/" />;
   if (!data) return <Redirect href="/" />;
-  const { member, groups, accounts, cards, hiddenPapers } = data;
+  const { member, groups, accounts, cards, hiddenPapers, numbers, saved } = data;
   const isMe = member.id === ctx.viewerId;
   const age = ageFrom(member.dob);
   const memorial = member.status === 'memorial';
-  const guess = member.ids.aadhaar ? eAadhaarPasswordGuess(member.fullName, member.dob) : null;
-  // An "Only me" paper's number is not on the profile the family reads: show it to its creator here.
-  const privateNumber = (k: IdKind) => ctx.family.documents.find((d) => d.onlyMe && !d.deletedAt && d.createdBy === ctx.viewerId && d.ownerId === member.id && d.number && getTemplate(d.templateId).profileId === k)?.number;
-  const numbers = Object.fromEntries(ID_KINDS.map((k) => [k, member.ids[k] ?? privateNumber(k)])) as Partial<Record<IdKind, string>>;
-  const onlyYou = (k: IdKind) => !member.ids[k] && !!numbers[k];
+  const guess = numbers.aadhaar ? eAadhaarPasswordGuess(member.fullName, member.dob) : null;
+  const aadhaar = numbers.aadhaar?.value;
   const missing = ID_KINDS.filter((k) => !numbers[k]);
+  const later = groups.length ? theirsOnceJoined(ctx.family, member.id) : undefined;
   const facts = [
     member.relation && member.relation !== member.fullName ? member.relation : null,
     age ? ageWords(age, { mark: ' (approx.)' }) : null,
@@ -101,15 +102,15 @@ export default function Person() {
       {!member.isPet ? (
         <Section title="Numbers">
           <Card>
-            {ID_KINDS.filter((k) => numbers[k]).map((k) => (
+            {ID_KINDS.map((k) => (
               <ValueRow
                 key={k}
                 testID={`id-${k}`}
-                label={onlyYou(k) ? `${ID_LABELS[k]} · only you` : ID_LABELS[k]}
-                value={numbers[k]}
+                label={numbers[k]?.onlyYou ? `${ID_LABELS[k]} · only you` : ID_LABELS[k]}
+                value={numbers[k]?.value}
                 secret={k === 'aadhaar'}
-                masked={k === 'aadhaar' ? maskAadhaar(numbers[k] as string) : undefined}
-                copyValue={k === 'aadhaar' ? digitsOnly(numbers[k] as string) : undefined}
+                masked={k === 'aadhaar' && aadhaar ? maskAadhaar(aadhaar) : undefined}
+                copyValue={k === 'aadhaar' && aadhaar ? digitsOnly(aadhaar) : undefined}
                 guard={k === 'aadhaar' ? 'Share Aadhaar only where it is truly needed. Nobody genuine asks for an OTP on a call.' : undefined}
                 mark={<DocMark templateId={templateForIdKind(k).id} size={22} />}
                 large
@@ -117,13 +118,15 @@ export default function Person() {
             ))}
             {missing.length && !memorial ? (
               <View style={styles.missing}>
-                <T variant="small" color="ink2">Not saved yet:</T>
+                <T variant="small" color="ink2">{hiddenPapers ? 'Not shared with the family:' : 'Not saved yet:'}</T>
                 <View style={styles.badges}>
                   {missing.map((k) => (
                     <Pressable
                       key={k}
-                      onPress={() => router.push({ pathname: '/doc/new', params: { template: templateForIdKind(k).id, owner: member.id } })}
+                      // The paper is saved, only its number is not: to that field. It led to "Another Aadhaar", which has none (23 Dec 2026).
+                      onPress={() => router.push({ pathname: '/doc/new', params: saved[k] ? { id: saved[k], field: 'number' } : { template: templateForIdKind(k).id, owner: member.id } })}
                       accessibilityRole="button"
+                      testID={`add-id-${k}`}
                       accessibilityLabel={`Add ${ID_LABELS[k]}`}
                       style={[styles.add, { borderColor: palette.accent }]}
                     >
@@ -175,6 +178,7 @@ export default function Person() {
             </Card>
           ))
         )}
+        {later ? <PrivateNote line={`Once ${displayName(member)} joins, only ${displayName(member)} can open these.`} testID="theirs-later" /> : null}
         {!memorial ? (
           <Button label={`Add a paper for ${isMe ? 'you' : displayName(member)}`} variant="secondary" icon="Plus" onPress={() => router.push({ pathname: '/doc/new', params: { owner: member.id } })} testID="add-for-person" />
         ) : null}

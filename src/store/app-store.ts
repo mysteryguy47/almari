@@ -669,6 +669,8 @@ export const useApp = create<AppState>()(
                 const kind = getTemplate(doc.templateId).profileId;
                 if (kind && doc.ownerId === id && ids[kind] && !doc.onlyMe) doc.number = ids[kind];
               }
+              // Claimed in a family that keeps personal papers private: their numbers go with their papers.
+              takeBackPrivateNumbers(f);
               log(f, by, 'changed', `updated ${existing.fullName}'s profile`);
             } else {
               f.members.push({

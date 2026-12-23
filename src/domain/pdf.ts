@@ -33,7 +33,7 @@ export interface PackPdfInput {
   person: string;
   familyName: string;
   generatedOn: string;
-  checklist: { label: string; done: boolean; optional?: boolean }[];
+  checklist: { label: string; done: boolean; optional?: boolean; hidden?: boolean }[];
   docs: PackPdfDoc[];
 }
 
@@ -267,7 +267,7 @@ export async function buildPackPdf(input: PackPdfInput, fonts?: ScriptFontLoader
   await header(cover, text, `${input.title}: ${input.person}`, `${input.familyName} · made on ${input.generatedOn}`);
   let y = A4.height - MARGIN - 70;
   for (const item of input.checklist) {
-    const mark = item.done ? 'Included' : item.optional ? 'Not added (optional)' : 'Missing';
+    const mark = item.done ? 'Included' : item.optional ? 'Not added (optional)' : item.hidden ? 'Not included' : 'Missing';
     await text.draw(cover, item.label, { x: MARGIN, y, size: 11, color: INK });
     await text.draw(cover, mark, { x: A4.width - MARGIN - 130, y, size: 10, bold: true, color: item.done ? INK : SOFT });
     y -= 22;

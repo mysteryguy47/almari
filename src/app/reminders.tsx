@@ -19,7 +19,7 @@ import { space } from '@/theme/tokens';
 /** Everything you will be reminded about, and when the next reminders go out. */
 export default function Reminders() {
   const ctx = useCtx();
-  const data = useMemo(() => (ctx ? { now: attentionFor(ctx.family, ctx.viewerId), nudges: lifeStageNudges(ctx.family), planned: plannedNotifications(ctx.family, ctx.viewerId).slice(0, 12) } : null), [ctx]);
+  const data = useMemo(() => (ctx ? { now: attentionFor(ctx.family, ctx.viewerId), nudges: lifeStageNudges(ctx.family, ctx.viewerId), planned: plannedNotifications(ctx.family, ctx.viewerId).slice(0, 12) } : null), [ctx]);
   if (!ctx || !data) return <Redirect href="/" />;
 
   return (

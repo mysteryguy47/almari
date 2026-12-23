@@ -1,6 +1,6 @@
 import {
   afterWrongPin, canApproveRemoval, canCancelRemoval, canJoinAnotherFamily, checkRemoval, isAccountGone,
-  eAadhaarPasswordGuess, eldestBirthYear, establishedYear, familyNameSuggestions, normaliseIdNumber,
+  eAadhaarPasswordGuess, eldestBirthYear, establishedYear, familyNameSuggestions, idNumbers, normaliseIdNumber,
   carryPinWait, pinWaitLeft, pinWaitRemaining, readiness, startPinWait, weakPinReason,
 } from '../family-rules';
 import {
@@ -241,6 +241,25 @@ describe('family rules', () => {
   it('keeps profile numbers in one canonical form', () => {
     expect(normaliseIdNumber('aadhaar', '234567890124')).toBe('2345 6789 0124');
     expect(normaliseIdNumber('pan', 'abcpe 1234f')).toBe('ABCPE1234F');
+  });
+
+  it('finds a person’s numbers on their private papers too, for those who can see them (23 Dec 2026)', () => {
+    // Your own page said "Not saved yet: PAN" right above your PAN card; the ID sheet left it out.
+    const papers = [
+      doc('pan', { templateId: 'pan', ownerId: 'papa', createdBy: 'papa', number: 'ABCPE1234F' }),
+      doc('voter', { templateId: 'voter-id', ownerId: 'nani', createdBy: 'papa', number: 'ABC1234567' }),
+      doc('dl', { templateId: 'driving-licence', ownerId: 'papa', createdBy: 'papa', number: 'DL0420110012345', deletedAt: 1 }),
+    ];
+    const people = [member('papa', { ids: { aadhaar: '2345 6789 0124' } }), member('mummy'), member('nani', { status: 'invited' })];
+    const f = family({ personalSharing: 'private', members: people, documents: papers });
+    const [papa, , nani] = people;
+    expect(idNumbers(f, 'papa', papa)).toEqual({ aadhaar: { value: '2345 6789 0124', onlyYou: false }, pan: { value: 'ABCPE1234F', onlyYou: true } });
+    expect(idNumbers(f, 'mummy', papa)).toEqual({ aadhaar: { value: '2345 6789 0124', onlyYou: false } });
+    // Kept by the family until she joins; hers alone after.
+    expect(idNumbers(f, 'mummy', nani)).toEqual({ voter: { value: 'ABC1234567', onlyYou: false } });
+    const joined = { ...f, members: [papa, people[1], { ...nani, status: 'active' as const }] };
+    expect(idNumbers(joined, 'mummy', nani)).toEqual({});
+    expect(idNumbers(joined, 'nani', nani)).toEqual({ voter: { value: 'ABC1234567', onlyYou: true } });
   });
 
   it('readiness counts the essentials and hides what the viewer cannot see', () => {

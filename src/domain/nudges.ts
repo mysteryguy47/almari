@@ -10,7 +10,7 @@
  *
  * Each nudge can become a task in one tap, or be dismissed for the year.
  */
-import { displayName } from './access';
+import { displayName, keepsToThemselves } from './access';
 import { addDays, ageFrom, daysBetween, daysInMonth, parseDob, toISODate, ymdFromDate, type YMD } from './dates';
 import type { Family, ID, Member } from './types';
 
@@ -61,7 +61,7 @@ function hasTaskLike(family: Family, words: string, year: number): boolean {
   );
 }
 
-export function lifeStageNudges(family: Family, now: Date = new Date()): Nudge[] {
+export function lifeStageNudges(family: Family, viewerId: ID, now: Date = new Date()): Nudge[] {
   const today = ymdFromDate(now);
   const year = today.y;
   const out: Nudge[] = [];
@@ -95,7 +95,8 @@ export function lifeStageNudges(family: Family, now: Date = new Date()): Nudge[]
       });
     }
     const eighteen = inStage(m, 18, 20, now);
-    if (eighteen && !m.ids.voter && !hasPaper(family, m.id, 'voter-id')) {
+    // Someone whose own papers the viewer cannot see may well have it: that is for them to be told.
+    if (eighteen && !m.ids.voter && !hasPaper(family, m.id, 'voter-id') && !keepsToThemselves(family, viewerId, m.id)) {
       push({
         rule: 'voter-18', memberId: m.id, dueDate: eighteen.due, templateId: 'voter-id',
         title: `${name} can register to vote`,

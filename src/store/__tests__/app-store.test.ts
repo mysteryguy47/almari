@@ -4,6 +4,7 @@
  * sign-out. Signing in itself is real now and tested against the server
  * (tests/backend).
  */
+import { canSee } from '@/domain/access';
 import { SAMPLE_FAMILY_ID, SAMPLE_VIEWER_ID } from '@/domain/sample';
 import { emptyFamily } from '@/sync/model';
 import { emptySync } from '@/sync/types';
@@ -598,6 +599,20 @@ describe('private items stay out of what the whole family reads', () => {
     expect(latest()).toBe('added My PAN');
     store().setPersonalSharing('private');
     expect(meNow().ids.pan).toBeUndefined();
+  });
+
+  it('claimed with an email, a profile’s numbers leave the card with their papers, which the family still sees until they join', () => {
+    store().setPersonalSharing('private');
+    expect(store().saveMember({ kind: 'profile', fullName: 'Dadi Khurana', ids: { aadhaar: '234567890124' } }).ok).toBe(true);
+    const dadi = () => family().members.find((m) => m.fullName === 'Dadi Khurana')!;
+    const id = store().saveDocument({ templateId: 'voter-id', title: 'Dadi’s voter ID', scope: 'personal', ownerId: dadi().id, onlyMe: false, number: 'ABC1234567', files: [] });
+    expect(dadi().ids.voter).toBe('ABC1234567');
+    expect(store().saveMember({ ...dadi(), kind: 'account', email: 'dadi@example.com' }).ok).toBe(true);
+    expect(dadi()).toMatchObject({ status: 'invited', ids: { aadhaar: '2345 6789 0124' } }); // typed on the profile, with no paper: it stays
+    expect(dadi().ids.voter).toBeUndefined();
+    const paper = family().documents.find((d) => d.id === id)!;
+    expect(paper.number).toBe('ABC1234567');
+    expect(canSee(family(), viewer(), paper)).toBe(true);
   });
 
   it('a child profile’s papers stay named, with their numbers: the whole family manages them', () => {

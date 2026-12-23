@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
@@ -11,6 +11,7 @@ import { Cropper } from '@/components/Cropper';
 import { DocThumb, useFileUrl } from '@/components/DocThumb';
 import { DateField, TextField, ToggleRow, type HalfDate } from '@/components/Fields';
 import { Icon } from '@/components/Icon';
+import { HandOverNote, leaveHandedOver } from '@/components/ItemBits';
 import { Card, Screen, Section } from '@/components/Layout';
 import { useLeaveGuard } from '@/components/LeaveGuard';
 import { BankMark, DocMark, NumberPlate } from '@/components/Marks';
@@ -19,7 +20,7 @@ import { FAMILY, MemberPicker } from '@/components/MemberPicker';
 import { TemplatePicker } from '@/components/TemplatePicker';
 import { T } from '@/components/Text';
 import { VehicleSheet } from '@/components/VehicleSheet';
-import { displayName, findMember, visibleTo } from '@/domain/access';
+import { displayName, findMember, keepsToThemselves, seenByWholeFamily, visibleTo } from '@/domain/access';
 import { bankShortName } from '@/domain/banks';
 import { formatDate } from '@/domain/dates';
 import { extractFromText, suggestFor, type Suggestion } from '@/domain/extract';
@@ -151,9 +152,12 @@ export default function AddDocument() {
     /** Adding a version to the document `id` ("new"), or editing one version's pages. */
     version?: string;
     vehicle?: string; account?: string;
+    /** Open where the paper's number is typed (from "Not saved yet" on a person's page). */
+    field?: 'number';
   }>();
   const ctx = useCtx();
   const { palette } = useTheme();
+  const navigation = useNavigation();
   const saveDocument = useApp((s) => s.saveDocument);
   const addDocVersion = useApp((s) => s.addDocVersion);
   const existing = ctx && params.id ? ctx.family.documents.find((d) => d.id === params.id && !d.deletedAt) : undefined;
@@ -197,7 +201,7 @@ export default function AddDocument() {
   const [cropping, setCropping] = useState<{ slot: string; uri: string; name: string }>();
   const coming = usePagesComing();
   const [vehicleSheet, setVehicleSheet] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(!!existing && countFilled(existing.number, existing.issueDate, existing.expiryDate, existing.nominee, existing.original) > 0);
+  const [moreOpen, setMoreOpen] = useState(params.field === 'number' || (!!existing && countFilled(existing.number, existing.issueDate, existing.expiryDate, existing.nominee, existing.original) > 0));
   // What Back would lose (re-test N27). Choices the screen makes itself are not counted: the kind of
   // paper, whose it is (for a new one), a number the form filled in, the suggested title.
   const leave = useLeaveGuard({
@@ -235,9 +239,10 @@ export default function AddDocument() {
         <TemplatePicker
           initialCategory={params.category as CategoryId | undefined}
           ownerId={ownerId === FAMILY ? undefined : ownerId}
-          onPick={(t) => {
+          onPick={(t, memberId) => {
             setTemplate(t);
-            const who = scopeOfTemplate(t) === 'common' ? FAMILY : ownerId === FAMILY ? params.owner ?? viewerId : ownerId;
+            // "Kabir's Aadhaar" is Kabir's: it opened for the person holding the phone (23 Dec 2026).
+            const who = scopeOfTemplate(t) === 'common' ? FAMILY : memberId ?? (ownerId === FAMILY ? params.owner ?? viewerId : ownerId);
             setOwnerId(who);
             // The profile already knows this number (PAN, Aadhaar): fill it in.
             follow({ template: t, ownerId: who === FAMILY ? undefined : who });
@@ -251,6 +256,8 @@ export default function AddDocument() {
   const common = template.id !== 'custom' && scopeOfTemplate(template) === 'common';
   const effectiveOwner = common || ownerId === FAMILY ? undefined : ownerId;
   const owner = effectiveOwner ? findMember(family, effectiveOwner) : undefined;
+  // The number of a private paper stays off the profile (app-store, saveDocument).
+  const onProfile = seenByWholeFamily(family, { ownerId: effectiveOwner, onlyMe: effectiveOwner === viewerId && onlyMe });
   const vehicle = template.perVehicle ? findVehicle(family, vehicleId) : undefined;
   const vehicles = template.perVehicle ? vehiclesOf(family) : [];
   const ownerAccounts = template.perAccount && effectiveOwner ? visibleTo(family, viewerId, family.bankAccounts).filter((a) => a.ownerId === effectiveOwner) : [];
@@ -464,6 +471,12 @@ export default function AddDocument() {
         files,
       });
       haptic.success();
+      const to = keepsToThemselves(family, viewerId, effectiveOwner);
+      if (to) {
+        leave.allow();
+        leaveHandedOver(to, navigation.getState(), existing?.id);
+        return forgetPickedCopies();
+      }
       const renewedLine = keep.expiryDate ? 'Renewed. The reminder starts again.' : 'Renewed. Add its new date under More to get a reminder.';
       toast(existing ? (renew ? renewedLine : 'Saved') : 'Saved. Safe in the almari.', { tone: 'success' });
       leave.allow();
@@ -643,6 +656,7 @@ export default function AddDocument() {
       {!common ? (
         <Section title="For whom" required>
           <MemberPicker members={members} value={[ownerId]} onChange={(v) => changeOwner(v[0] ?? viewerId)} allowFamily={template.id === 'custom'} testID="owner" />
+          <HandOverNote family={family} viewerId={viewerId} ownerId={effectiveOwner} />
         </Section>
       ) : null}
 
@@ -762,7 +776,7 @@ export default function AddDocument() {
             keyboardType={template.number.kind === 'aadhaar' || template.perAccount ? 'number-pad' : undefined}
             autoCapitalize={template.number.kind && template.number.kind !== 'aadhaar' ? 'characters' : 'none'}
             check={checks.number}
-            helper={template.profileId ? `Also fills ${owner && owner.id !== viewerId ? `${displayName(owner)}’s` : 'your'} profile` : linkedAccount && sameWords(number, linkedAccount.accountNumber) ? `From the ${bankShortName(linkedAccount.bank)} account` : undefined}
+            helper={template.profileId ? `${onProfile ? 'Also fills' : 'Not copied to'} ${owner && owner.id !== viewerId ? `${displayName(owner)}’s` : 'your'} profile${onProfile ? '' : ', which the whole family reads'}` : linkedAccount && sameWords(number, linkedAccount.accountNumber) ? `From the ${bankShortName(linkedAccount.bank)} account` : undefined}
             testID="doc-number"
           />
         ) : null}

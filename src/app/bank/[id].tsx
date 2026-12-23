@@ -10,14 +10,14 @@ import { Button } from '@/components/Button';
 import { blankCredential, CredentialsEditor, CredentialsView } from '@/components/Credentials';
 import { DocThumb } from '@/components/DocThumb';
 import { ChipChoice, TextField } from '@/components/Fields';
-import { DeleteItem, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
+import { DeleteItem, leaveHandedOver, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
 import { Card, Row, Screen, Section } from '@/components/Layout';
 import { useLeaveGuard } from '@/components/LeaveGuard';
 import { BankMark, DocMark } from '@/components/Marks';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { ValueRow } from '@/components/Secret';
 import { T } from '@/components/Text';
-import { canSee, findMember, visibleTo } from '@/domain/access';
+import { canSee, findMember, keepsToThemselves, visibleTo } from '@/domain/access';
 import { formatDate } from '@/domain/dates';
 import { ACCOUNT_TYPE_LABELS, bankCredentials, CARD_TYPE_LABELS, cleanCredentials, maskTail, shareAccountText } from '@/domain/money';
 import { ACCOUNT_TEMPLATES } from '@/domain/templates';
@@ -185,6 +185,11 @@ export default function BankAccountScreen() {
       registeredMobile: registeredMobile.trim() || undefined, nominee: nominee.trim() || undefined, upiIds: upiIds.trim() || undefined,
       notes: notes.trim() || undefined, onlyMe: ownerId === viewerId ? onlyMe : false,
     });
+    const to = keepsToThemselves(family, viewerId, ownerId);
+    if (to) {
+      leave.allow();
+      return leaveHandedOver(to);
+    }
     toast('Account saved', { tone: 'success' });
     if (a) setEditing(false);
     else {
@@ -195,7 +200,7 @@ export default function BankAccountScreen() {
 
   return (
     <Screen title={a ? 'Edit account' : 'New bank account'} footer={<Button label="Save" onPress={save} testID="bank-save" />} testID="bank-edit">
-      <OwnerPicker family={family} value={ownerId} onChange={setOwnerId} />
+      <OwnerPicker family={family} viewerId={viewerId} value={ownerId} onChange={setOwnerId} />
       <TextField
         label="Account holder, as printed"
         value={shownHolder}

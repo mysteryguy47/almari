@@ -8,7 +8,7 @@ import { BankField } from '@/components/BankField';
 import { Stamp } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { ChipChoice, Segmented, TextField, ToggleRow } from '@/components/Fields';
-import { DeleteItem, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
+import { DeleteItem, leaveHandedOver, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
 import { countFilled, More, MoreGroup } from '@/components/More';
 import { Card, Screen } from '@/components/Layout';
 import { useLeaveGuard } from '@/components/LeaveGuard';
@@ -16,7 +16,7 @@ import { NetworkLogo } from '@/components/NetworkLogo';
 import { ValueRow } from '@/components/Secret';
 import { Sheet } from '@/components/Sheet';
 import { T } from '@/components/Text';
-import { canSee, findMember, visibleTo } from '@/domain/access';
+import { canSee, findMember, keepsToThemselves, visibleTo } from '@/domain/access';
 import { daysUntil, formatDate, relativeDays } from '@/domain/dates';
 import {
   CARD_SHARE_LABELS, CARD_TYPE_LABELS, detectNetwork, formatRupees, groupCardNumber, maskTail, NETWORK_LABELS, ordinal, shareCardText,
@@ -203,6 +203,11 @@ export default function CardScreen() {
       cvv: showSecrets ? cvv || undefined : undefined, pin: showSecrets ? pin || undefined : undefined,
       onlyMe: ownerId === viewerId ? onlyMe : false,
     });
+    const to = keepsToThemselves(family, viewerId, ownerId);
+    if (to) {
+      leave.allow();
+      return leaveHandedOver(to);
+    }
     toast('Card saved', { tone: 'success' });
     if (c) setEditing(false);
     else {
@@ -232,7 +237,7 @@ export default function CardScreen() {
       <T variant="small" color="ink2" style={styles.hint}>
         {type === 'credit' ? 'A credit card needs no bank account here. Add as many as you have, even several from one bank.' : 'A debit card can point to one of the owner’s accounts.'}
       </T>
-      <OwnerPicker family={family} value={ownerId} onChange={changeOwner} />
+      <OwnerPicker family={family} viewerId={viewerId} value={ownerId} onChange={changeOwner} />
       <BankField label="Bank or issuer" value={bank} onChange={setBank} check={checks.bank} showCheck={tried} issuers testID="card-bank" />
       <TextField
         label="Card number"

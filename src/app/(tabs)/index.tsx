@@ -46,7 +46,7 @@ export default function Home() {
     const docs = visibleTo(family, viewerId, family.documents);
     return {
       attention: attentionFor(family, viewerId),
-      nudges: lifeStageNudges(family),
+      nudges: lifeStageNudges(family, viewerId),
       people: familyRow(family),
       ready: readiness(family, viewerId),
       counts: Object.fromEntries(COMMON_CATEGORIES.map((c) => [c.id, docs.filter((d) => !d.ownerId && getTemplate(d.templateId).category === c.id).length])),

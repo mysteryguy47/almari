@@ -39,7 +39,7 @@ const SHORT: Partial<Record<CategoryId, string>> = {
  * Step one: "What are you adding?" Gaps first, then search, then every
  * category in one strip that scrolls sideways, and that category's papers.
  */
-export function TemplatePicker({ onPick, initialCategory, ownerId }: { onPick: (t: Template) => void; initialCategory?: CategoryId; ownerId?: ID }) {
+export function TemplatePicker({ onPick, initialCategory, ownerId }: { onPick: (t: Template, memberId?: ID) => void; initialCategory?: CategoryId; ownerId?: ID }) {
   const ctx = useCtx();
   const { palette } = useTheme();
   const [query, setQuery] = useState('');
@@ -103,7 +103,7 @@ export function TemplatePicker({ onPick, initialCategory, ownerId }: { onPick: (
                       title={who ? `${who.id === ctx.viewerId ? 'Your' : `${displayName(who)}’s`} ${g.label}` : g.label}
                       left={<DocMark templateId={t.id} />}
                       divider={i > 0}
-                      onPress={() => onPick(t)}
+                      onPress={() => onPick(t, g.memberId)}
                     />
                   );
                 })}

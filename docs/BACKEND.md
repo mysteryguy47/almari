@@ -39,7 +39,9 @@ All cryptography is libsodium (`libsodium-wrappers` on the web): XChaCha20-Poly1
 - Only me → the account that saved it.
 - Common items, profile-only members' items → whole family.
 - Personal items of an account member → whole family, or only that account when the family keeps personal papers private.
-- An owner who has not joined yet → whole family until they join; the screens already hide it.
+- An owner who has not joined yet → whole family until they join, on the screens too (from 23 Dec 2026; before that nobody saw it). Once they join, the first device that hears of it re-seals it for them.
+
+So in a family that keeps personal papers private, saving something for another adult hands it over: it leaves the saver's device with the next sync. The app says so in the form and after Save, and never calls such a person's papers missing (`keepsToThemselves` in the same file).
 
 Any app that can read a record and sees its visibility is out of date re-seals it ("reconcile"). Sharing → private can be done by anyone; private → sharing only by the owner, the next time they open Almari.
 

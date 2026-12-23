@@ -47,20 +47,27 @@ describe('life-stage nudges', () => {
   const kid = (dob: string, extra = {}) => family({ members: [member('papa'), member('riya', { kind: 'profile', dob, ...extra })] });
 
   it('Aadhaar biometric update at 5, and again at 15', () => {
-    expect(lifeStageNudges(kid('2021-03-01'), NOW).map((n) => n.rule)).toEqual(['aadhaar-5']);
-    expect(lifeStageNudges(kid('2011-01-15'), NOW).map((n) => n.rule)).toEqual(['aadhaar-15']);
-    expect(lifeStageNudges(kid('2018-03-01'), NOW)).toEqual([]); // 8: nothing due
+    expect(lifeStageNudges(kid('2021-03-01'), 'papa', NOW).map((n) => n.rule)).toEqual(['aadhaar-5']);
+    expect(lifeStageNudges(kid('2011-01-15'), 'papa', NOW).map((n) => n.rule)).toEqual(['aadhaar-15']);
+    expect(lifeStageNudges(kid('2018-03-01'), 'papa', NOW)).toEqual([]); // 8: nothing due
   });
 
   it('warns 60 days ahead of turning 5', () => {
-    const n = lifeStageNudges(kid('2021-12-20'), NOW);
+    const n = lifeStageNudges(kid('2021-12-20'), 'papa', NOW);
     expect(n.map((x) => x.rule)).toEqual(['aadhaar-5']);
     expect(n[0].dueDate).toBe('2026-12-20');
   });
 
   it('at 18: a Voter ID (unless saved) and a login of their own', () => {
-    expect(lifeStageNudges(kid('2008-05-01'), NOW).map((n) => n.rule).sort()).toEqual(['own-login-18', 'voter-18']);
-    expect(lifeStageNudges(kid('2008-05-01', { ids: { voter: 'ABC1234567' } }), NOW).map((n) => n.rule)).toEqual(['own-login-18']);
+    expect(lifeStageNudges(kid('2008-05-01'), 'papa', NOW).map((n) => n.rule).sort()).toEqual(['own-login-18', 'voter-18']);
+    expect(lifeStageNudges(kid('2008-05-01', { ids: { voter: 'ABC1234567' } }), 'papa', NOW).map((n) => n.rule)).toEqual(['own-login-18']);
+  });
+
+  it('does not say "can register to vote" of an adult whose papers are private: they may have the card (23 Dec 2026)', () => {
+    const riya = family({ personalSharing: 'private', members: [member('papa'), member('riya', { dob: '2008-05-01' })] });
+    expect(lifeStageNudges(riya, 'papa', NOW)).toEqual([]);
+    expect(lifeStageNudges(riya, 'riya', NOW).map((n) => n.rule)).toEqual(['voter-18']);
+    expect(lifeStageNudges({ ...riya, personalSharing: 'family' }, 'papa', NOW).map((n) => n.rule)).toEqual(['voter-18']);
   });
 
   it('life certificate in November for pensioners, from 1 October at 80+', () => {
@@ -68,7 +75,7 @@ describe('life-stage nudges', () => {
       members: [member('dadi', { kind: 'profile', dob: '1944' }), member('nana', { kind: 'profile', dob: '1960-01-01' })],
       documents: [doc('p1', { templateId: 'ppo', ownerId: 'dadi' }), doc('p2', { templateId: 'ppo', ownerId: 'nana' })],
     });
-    const rules = (d: Date) => lifeStageNudges(f, d).filter((n) => n.rule === 'life-certificate').map((n) => n.memberId).sort();
+    const rules = (d: Date) => lifeStageNudges(f, 'papa', d).filter((n) => n.rule === 'life-certificate').map((n) => n.memberId).sort();
     expect(rules(new Date(2026, 8, 10))).toEqual(['dadi']); // 10 Sep: only the 80+ window (from 1 Oct) is near
     expect(rules(NOW)).toEqual(['dadi', 'nana']); // 10 Nov: both
     expect(rules(new Date(2026, 11, 2))).toEqual([]); // December: done for the year
@@ -76,13 +83,13 @@ describe('life-stage nudges', () => {
 
   it('stays quiet once a life-certificate task exists, or when dismissed', () => {
     const base = { members: [member('dadi', { kind: 'profile', dob: '1944' })], documents: [doc('p1', { templateId: 'ppo', ownerId: 'dadi' })] };
-    expect(lifeStageNudges(family({ ...base, tasks: [task('t', { title: 'Submit Dadi’s life certificate' })] }), NOW)).toEqual([]);
-    expect(lifeStageNudges(family({ ...base, dismissedNudges: ['dadi:life-certificate:2026'] }), NOW)).toEqual([]);
+    expect(lifeStageNudges(family({ ...base, tasks: [task('t', { title: 'Submit Dadi’s life certificate' })] }), 'papa', NOW)).toEqual([]);
+    expect(lifeStageNudges(family({ ...base, dismissedNudges: ['dadi:life-certificate:2026'] }), 'papa', NOW)).toEqual([]);
   });
 
   it('never nudges about members in loving memory or pets', () => {
-    expect(lifeStageNudges(kid('2021-03-01', { status: 'memorial' }), NOW)).toEqual([]);
-    expect(lifeStageNudges(kid('2021-03-01', { isPet: true }), NOW)).toEqual([]);
+    expect(lifeStageNudges(kid('2021-03-01', { status: 'memorial' }), 'papa', NOW)).toEqual([]);
+    expect(lifeStageNudges(kid('2021-03-01', { isPet: true }), 'papa', NOW)).toEqual([]);
   });
 });
 
@@ -124,6 +131,21 @@ describe('situation packs', () => {
     const { results } = evaluatePack(getPack('bank-kyc')!, sample, SAMPLE_VIEWER_ID, 's-papa');
     const docs = packDocuments(results);
     expect(new Set(docs.map((d) => d.id)).size).toBe(docs.length);
+  });
+
+  it('does not call another adult’s private papers missing (23 Dec 2026)', () => {
+    const f = family({ personalSharing: 'private', documents: [doc('pan', { templateId: 'pan', ownerId: 'mummy' }), doc('rc', { templateId: 'rc', scope: 'common' })] });
+    const kyc = evaluatePack(getPack('bank-kyc')!, f, 'papa', 'mummy');
+    expect(kyc.results.every((r) => r.hidden && r.docs.length === 0)).toBe(true);
+    expect(kyc.missingRequired).toBe(0);
+    // The family's own papers are found, or missing, as ever.
+    const traffic = evaluatePack(getPack('vehicle')!, f, 'papa', 'mummy');
+    expect(traffic.results.map((r) => [r.item.from, r.hidden, r.docs.length])).toEqual([['person', true, 0], ['family', false, 1], ['family', false, 0], ['family', false, 0]]);
+    expect(traffic.missingRequired).toBe(2);
+    // Mummy herself is told what is missing.
+    const hers = evaluatePack(getPack('bank-kyc')!, f, 'mummy', 'mummy');
+    expect(hers.results.some((r) => r.hidden)).toBe(false);
+    expect(hers.missingRequired).toBeGreaterThan(0);
   });
 });
 

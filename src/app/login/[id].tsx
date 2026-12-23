@@ -6,13 +6,13 @@ import { Stamp } from '@/components/Bits';
 import { Button } from '@/components/Button';
 import { SecretsEditor } from '@/components/Credentials';
 import { Segmented, TextField } from '@/components/Fields';
-import { DeleteItem, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
+import { DeleteItem, leaveHandedOver, NotFound, OnlyMeToggle, OwnerPicker, ownerName } from '@/components/ItemBits';
 import { Card, Screen } from '@/components/Layout';
 import { useLeaveGuard } from '@/components/LeaveGuard';
 import { countFilled, More } from '@/components/More';
 import { ValueRow } from '@/components/Secret';
 import { T } from '@/components/Text';
-import { canSee } from '@/domain/access';
+import { canSee, keepsToThemselves } from '@/domain/access';
 import type { LoginItem, SecretEntry } from '@/domain/types';
 import { checkRequiredText } from '@/domain/validation';
 import { shareText } from '@/lib/device';
@@ -94,6 +94,11 @@ export default function Login() {
       })(),
       website: kind === 'login' ? website.trim() || undefined : undefined, notes: notes.trim() || undefined, ownerId, onlyMe: ownerId === viewerId ? onlyMe : false,
     });
+    const to = keepsToThemselves(family, viewerId, ownerId);
+    if (to) {
+      leave.allow();
+      return leaveHandedOver(to);
+    }
     toast('Saved in the locker', { tone: 'success' });
     if (existing) setEditing(false);
     else {
@@ -119,7 +124,7 @@ export default function Login() {
       {kind === 'login' ? (
         <SecretsEditor secrets={extraSecrets} onChange={setExtraSecrets} presets={EXTRA_LABELS} testID="login-extra" />
       ) : null}
-      <OwnerPicker family={family} value={ownerId} onChange={setOwnerId} allowFamily title="Who uses it?" />
+      <OwnerPicker family={family} viewerId={viewerId} value={ownerId} onChange={setOwnerId} allowFamily title="Who uses it?" />
       <OnlyMeToggle visible={ownerId === viewerId} value={onlyMe} onChange={setOnlyMe} />
       <More
         summary={kind === 'login' ? 'Website or app, notes' : 'Notes'}

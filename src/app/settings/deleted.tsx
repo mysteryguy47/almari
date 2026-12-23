@@ -4,15 +4,15 @@ import { useMemo, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Card, EmptyState, Row, Screen } from '@/components/Layout';
 import { T } from '@/components/Text';
-import { displayName, findMember } from '@/domain/access';
-import type { ID } from '@/domain/types';
+import { canRestore, displayName, findMember } from '@/domain/access';
+import type { ID, Ownable } from '@/domain/types';
 import { RECENTLY_DELETED_DAYS, useApp, type Collection } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 
 type Gone = { collection: Collection | 'tasks'; id: ID; title: string; deletedAt: number; deletedBy?: ID };
 
-/** Anything deleted waits here for 30 days, and anyone in the family can bring it back. */
+/** Anything deleted waits here for 30 days, and whoever could see it can bring it back. */
 export default function RecentlyDeleted() {
   const ctx = useCtx();
   const restoreItem = useApp((s) => s.restoreItem);
@@ -22,10 +22,10 @@ export default function RecentlyDeleted() {
     if (!ctx) return [];
     const f = ctx.family;
     const out: Gone[] = [];
-    const take = (collection: Collection, list: { id: ID; deletedAt?: number; deletedBy?: ID; onlyMe: boolean; createdBy: ID }[], title: (x: never) => string) => {
+    const take = (collection: Collection, list: Ownable[], title: (x: never) => string) => {
       for (const x of list) {
         if (!x.deletedAt) continue;
-        if (x.onlyMe && x.createdBy !== ctx.viewerId) continue; // private items stay private, even in the bin
+        if (!canRestore(f, ctx.viewerId, x)) continue; // private items stay private, even in the bin
         out.push({ collection, id: x.id, title: title(x as never), deletedAt: x.deletedAt, deletedBy: x.deletedBy });
       }
     };
