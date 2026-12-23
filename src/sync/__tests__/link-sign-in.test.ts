@@ -13,6 +13,8 @@ const mockApp = {
   current: null as Session | null,
   checking: 0,
   calls: [] as string[],
+  /** What the server, or the missing connection, answers to a code. */
+  problem: undefined as string | undefined,
 };
 const mockSeparate = {
   verify: jest.fn(),
@@ -44,6 +46,7 @@ jest.mock('../runtime', () => ({
       },
       exchangeCodeForSession: async (code: string) => {
         mockApp.calls.push(`exchange ${code} (holding: ${mockApp.checking > 0})`);
+        if (mockApp.problem) return { data: { session: null, user: null }, error: { message: mockApp.problem } };
         mockApp.current = session(code.replace('code-', ''));
         return { data: { session: mockApp.current, user: mockApp.current.user }, error: null };
       },
@@ -57,11 +60,14 @@ jest.mock('../runtime', () => ({
 }));
 
 // eslint-disable-next-line import/first -- after the mock above
+import { Platform } from 'react-native';
+// eslint-disable-next-line import/first -- after the mock above
 import { acceptLinkSignIn, declineLinkSignIn, finishRedirect } from '../account';
 
 beforeEach(() => {
   mockApp.current = null;
   mockApp.calls = [];
+  mockApp.problem = undefined;
   mockSeparate.verify.mockReset();
   mockSeparate.signOut.mockClear();
 });
@@ -125,5 +131,20 @@ describe('a Google or confirmation code (PKCE)', () => {
     mockApp.current = session('asha');
     expect(await finishRedirect({ code: 'code-asha' }, 'asha')).toEqual({ status: 'ok', recovery: false });
     expect(mockApp.calls).toEqual(['exchange code-asha (holding: true)']);
+  });
+
+  it('that this device did not ask for: a confirmed email in a browser, a sign-in to repeat on a phone', async () => {
+    mockApp.problem = 'both auth code and code verifier should be non-empty';
+    expect(await finishRedirect({ code: 'code-asha' })).toEqual({ status: 'error', message: 'The sign-in did not finish. Try again.' });
+    const web = jest.replaceProperty(Platform, 'OS', 'web');
+    expect(await finishRedirect({ code: 'code-asha' })).toEqual({ status: 'error', message: 'Done. Now sign in on this device.', confirmed: true });
+    web.restore();
+  });
+
+  it('while there is no connection: says that, not that the link has expired', async () => {
+    mockApp.problem = 'Network request failed';
+    expect(await finishRedirect({ code: 'code-asha' })).toEqual({ status: 'error', message: 'No internet. Connect and try again.' });
+    mockApp.problem = 'invalid request: code challenge';
+    expect(await finishRedirect({ code: 'code-asha' })).toEqual({ status: 'error', message: 'This link has expired or was already used. Ask for a new one.' });
   });
 });

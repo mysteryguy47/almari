@@ -10,10 +10,11 @@ import { loadSealed, saveSealed } from '@/lib/sealed-storage';
 import { moment } from '@/lib/steady-clock';
 
 /**
- * An invite link opened before signing in. Kept in this browser for a day, so
- * it survives the sign-up email (which opens a new tab) and the Google
- * redirect. It is useless without signing in as the invited email, and is kept
- * sealed with the device key, never readable in the browser's storage (re-test N32).
+ * An invite link opened before signing in. Kept on this device for a day, so
+ * it survives the sign-up email (in a browser it opens a new tab, and Android
+ * may end Almari while the code is looked up) and the Google redirect. It is
+ * useless without signing in as the invited email, and is kept sealed with the
+ * device key, never readable in the browser's storage (re-test N32).
  */
 export interface PendingInvite {
   id: string;

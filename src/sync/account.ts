@@ -309,7 +309,7 @@ export async function signInWithGoogle(): Promise<GoogleOutcome> {
     const done = await finishRedirect({
       code: firstParam(back?.code), error: firstParam(back?.error), error_code: firstParam(back?.error_code), error_description: firstParam(back?.error_description),
     });
-    if (done.status === 'error') return { status: 'error', message: done.confirmed ? 'The sign-in did not finish. Try again.' : done.message };
+    if (done.status === 'error') return { status: 'error', message: done.message };
     await afterSignIn();
     return { status: 'signed-in' };
   } catch (e) {
@@ -403,8 +403,11 @@ export async function finishRedirect(
       const own = expectedUserId ? (await supabase().auth.getSession()).data.session : null;
       const { data, error } = await supabase().auth.exchangeCodeForSession(code);
       if (error) {
-        // Opened on another device or browser than the one that asked: the email is confirmed all the same.
+        if (/fetch|network|load failed/i.test(error.message)) return { status: 'error', message: 'No internet. Connect and try again.' };
         if (/code verifier|flow state|both auth code and code verifier/i.test(error.message)) {
+          // A phone gets codes from Google only (confirmation emails open the website): begun twice, say.
+          if (Platform.OS !== 'web') return { status: 'error', message: 'The sign-in did not finish. Try again.' };
+          // Opened in another browser than the one that asked: the email is confirmed all the same.
           return { status: 'error', message: 'Done. Now sign in on this device.', confirmed: true };
         }
         return { status: 'error', message: 'This link has expired or was already used. Ask for a new one.' };

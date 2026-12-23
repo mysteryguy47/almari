@@ -9,6 +9,22 @@ import { Text } from 'react-native';
 
 import { useRouterKept } from '../router-kept';
 
+/** A real screen draws Almari's pages only once Android has said where the edges of the screen are: until then expo-router is set up, and no page is there. */
+let mockEdgesLate = false;
+let mockEdges: (() => void)[] = [];
+jest.mock('react-native-safe-area-context', () => {
+  const real = jest.requireActual('react-native-safe-area-context');
+  const { useEffect, useState } = jest.requireActual<typeof import('react')>('react');
+  function SafeAreaProvider(props: { children?: React.ReactNode }) {
+    const [known, setKnown] = useState(!mockEdgesLate);
+    useEffect(() => {
+      mockEdges.push(() => setKnown(true));
+    }, []);
+    return known ? <real.SafeAreaProvider {...props} /> : null;
+  }
+  return { ...real, SafeAreaProvider };
+});
+
 let mockKept = true;
 let mockRef: ReturnType<typeof useNavigationContainerRef>;
 
@@ -36,6 +52,8 @@ const next = async () => {
 };
 beforeEach(() => {
   mockKept = true;
+  mockEdgesLate = false;
+  mockEdges = [];
   screens = [];
   // expo-router says in development that there are two at once: that is what is tested here.
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -67,6 +85,22 @@ it('the new screen goes on opening pages, and back, after the old one has gone',
   await act(async () => router.back());
   expect(router.canGoBack()).toBe(false);
   sees(fresh, 'Home');
+});
+
+it('also when the old one goes before the new one has drawn a page, as Android does it', async () => {
+  const old = await next();
+  mockEdgesLate = true;
+  const fresh = await next();
+  expect(fresh.queryByText('Home')).toBeNull();
+  await old.unmount();
+  await act(async () => mockEdges.at(-1)?.());
+  sees(fresh, 'Home');
+  await push('/paper');
+  sees(fresh, 'Paper');
+  expect(router.canGoBack()).toBe(true);
+  await act(async () => router.back());
+  sees(fresh, 'Home');
+  expect(router.canGoBack()).toBe(false);
 });
 
 it('also after three in a row, the first two going last', async () => {

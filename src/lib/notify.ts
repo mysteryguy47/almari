@@ -123,10 +123,19 @@ function rescheduleSoon(force = false) {
   running = (running ?? Promise.resolve()).then(() => reschedule(force)).catch((e) => console.warn('Could not schedule reminders', e));
 }
 
+/**
+ * The reminder whose tap was followed last. The library keeps the last tap, and a page that Android builds
+ * anew asks for it once more: Almari then went to that reminder's paper again, hours later (23 Dec 2026).
+ */
+let followed: string | undefined;
+
 function open(response: Notifications.NotificationResponse | null) {
   if (!response || response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
-  const data = response.notification.request.content.data as { route?: string; familyId?: string } | undefined;
-  if (!data?.route) return;
+  const { request, date } = response.notification;
+  const data = request.content.data as { route?: string; familyId?: string } | undefined;
+  const reminder = `${request.identifier} ${date}`;
+  if (!data?.route || reminder === followed) return;
+  followed = reminder;
   const state = useApp.getState();
   if (data.familyId && state.families[data.familyId] && state.session.familyId !== data.familyId) state.switchFamily(data.familyId);
   router.push(data.route as Href);

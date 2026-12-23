@@ -98,6 +98,11 @@ class AlmariClockModule : Module() {
       takeAway().toDouble()
     }
 
+    /** The app looks at the link it was opened with. True when an earlier page has followed it already. */
+    Function("linkFollowed") {
+      OpeningLink.look()
+    }
+
     /** From now on someone answers every "onBack" with [show]. Null: nobody does any more. */
     Function("hideAfter") { ms: Double? ->
       hideAfter = ms?.toLong()

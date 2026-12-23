@@ -1,7 +1,7 @@
 /**
  * An invite link: almari.blackmonkey.in/join/<id>#<secret>. The secret after
  * the # never reaches any server; it opens the family key inside the invite.
- * Not signed in yet? The invite waits in this tab while the person signs up.
+ * Not signed in yet? The invite waits on this device while the person signs up.
  */
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
