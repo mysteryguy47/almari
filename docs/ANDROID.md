@@ -141,9 +141,11 @@ If your Play developer account is a **personal** account (made after November 20
 2. This one is reviewed by Google (hours to a few days).
 3. Keep at least 12 testers opted in for 14 days. Then **Dashboard → Apply for production** and answer the questions about your test.
 
-### 10. Later: invite links that open in the app (App Links)
+### 10. Invite links that open in the app (App Links)
 
-Once Play App Signing is on: Play Console → **Test and release → App integrity → App signing** → copy the **SHA-256 certificate fingerprint** of the *App signing key*. Send it over (it is public, not a secret) and it goes into `public/.well-known/assetlinks.json` on the website. Android then opens `https://almari.blackmonkey.in/join/…` links straight in the app. `app.json` already declares those links.
+Nothing to do: `public/.well-known/assetlinks.json` on the website lists the keys Google Play signs Almari with (read from Play Console → **Test and release → App integrity → App signing** on 16 December 2026) and the upload key, and `app.json` declares the links. Android checks that file when Almari is installed from Play, and then opens `https://almari.blackmonkey.in/join/…` straight in the app. Until it has checked, or with an app that is not from Play, the link opens the website, where the invite works too.
+
+Try it once with the first version from Play: send yourself an invite link on WhatsApp and tap it. If Play Console ever shows a new app signing key, its SHA-256 fingerprint has to be added to that file (it is public, not a secret).
 
 ## Every update after that
 
@@ -153,6 +155,8 @@ Once Play App Signing is on: Play Console → **Test and release → App integri
 ```bash
 npx eas-cli@latest build -p android --profile production
 ```
+
+   Expo's free plan has a fixed number of Android builds a month. When they are used up, the same command with `--local` at the end builds on the Mac, with the same signing key (it needs the Android SDK with NDK 27.1 and JDK 17). Do it in a fresh clone in a folder with a neutral name, because folder names end up in the file. Version code 25 was built this way.
 
 3. Upload the new `.aab` to the testing track in Play Console, or let EAS do it:
 
