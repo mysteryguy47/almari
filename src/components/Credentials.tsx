@@ -8,6 +8,7 @@ import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
 import { CREDENTIAL_LABELS, SECRET_LABELS } from '@/domain/money';
 import type { Credential, SecretEntry } from '@/domain/types';
+import { useChange } from '@/lib/after-drawing';
 import { haptic } from '@/lib/device';
 import { newId } from '@/store/secrets';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
@@ -43,7 +44,8 @@ export function SecretsEditor({
 }: { secrets: SecretEntry[]; onChange: (next: SecretEntry[]) => void; presets?: readonly string[]; testID?: string }) {
   const { palette } = useTheme();
   const motion = useMotion();
-  const update = (id: string, patch: Partial<SecretEntry>) => onChange(secrets.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  const change = useChange(secrets, onChange);
+  const update = (id: string, patch: Partial<SecretEntry>) => change((all) => all.map((s) => (s.id === id ? { ...s, ...patch } : s)));
   return (
     <View>
       {secrets.map((s, i) => {
@@ -63,7 +65,7 @@ export function SecretsEditor({
                 <Pressable
                   onPress={() => {
                     haptic.tap();
-                    onChange(secrets.filter((x) => x.id !== s.id));
+                    change((all) => all.filter((x) => x.id !== s.id));
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={`Remove ${s.label || 'password'}`}
@@ -79,7 +81,7 @@ export function SecretsEditor({
       })}
       <AddSecret used={secrets.map((s) => s.label)} presets={presets} testID={testID ? `${testID}-add` : undefined} onAdd={(label) => {
         haptic.tap();
-        onChange([...secrets, { id: newId(), label, value: '' }]);
+        change((all) => (label && all.some((s) => s.label === label) ? all : [...all, { id: newId(), label, value: '' }]));
       }} />
     </View>
   );
@@ -98,7 +100,8 @@ export function CredentialsEditor({ value, onChange, testID = 'cred' }: { value:
   const tap = useLargeTap();
   const motion = useMotion();
   const { palette } = useTheme();
-  const update = (id: string, patch: Partial<Credential>) => onChange(value.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  const change = useChange(value, onChange);
+  const update = (id: string, patch: (now: Credential) => Partial<Credential>) => change((all) => all.map((c) => (c.id === id ? { ...c, ...patch(c) } : c)));
   const nextLabel = CREDENTIAL_LABELS.find((l) => !value.some((c) => c.label === l)) ?? 'Another login';
   return (
     <View>
@@ -109,11 +112,11 @@ export function CredentialsEditor({ value, onChange, testID = 'cred' }: { value:
               {CREDENTIAL_LABELS.map((l) => (
                 <Pressable
                   key={l}
-                  onPress={() => update(c.id, {
+                  onPress={() => update(c.id, (now) => ({
                     label: l,
                     // A password not filled in yet takes the name this kind of login gives it.
-                    secrets: c.secrets.map((s) => (!s.value && s.label === firstSecret(c.label) ? { ...s, label: firstSecret(l) } : s)),
-                  })}
+                    secrets: now.secrets.map((s) => (!s.value && s.label === firstSecret(now.label) ? { ...s, label: firstSecret(l) } : s)),
+                  }))}
                   accessibilityRole="radio"
                   accessibilityState={{ selected: c.label === l }}
                   style={[styles.kind, tap, c.label === l ? { backgroundColor: palette.accent } : { backgroundColor: palette.surfaceAlt }]}
@@ -127,7 +130,7 @@ export function CredentialsEditor({ value, onChange, testID = 'cred' }: { value:
               <Pressable
                 onPress={() => {
                   haptic.tap();
-                  onChange(value.filter((x) => x.id !== c.id));
+                  change((all) => all.filter((x) => x.id !== c.id));
                 }}
                 accessibilityRole="button"
                 accessibilityLabel={`Remove ${c.label}`}
@@ -139,14 +142,14 @@ export function CredentialsEditor({ value, onChange, testID = 'cred' }: { value:
               </Pressable>
             ) : null}
           </View>
-          <TextField label="User ID" value={c.username ?? ''} onChangeText={(v) => update(c.id, { username: v })} autoCapitalize="none" testID={`${testID}-${i}-user`} />
-          <SecretsEditor secrets={c.secrets} onChange={(secrets) => update(c.id, { secrets })} testID={`${testID}-${i}-secret`} />
+          <TextField label="User ID" value={c.username ?? ''} onChangeText={(v) => update(c.id, () => ({ username: v }))} autoCapitalize="none" testID={`${testID}-${i}-user`} />
+          <SecretsEditor secrets={c.secrets} onChange={(secrets) => update(c.id, () => ({ secrets }))} testID={`${testID}-${i}-secret`} />
         </Animated.View>
       ))}
       <Pressable
         onPress={() => {
           haptic.tap();
-          onChange([...value, blankCredential(nextLabel)]);
+          change((all) => [...all, blankCredential(nextLabel)]);
         }}
         accessibilityRole="button"
         style={[styles.another, { borderColor: palette.line }]}

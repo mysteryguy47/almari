@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { displayName } from '@/domain/access';
 import type { ID, Member } from '@/domain/types';
+import { useChange } from '@/lib/after-drawing';
 import { useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 
@@ -27,16 +27,13 @@ export function MemberPicker({
 }) {
   const { palette } = useTheme();
   // Two people tapped while the page is still opening come together, before the faces are drawn again: both count.
-  const latest = useRef(value);
-  useEffect(() => {
-    latest.current = value;
-  }, [value]);
-  const toggle = (id: ID) => {
-    if (!multiple) return onChange([id]);
-    const now = latest.current;
-    latest.current = id === FAMILY ? [] : now.includes(id) ? now.filter((v) => v !== id) : [...now.filter((v) => v !== FAMILY), id];
-    onChange(latest.current);
-  };
+  const change = useChange(value, onChange);
+  const toggle = (id: ID) =>
+    change((now) => {
+      if (!multiple) return [id];
+      if (id === FAMILY) return [];
+      return now.includes(id) ? now.filter((v) => v !== id) : [...now.filter((v) => v !== FAMILY), id];
+    });
   const isOn = (id: ID) => (multiple && id === FAMILY ? value.length === 0 : value.includes(id));
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>

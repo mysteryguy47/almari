@@ -2,6 +2,7 @@ import { Children, isValidElement, useRef, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import type { IconName } from '@/domain/icons';
+import { useAfterDrawing } from '@/lib/after-drawing';
 import { useLargeTap, useRoomyText, useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 
@@ -28,11 +29,12 @@ export function Button({ label, onPress, variant = 'primary', icon, size = 'lg',
   const tap = useLargeTap();
   const { palette } = useTheme();
   const lastPress = useRef(0);
+  const carryOut = useAfterDrawing(disabled || loading ? undefined : onPress, label);
   const press = () => {
     const now = Date.now();
     if (now - lastPress.current < REPEAT_TAP_MS) return;
     lastPress.current = now;
-    onPress();
+    carryOut();
   };
   const colors = {
     primary: { bg: palette.accent, fg: 'onAccent' as const, border: palette.accent },

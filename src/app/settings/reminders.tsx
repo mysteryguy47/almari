@@ -8,6 +8,7 @@ import { T } from '@/components/Text';
 import { CategoryMark } from '@/components/Marks';
 import { prefsFor } from '@/domain/reminders';
 import { CATEGORIES } from '@/domain/templates';
+import { useChange } from '@/lib/after-drawing';
 import { useApp } from '@/store/app-store';
 import { useCtx } from '@/store/hooks';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -22,6 +23,7 @@ export default function ReminderSettings() {
   const ctx = useCtx();
   const setReminderPrefs = useApp((s) => s.setReminderPrefs);
   const { palette } = useTheme();
+  const mute = useChange(ctx ? prefsFor(ctx.family, ctx.viewerId).mutedCategories : [], (mutedCategories) => setReminderPrefs({ mutedCategories }));
   if (!ctx) return <Redirect href="/" />;
   const prefs = prefsFor(ctx.family, ctx.viewerId);
 
@@ -47,9 +49,7 @@ export default function ReminderSettings() {
                   <ToggleRow
                     title={c.name}
                     value={!prefs.mutedCategories.includes(c.id)}
-                    onValueChange={(v) =>
-                      setReminderPrefs({ mutedCategories: v ? prefs.mutedCategories.filter((x) => x !== c.id) : [...prefs.mutedCategories, c.id] })
-                    }
+                    onValueChange={(v) => mute((now) => [...now.filter((x) => x !== c.id), ...(v ? [] : [c.id])])}
                     testID={`mute-${c.id}`}
                   />
                 </View>

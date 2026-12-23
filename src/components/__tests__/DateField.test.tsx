@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { useState } from 'react';
 import { Pressable, Text } from 'react-native';
 
@@ -89,5 +89,15 @@ describe('a date typed into boxes', () => {
     await type('YYYY', '2026');
     await tap('save');
     expect(said).toHaveBeenLastCalledWith('2026-12-28');
+  });
+
+  it('boxes filled in the same moment, before they are drawn again, all count (23 Dec 2026)', async () => {
+    await render(<Form />);
+    await act(async () => {
+      for (const [box, text] of [['DD', '15'], ['MM', '8'], ['YYYY', '2027']]) (screen.getByTestId(`till-${box}`).props as { onChangeText: (t: string) => void }).onChangeText(text);
+    });
+    expect(boxes()).toEqual(['15', '8', '2027']);
+    await tap('save');
+    expect(said).toHaveBeenLastCalledWith('2027-08-15');
   });
 });

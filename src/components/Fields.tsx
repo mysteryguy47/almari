@@ -3,6 +3,7 @@ import { Platform, Pressable, StyleSheet, Switch, TextInput, View, type Keyboard
 
 import { parseDob, parseISODate, readDateBoxes } from '@/domain/dates';
 import { charLength, type Check } from '@/domain/validation';
+import { useAfterDrawing } from '@/lib/after-drawing';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { fonts, radius, space } from '@/theme/tokens';
 
@@ -52,6 +53,7 @@ export function TextField({
   const { palette, textScale } = useTheme();
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(true);
+  const submit = useAfterDrawing(onSubmitEditing); // the keyboard's own Done or Go
   const visibleCheck = showCheck && check && check.level !== 'ok' ? check : undefined;
   const borderColor = visibleCheck?.level === 'error' ? palette.sindoor : focused ? palette.accent : palette.line;
   return (
@@ -86,7 +88,7 @@ export function TextField({
           multiline={multiline}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onSubmitEditing={onSubmitEditing}
+          onSubmitEditing={onSubmitEditing ? submit : undefined}
           maxFontSizeMultiplier={2}
           style={[styles.input, multiline ? styles.multiline : null, { color: palette.ink, fontFamily: fonts.regular }, textScale !== 1 ? { fontSize: Math.round(17 * textScale) } : null, NO_OUTLINE]}
         />
@@ -151,7 +153,10 @@ export function DateField({
 }) {
   const { palette, textScale } = useTheme();
   const [focus, setFocus] = useState<string>();
-  const [[d, m, y], setBoxes] = useState<HalfDate['typed']>(() => half?.typed ?? dateBoxes(value));
+  const [boxes, setBoxes] = useState<HalfDate['typed']>(() => half?.typed ?? dateBoxes(value));
+  const [d, m, y] = boxes;
+  // Typing in two boxes can come together, before they are drawn again: each builds on this, so both count.
+  const latest = useRef(boxes);
   const monthBox = useRef<ComponentRef<typeof TextInput>>(null);
   const yearBox = useRef<ComponentRef<typeof TextInput>>(null);
 
@@ -163,7 +168,8 @@ export function DateField({
   const { problem, unfinished } = look([d, m, y]);
 
   const update = (nd: string, nm: string, ny: string) => {
-    setBoxes([nd, nm, ny]);
+    latest.current = [nd, nm, ny];
+    setBoxes(latest.current);
     // An impossible or future date is never quietly dropped: the field says why, and the form can stop.
     const read = look([nd, nm, ny]);
     const why = read.problem ?? (read.unfinished ? notWhole : undefined);
@@ -177,6 +183,7 @@ export function DateField({
    * pasted into the day box ("15/08/1990") fills all three.
    */
   const typed = (box: 'd' | 'm' | 'y', raw: string) => {
+    const [day, month, year] = latest.current;
     const whole = /^\s*(\d{1,2})\s*[/.\-\s]\s*(\d{1,2})\s*[/.\-\s]\s*(\d{4})\s*$/.exec(raw);
     if (box === 'd' && whole) {
       update(whole[1], whole[2], whole[3]);
@@ -184,10 +191,10 @@ export function DateField({
     }
     const max = box === 'y' ? 4 : 2;
     const digits = raw.replace(/\D/g, '').slice(0, max);
-    const before = box === 'd' ? d : box === 'm' ? m : y;
-    if (box === 'd') update(digits, m, y);
-    else if (box === 'm') update(d, digits, y);
-    else update(d, m, digits);
+    const before = box === 'd' ? day : box === 'm' ? month : year;
+    if (box === 'd') update(digits, month, year);
+    else if (box === 'm') update(day, digits, year);
+    else update(day, month, digits);
     if (box === 'y' || digits.length <= before.length) return; // deleting, or the last box
     const done = digits.length === 2 || (digits.length === 1 && Number(digits) > (box === 'd' ? 3 : 1)) || (digits && /\D$/.test(raw));
     if (done) (box === 'd' ? monthBox : yearBox).current?.focus();
