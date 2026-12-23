@@ -6,7 +6,7 @@ import type { Check } from '@/domain/validation';
 import { haptic } from '@/lib/device';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
-import { useMotion } from '@/lib/motion';
+import { useFades } from '@/lib/motion';
 
 import { TextField } from './Fields';
 import { useLift } from './Layout';
@@ -31,7 +31,7 @@ export function BankField({
   const { palette } = useTheme();
   const tap = useLargeTap();
   const lift = useLift();
-  const motion = useMotion();
+  const fades = useFades();
   const known = findBank(value);
   const exact = known && known.name.toLowerCase() === value.trim().toLowerCase();
   const results = value.trim() && !exact ? searchBanks(value, 5, issuers) : [];
@@ -55,7 +55,7 @@ export function BankField({
         right={known ? <View style={styles.mark}><BankMark bank={known.name} size={30} /></View> : undefined}
       />
       {results.length ? (
-        <Animated.View entering={motion ? FadeIn.duration(140) : undefined} exiting={motion ? FadeOut.duration(100) : undefined} style={[styles.list, { backgroundColor: palette.surface, borderColor: palette.line }, lift]} testID={testID ? `${testID}-suggestions` : undefined}>
+        <Animated.View entering={fades ? FadeIn.duration(140) : undefined} exiting={fades ? FadeOut.duration(100) : undefined} style={[styles.list, { backgroundColor: palette.surface, borderColor: palette.line }, lift]} testID={testID ? `${testID}-suggestions` : undefined}>
           {results.map((bank, i) => (
             <Pressy
               key={bank.name}

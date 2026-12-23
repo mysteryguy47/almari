@@ -51,7 +51,7 @@ import { newId } from '@/store/secrets';
 import { toast } from '@/store/ui-store';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
-import { useMotion } from '@/lib/motion';
+import { useFades } from '@/lib/motion';
 import { forgetCopies, PAPER_IMAGE_CACHE } from '@/lib/paper-cache';
 
 type Slot = { kind: 'saved'; ref: FileRef } | { kind: 'new'; id: string; picked: PickedFile };
@@ -88,12 +88,12 @@ function SlotImage({ slot }: { slot: Slot }) {
 
 function FileTile({ slot, onRemove, onCrop, label, testID }: { slot: Slot; onRemove: () => void; onCrop?: () => void; label: string; testID?: string }) {
   const tap = useLargeTap();
-  const motion = useMotion();
+  const fades = useFades();
   const { palette } = useTheme();
   const name = slot.kind === 'saved' ? slot.ref.name : slot.picked.name;
   const size = slot.kind === 'saved' ? slot.ref.size : slot.picked.size;
   return (
-    <Animated.View entering={motion ? FadeIn.duration(180) : undefined} layout={motion ? LinearTransition.duration(200) : undefined} style={[styles.fileTile, { borderColor: palette.line, backgroundColor: palette.surface }]} testID={testID}>
+    <Animated.View entering={fades ? FadeIn.duration(180) : undefined} layout={fades ? LinearTransition.duration(200) : undefined} style={[styles.fileTile, { borderColor: palette.line, backgroundColor: palette.surface }]} testID={testID}>
       <SlotImage slot={slot} />
       <View style={styles.flex}>
         <T variant="smallStrong" numberOfLines={1}>{label}</T>
@@ -114,10 +114,10 @@ function FileTile({ slot, onRemove, onCrop, label, testID }: { slot: Slot; onRem
 
 /** A page that has been chosen and is not here yet: the phone is making it smaller, or fetching it. */
 function ComingTile({ onStop }: { onStop: () => void }) {
-  const motion = useMotion();
+  const fades = useFades();
   const { palette } = useTheme();
   return (
-    <Animated.View entering={motion ? FadeIn.duration(180) : undefined} accessibilityLiveRegion="polite" style={[styles.fileTile, { borderColor: palette.line, backgroundColor: palette.surface }]} testID="file-coming">
+    <Animated.View entering={fades ? FadeIn.duration(180) : undefined} accessibilityLiveRegion="polite" style={[styles.fileTile, { borderColor: palette.line, backgroundColor: palette.surface }]} testID="file-coming">
       <View style={[styles.fileImage, styles.fileIcon, { backgroundColor: palette.surfaceAlt }]}>
         <ActivityIndicator color={palette.accent} />
       </View>

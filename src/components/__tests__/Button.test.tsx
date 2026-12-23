@@ -13,7 +13,7 @@ jest.mock('react-native-reanimated', () => {
 jest.mock('../Icon', () => ({ Icon: () => null }));
 jest.mock('../Bits', () => ({ Chip: () => null }));
 jest.mock('@/lib/device', () => ({ haptic: { press: jest.fn() } }));
-jest.mock('@/lib/motion', () => ({ useMotion: () => false }));
+jest.mock('@/lib/motion', () => ({ useMotion: () => false, useFades: () => false }));
 jest.mock('@/theme/ThemeProvider', () => {
   const { light } = jest.requireActual<typeof import('@/theme/tokens')>('@/theme/tokens');
   return { useTheme: () => ({ palette: light, dark: false, textScale: 1 }), useLargeTap: () => null, useRoomyText: () => false };

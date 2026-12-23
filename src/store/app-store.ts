@@ -1211,6 +1211,7 @@ export const useApp = create<AppState>()(
               s.device.pinFailures = 0;
               s.device.pinWait = undefined;
               s.device.pinWaitUntil = undefined;
+              s.device.pinReset = undefined; // the PIN is known after all: a clock set back must not bring an old reset to life
             });
             // A web device from before the vault lock (report H1): the right PIN now locks the
             // saved data too, and the hash is no longer kept.
@@ -1235,11 +1236,12 @@ export const useApp = create<AppState>()(
 
         noteUnlocked() {
           const { device } = get();
-          if (!device.pinFailures && !device.pinWait && !device.pinWaitUntil) return;
+          if (!device.pinFailures && !device.pinWait && !device.pinWaitUntil && !device.pinReset) return;
           set((s) => {
             s.device.pinFailures = 0;
             s.device.pinWait = undefined;
             s.device.pinWaitUntil = undefined;
+            s.device.pinReset = undefined;
           });
         },
 

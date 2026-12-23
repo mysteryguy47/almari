@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { IconName } from '@/domain/icons';
 import type { Tint } from '@/domain/templates';
 import { askBeforeLeaving } from '@/lib/leave-ask';
-import { useMotion } from '@/lib/motion';
+import { useFades } from '@/lib/motion';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { MAX_WIDTH, radius, space } from '@/theme/tokens';
 
@@ -70,9 +70,9 @@ export function Screen({ title, large, heading, subtitle, mark, back = true, rig
   const insets = useSafeAreaInsets();
   // Once the page scrolls, the header gets a hairline edge so it reads as sitting above the content.
   const [scrolled, setScrolled] = useState(false);
-  const motion = useMotion();
+  const fades = useFades();
   const body = (
-    <Animated.View entering={motion ? FadeIn.duration(240) : undefined} style={styles.column}>
+    <Animated.View entering={fades ? FadeIn.duration(240) : undefined} style={styles.column}>
       {large && subtitle ? <T variant="body" color="ink2" style={styles.lead}>{subtitle}</T> : null}
       {children}
     </Animated.View>

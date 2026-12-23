@@ -14,22 +14,23 @@
  */
 import { router, usePathname } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { AppState, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 
 import { weakPinReason } from '@/domain/family-rules';
 import { maskEmail } from '@/domain/validation';
+import { onBack, timeAway } from '@/lib/away';
 import { normaliseKitWords, validRecoveryWords } from '@/lib/crypto';
 import { checkFingerprint, enrolFingerprint, fingerprintAvailable, forgetFingerprint } from '@/lib/fingerprint';
-import { useMotion } from '@/lib/motion';
+import { useFades } from '@/lib/motion';
 import { ensureReauth } from '@/lib/reauth';
 import { activePinReset, pinWaitNow, useApp } from '@/store/app-store';
 import { useAppLockShowing } from '@/store/hooks';
 import { flushSaves } from '@/store/persist-storage';
 import * as vault from '@/store/vault';
-import { LOCK_AFTER_BACKGROUND_MS, toast, useUi } from '@/store/ui-store';
+import { LOCK_AFTER_AWAY_MS, toast, useUi } from '@/store/ui-store';
 import { signIn, signOutAndForget } from '@/sync/account';
 import { LARGE_TAP, useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
@@ -197,37 +198,39 @@ export function BehindLock({ children }: { children: ReactNode }) {
   );
 }
 
+/** Back in Almari: away for more than a minute, it locks. */
+function lockAfter(awayMs: number) {
+  if (awayMs <= LOCK_AFTER_AWAY_MS) return;
+  useUi.getState().lock();
+  // The web with its vault locked by the PIN (report H1): save, then reload, which drops
+  // everything decrypted; the PIN opens it again before anything loads.
+  // The PIN screen covers the page first (lock), so nothing shows while that is on its way.
+  if (vault.VAULT_LOCK && vault.hasPin() && useApp.getState().device.pinHash) void vault.lockNow(flushSaves);
+}
+
+/**
+ * For the app's very first drawing. Android may have thrown the page away while Almari was away, and
+ * is building it again now: then the PIN comes before anything is drawn.
+ */
+export function lockIfAwayLong(): void {
+  lockAfter(timeAway());
+}
+
 type Pane = 'pin' | 'forgot' | 'sign-in' | 'words' | 'erase';
 
-/** Covers the app until the PIN or fingerprint; re-locks after a minute in the background. */
+/** Covers the app until the PIN or fingerprint; locks again after a minute away. */
 export function AppLock() {
-  const lock = useUi((s) => s.lock);
-  const markBackground = useUi((s) => s.markBackground);
   const showing = useAppLockShowing();
   const resetPending = useResetPending();
   const resetVerified = useApp((s) => !!activePinReset(s.device)?.verified);
   const pathname = usePathname();
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
-  const motion = useMotion();
+  const fades = useFades();
   const [pane, setPane] = useState<Pane>(resetPending ? 'sign-in' : 'pin');
   const [wordsOk, setWordsOk] = useState(false);
 
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'background') markBackground(Date.now());
-      if (state === 'active') {
-        const since = useUi.getState().backgroundAt;
-        if (!since || Date.now() - since <= LOCK_AFTER_BACKGROUND_MS) return;
-        // The web with its vault locked by the PIN (report H1): save, then reload, which drops
-        // everything decrypted; the PIN opens it again before anything loads.
-        // The PIN screen covers the page first, so nothing shows while that is on its way.
-        lock();
-        if (vault.VAULT_LOCK && vault.hasPin() && useApp.getState().device.pinHash) void vault.lockNow(flushSaves);
-      }
-    });
-    return () => sub.remove();
-  }, [lock, markBackground]);
+  useEffect(() => onBack(lockAfter), []);
 
   if (!showing) return null;
   // The sign-in pages step in front while a PIN reset waits for the sign-in.
@@ -243,8 +246,8 @@ export function AppLock() {
 
   return (
     <Animated.View
-      entering={motion ? FadeIn.duration(120) : undefined}
-      exiting={motion ? FadeOut.duration(200) : undefined}
+      entering={fades ? FadeIn.duration(120) : undefined}
+      exiting={fades ? FadeOut.duration(200) : undefined}
       style={[StyleSheet.absoluteFill, styles.lock, { backgroundColor: palette.bg, paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.lg }]}
       accessibilityViewIsModal
       aria-modal

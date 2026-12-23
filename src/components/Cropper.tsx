@@ -9,6 +9,7 @@ import type { IconName } from '@/domain/icons';
 import { haptic } from '@/lib/device';
 import { cropTo, rotateRight, type Edited } from '@/lib/crop';
 import { imageSize } from '@/lib/image-ops';
+import { useAppLockShowing } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { fonts, radius, space } from '@/theme/tokens';
 
@@ -79,6 +80,7 @@ export interface CropperProps {
  */
 export function Cropper({ visible, uri, name, cardShaped, onDone, onClose, testID }: CropperProps) {
   const insets = useSafeAreaInsets();
+  const locked = useAppLockShowing();
   const [source, setSource] = useState<{ uri: string; width: number; height: number; turned: boolean }>();
   const [area, setArea] = useState<{ width: number; height: number }>();
   const [aspect, setAspect] = useState<Aspect>('free');
@@ -285,7 +287,8 @@ export function Cropper({ visible, uri, name, cardShaped, onDone, onClose, testI
     if (!area || Math.abs(area.width - next.width) > 1 || Math.abs(area.height - next.height) > 1) setArea(next);
   };
 
-  if (!visible) return null;
+  // A window of its own on Android, in front of the PIN screen too (see Sheet): not drawn while Almari is locked.
+  if (!visible || locked) return null;
   const aspects = ASPECTS.filter((a) => a.value !== 'card' || cardShaped);
 
   return (

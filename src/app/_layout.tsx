@@ -10,7 +10,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DeviceRequestsHost } from '@/components/DeviceRequests';
-import { AppLock, BehindLock, LockGate, ReauthHost } from '@/components/Security';
+import { AppLock, BehindLock, LockGate, lockIfAwayLong, ReauthHost } from '@/components/Security';
 import { LoadFailedPane, OtherTabPane, useSaveProblemToasts, useStorageBlock } from '@/components/StorageGate';
 import { ToastHost } from '@/components/Toast';
 import { VaultLock } from '@/components/VaultLock';
@@ -83,6 +83,7 @@ function useWaitingForCloud(gate: string): boolean {
 }
 
 export default function RootLayout() {
+  useState(lockIfAwayLong);
   const [fontsLoaded, fontError] = useAppFonts();
   const hydrated = useApp((s) => s.hydrated);
   const { gate, opened } = useVaultGate();

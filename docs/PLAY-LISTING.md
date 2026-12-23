@@ -99,7 +99,7 @@ First test build of Almari for Android. Please try: sign up, create or join your
 
 ## Release notes for version code 25 (23 Dec 2026)
 
-Everything since version code 14 (499 of Play's 500 characters):
+Everything since version code 14 (498 of Play's 500 characters):
 
 ```text
 • Reminders due while your phone was off show when you switch it on.
@@ -109,5 +109,5 @@ Everything since version code 14 (499 of Play's 500 characters):
 • Private papers stay out of the family's Activity.
 • The family keeps an invited person's papers until they join.
 • Leaving a family or deleting an account is safer.
-• Forms no longer keep a value from an earlier choice.
+• Stronger PIN lock, always there when you come back.
 ```

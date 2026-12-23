@@ -38,7 +38,7 @@ import { useCtx } from '@/store/hooks';
 import { toast } from '@/store/ui-store';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { MAX_WIDTH, radius, space } from '@/theme/tokens';
-import { useMotion } from '@/lib/motion';
+import { useFades } from '@/lib/motion';
 import { PAPER_IMAGE_CACHE } from '@/lib/paper-cache';
 
 function Preview({ file, templateId, width }: { file: FileRef | undefined; templateId: string; width: number }) {
@@ -66,7 +66,7 @@ export default function DocumentView() {
   const { id, version: initialVersion } = useLocalSearchParams<{ id: string; version?: string }>();
   const ctx = useCtx();
   const { width } = useWindowDimensions();
-  const motion = useMotion();
+  const fades = useFades();
   const { palette } = useTheme();
   const toggleMute = useApp((s) => s.toggleMute);
   const deleteItem = useApp((s) => s.deleteItem);
@@ -244,7 +244,7 @@ export default function DocumentView() {
         ) : null}
       </ScrollView>
 
-      <Animated.View key={current.id} entering={motion ? FadeIn.duration(180) : undefined}>
+      <Animated.View key={current.id} entering={fades ? FadeIn.duration(180) : undefined}>
         <Card style={styles.previewCard}>
           <Preview file={file} templateId={doc.templateId} width={previewWidth - space.lg * 2} />
           {pages.length > 1 ? (

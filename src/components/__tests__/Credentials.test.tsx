@@ -14,7 +14,7 @@ jest.mock('../Icon', () => ({ Icon: () => null }));
 jest.mock('../Layout', () => ({ Card: () => null, Section: () => null }));
 jest.mock('../Secret', () => ({ ValueRow: () => null }));
 jest.mock('@/lib/device', () => ({ haptic: { tap: jest.fn(), press: jest.fn() } }));
-jest.mock('@/lib/motion', () => ({ useMotion: () => false }));
+jest.mock('@/lib/motion', () => ({ useMotion: () => false, useFades: () => false }));
 jest.mock('@/store/secrets', () => {
   let n = 0;
   return { newId: () => `id-${(n += 1)}` };

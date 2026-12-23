@@ -13,7 +13,7 @@ import { haptic } from '@/lib/device';
 import { newId } from '@/store/secrets';
 import { useTheme, useLargeTap } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
-import { useMotion } from '@/lib/motion';
+import { useFades } from '@/lib/motion';
 
 import { Chip } from './Bits';
 import { TextField } from './Fields';
@@ -43,7 +43,7 @@ export function SecretsEditor({
   secrets, onChange, presets = SECRET_LABELS, testID,
 }: { secrets: SecretEntry[]; onChange: (next: SecretEntry[]) => void; presets?: readonly string[]; testID?: string }) {
   const { palette } = useTheme();
-  const motion = useMotion();
+  const fades = useFades();
   const change = useChange(secrets, onChange);
   const update = (id: string, patch: Partial<SecretEntry>) => change((all) => all.map((s) => (s.id === id ? { ...s, ...patch } : s)));
   return (
@@ -51,7 +51,7 @@ export function SecretsEditor({
       {secrets.map((s, i) => {
         const custom = !presets.includes(s.label as (typeof presets)[number]);
         return (
-          <Animated.View key={s.id} entering={motion ? FadeIn.duration(160) : undefined} layout={motion ? LinearTransition.duration(180) : undefined}>
+          <Animated.View key={s.id} entering={fades ? FadeIn.duration(160) : undefined} layout={fades ? LinearTransition.duration(180) : undefined}>
             {custom ? (
               <TextField label="What is this password for?" value={s.label} onChangeText={(v) => update(s.id, { label: v })} placeholder="Locker PIN, grid card, security answer" max={40} testID={testID ? `${testID}-label-${i}` : undefined} />
             ) : null}
@@ -98,7 +98,7 @@ export function blankCredential(label: string = CREDENTIAL_LABELS[0]): Credentia
 /** Every login of a bank account: a user ID and its passwords, and another login when there is one. */
 export function CredentialsEditor({ value, onChange, testID = 'cred' }: { value: Credential[]; onChange: (next: Credential[]) => void; testID?: string }) {
   const tap = useLargeTap();
-  const motion = useMotion();
+  const fades = useFades();
   const { palette } = useTheme();
   const change = useChange(value, onChange);
   const update = (id: string, patch: (now: Credential) => Partial<Credential>) => change((all) => all.map((c) => (c.id === id ? { ...c, ...patch(c) } : c)));
@@ -106,7 +106,7 @@ export function CredentialsEditor({ value, onChange, testID = 'cred' }: { value:
   return (
     <View>
       {value.map((c, i) => (
-        <Animated.View key={c.id} entering={motion ? FadeIn.duration(180) : undefined} layout={motion ? LinearTransition.duration(200) : undefined} style={[styles.cred, { borderColor: palette.line, backgroundColor: palette.bg }]}>
+        <Animated.View key={c.id} entering={fades ? FadeIn.duration(180) : undefined} layout={fades ? LinearTransition.duration(200) : undefined} style={[styles.cred, { borderColor: palette.line, backgroundColor: palette.bg }]}>
           <View style={styles.credHead}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.kinds}>
               {CREDENTIAL_LABELS.map((l) => (

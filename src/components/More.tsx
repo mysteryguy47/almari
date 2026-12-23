@@ -11,7 +11,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 
 import { useLift } from './Layout';
 import { radius, space } from '@/theme/tokens';
-import { useMotion } from '@/lib/motion';
+import { useFades, useMotion } from '@/lib/motion';
 
 import { Icon } from './Icon';
 import { T } from './Text';
@@ -35,6 +35,7 @@ export function More({ title = 'More', summary, filled = 0, initiallyOpen = fals
   const { palette } = useTheme();
   const lift = useLift();
   const motion = useMotion();
+  const fades = useFades();
   const [own, setOwn] = useState(initiallyOpen);
   const open = controlled ?? own;
   const toggle = () => {
@@ -43,7 +44,7 @@ export function More({ title = 'More', summary, filled = 0, initiallyOpen = fals
   };
   const chevron = useAnimatedStyle(() => ({ transform: [{ rotate: motion ? withTiming(open ? '180deg' : '0deg', { duration: 220 }) : open ? '180deg' : '0deg' }] }));
   return (
-    <Animated.View layout={motion ? LinearTransition.duration(220) : undefined} style={[styles.box, { borderColor: palette.line, backgroundColor: palette.surface }, lift]}>
+    <Animated.View layout={fades ? LinearTransition.duration(220) : undefined} style={[styles.box, { borderColor: palette.line, backgroundColor: palette.surface }, lift]}>
       <Pressable
         onPress={toggle}
         accessibilityRole="button"
@@ -64,7 +65,7 @@ export function More({ title = 'More', summary, filled = 0, initiallyOpen = fals
         </Animated.View>
       </Pressable>
       {open ? (
-        <Animated.View entering={motion ? FadeIn.duration(220) : undefined} exiting={motion ? FadeOut.duration(120) : undefined} style={[styles.body, { borderTopColor: palette.line }]}>
+        <Animated.View entering={fades ? FadeIn.duration(220) : undefined} exiting={fades ? FadeOut.duration(120) : undefined} style={[styles.body, { borderTopColor: palette.line }]}>
           {children}
         </Animated.View>
       ) : null}

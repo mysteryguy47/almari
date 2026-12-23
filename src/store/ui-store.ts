@@ -5,7 +5,9 @@
 import { create } from 'zustand';
 
 import type { Gender } from '@/domain/types';
+import type { Moment } from '@/lib/moment';
 import { loadSealed, saveSealed } from '@/lib/sealed-storage';
+import { moment } from '@/lib/steady-clock';
 
 /**
  * An invite link opened before signing in. Kept in this browser for a day, so
@@ -73,8 +75,10 @@ export async function loadSetupDraft(): Promise<SetupDraft | undefined> {
   }
 }
 
+/** After a fingerprint or PIN, how long it is not asked for again before showing a secret. */
 export const REAUTH_GRACE_MS = 2 * 60 * 1000;
-export const LOCK_AFTER_BACKGROUND_MS = 60 * 1000;
+/** Away for longer than this, Almari locks. */
+export const LOCK_AFTER_AWAY_MS = 60 * 1000;
 
 export interface Toast {
   id: number;
@@ -85,16 +89,14 @@ export interface Toast {
 
 interface UiState {
   locked: boolean;
-  backgroundAt?: number;
-  reauthUntil: number;
+  /** When the person last proved who they are (fingerprint or PIN), on a clock they cannot change (steady-clock.ts). */
+  provedAt?: Moment;
   toast?: Toast;
   addOpen: boolean;
   /** A pending "prove it's you" request (fingerprint or PIN), answered by ReauthHost. */
   reauth?: { reason: string; resolve: (ok: boolean) => void };
   lock(): void;
   unlock(): void;
-  markBackground(at: number): void;
-  markReauth(now?: number): void;
   showToast(text: string, opts?: Partial<Omit<Toast, 'id' | 'text'>>): void;
   hideToast(id: number): void;
   setAddOpen(open: boolean): void;
@@ -129,7 +131,6 @@ let toastId = 0;
 
 export const useUi = create<UiState>()((set) => ({
   locked: true,
-  reauthUntil: 0,
   addOpen: false,
   pendingInvite: undefined,
   setPendingInvite: (invite) => {
@@ -141,10 +142,14 @@ export const useUi = create<UiState>()((set) => ({
     void saveSetupDraft(about ? { about, confirmed: true } : undefined);
     set({ setupAbout: about });
   },
-  lock: () => set({ locked: true, reauthUntil: 0 }),
-  unlock: () => set({ locked: false, backgroundAt: undefined, reauthUntil: Date.now() + REAUTH_GRACE_MS }),
-  markBackground: (at) => set({ backgroundAt: at }),
-  markReauth: (now = Date.now()) => set({ reauthUntil: now + REAUTH_GRACE_MS }),
+  lock: () =>
+    set((s) => {
+      // "Is it you?" was open: that is a no. Whoever unlocks Almari asks for the secret again.
+      s.reauth?.resolve(false);
+      // A message still up ("Deleted. Undo") would stay in front of the PIN screen.
+      return { locked: true, provedAt: undefined, reauth: undefined, toast: undefined };
+    }),
+  unlock: () => set({ locked: false, provedAt: moment() }),
   showToast: (text, opts) => set({ toast: { id: ++toastId, text, tone: opts?.tone ?? 'info', action: opts?.action } }),
   hideToast: (id) => set((s) => (s.toast?.id === id ? { toast: undefined } : s)),
   setAddOpen: (open) => set({ addOpen: open }),
@@ -156,7 +161,7 @@ export const useUi = create<UiState>()((set) => ({
   finishReauth: (ok) =>
     set((s) => {
       s.reauth?.resolve(ok);
-      return { reauth: undefined, reauthUntil: ok ? Date.now() + REAUTH_GRACE_MS : s.reauthUntil };
+      return { reauth: undefined, provedAt: ok ? moment() : s.provedAt };
     }),
 }));
 

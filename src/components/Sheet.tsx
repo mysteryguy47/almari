@@ -5,6 +5,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } fr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { useAppLockShowing } from '@/store/hooks';
 import { useTheme } from '@/theme/ThemeProvider';
 import { MAX_WIDTH, radius, space } from '@/theme/tokens';
 
@@ -22,10 +23,17 @@ export interface SheetProps {
   testID?: string;
 }
 
-/** A bottom sheet that follows the finger: drag the handle down, or tap outside, to close. */
+/**
+ * A bottom sheet that follows the finger: drag the handle down, or tap outside, to close.
+ *
+ * Android draws it in a window of its own, in front of everything, the PIN screen too: a Share sheet left
+ * open could be used without the PIN (23 December 2026). So while Almari is locked no sheet is drawn. It is
+ * there again after the PIN, but what is inside starts anew: what someone types is kept outside the sheet.
+ */
 export function Sheet({ visible, onClose, title, subtitle, children, testID }: SheetProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
+  const locked = useAppLockShowing();
   const [mounted, setMounted] = useState(visible);
   // Mount as soon as it should show (derived state, set during render, not in an effect).
   if (visible && !mounted) setMounted(true);
@@ -71,7 +79,7 @@ export function Sheet({ visible, onClose, title, subtitle, children, testID }: S
   // The Modal's content attaches a frame or two after this effect, so it looks again until it finds it.
   const titleId = `sheet-title-${useId().replace(/[^a-zA-Z0-9-]/g, '')}`;
   useEffect(() => {
-    if (Platform.OS !== 'web' || !mounted || !title) return;
+    if (Platform.OS !== 'web' || !mounted || locked || !title) return;
     let frame = 0;
     let tries = 0;
     const look = () => {
@@ -81,9 +89,9 @@ export function Sheet({ visible, onClose, title, subtitle, children, testID }: S
     };
     look();
     return () => cancelAnimationFrame(frame);
-  }, [mounted, title, titleId]);
+  }, [mounted, locked, title, titleId]);
 
-  if (!mounted) return null;
+  if (!mounted || locked) return null;
   return (
     <Modal transparent visible animationType="none" onRequestClose={back} statusBarTranslucent navigationBarTranslucent>
       <GestureHandlerRootView style={styles.fill}>
